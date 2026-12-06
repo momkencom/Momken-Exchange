@@ -148,6 +148,28 @@ describe('authentication service integration', () => {
     expect(session.revokedAt).not.toBeNull();
   });
 
+  it('locks accounts and revokes sessions after repeated MFA failures', async () => {
+    const login = await auth.login({
+      ...loginInput,
+      recoveryCode: recoveryCodes[2],
+    });
+    const sessionId = parseRefreshToken(login.refreshToken).sessionId;
+    const invalidTotpCode = currentTotpCode() === '000000' ? '000001' : '000000';
+
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      await expect(
+        auth.login({ ...loginInput, totpCode: invalidTotpCode })
+      ).rejects.toThrow();
+    }
+
+    const user = await prisma.user.findUniqueOrThrow({ where: { id: adminUserId } });
+    expect(user.failedLoginAttempts).toBe(5);
+    expect(user.lockedUntil?.getTime()).toBeGreaterThan(Date.now());
+
+    const session = await prisma.session.findUniqueOrThrow({ where: { id: sessionId } });
+    expect(session.revokedAt).not.toBeNull();
+  });
+
   it('locks an account after five invalid password attempts', async () => {
     for (let attempt = 0; attempt < 5; attempt += 1) {
       await expect(
