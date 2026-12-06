@@ -6,10 +6,9 @@ import {
   TooManyRequestsException,
   UnauthorizedException,
 } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { Prisma, prisma } from '@vanguard/database';
 import * as argon2 from 'argon2';
 import { randomUUID } from 'node:crypto';
-import { prisma } from '@vanguard/database';
 import type { AuthLoginInput, DisableMfaInput } from '@vanguard/validators';
 import {
   createRefreshToken,
