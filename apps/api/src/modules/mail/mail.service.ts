@@ -4,7 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { prisma } from '@vanguard/database';
+import { Prisma, prisma } from '@vanguard/database';
 import type {
   AuthenticatedPrincipal,
 } from '../auth/auth.types';
@@ -14,12 +14,68 @@ import type {
 } from '@vanguard/validators';
 import { randomUUID } from 'node:crypto';
 
+
+export interface MailboxListItem {
+  id: string;
+  type: string;
+  status: string;
+  primaryAddress: string;
+  displayName: string;
+  quotaMb: number;
+  usedBytes: string;
+  ownerUserId: string | null;
+  isOwner: boolean;
+}
+
+export interface FolderListItem {
+  id: string;
+  parentId: string | null;
+  name: string;
+  systemType: string;
+  sortOrder: number;
+  unreadCount: number;
+  totalCount: number;
+}
+
+export type MailMessageListItem = Prisma.EmailMessageGetPayload<{
+  include: {
+    recipients: { select: { id: true; type: true; address: true; displayName: true } };
+    attachments: { select: {
+      id: true;
+      filename: true;
+      contentType: true;
+      sizeBytes: true;
+      isInline: true;
+      scanStatus: true;
+    } };
+    flags: { where: { userId: string }; select: {
+      id: true;
+      status: true;
+      dueDate: true;
+      reminderAt: true;
+    } };
+  };
+}>;
+
+export type DraftMessage = Prisma.EmailMessageGetPayload<{
+  include: {
+    recipients: { select: { id: true; type: true; address: true; displayName: true } };
+  };
+}>;
+
+export type UpdatedMailMessage = Prisma.EmailMessageGetPayload<{
+  include: {
+    recipients: true;
+    flags: { where: { userId: string } };
+  };
+}>;
+
 const MAX_MESSAGE_PAGE_SIZE = 100;
 const DRAFT_WRITE_LEVELS = new Set(['FULL_ACCESS', 'SEND_AS', 'SEND_ON_BEHALF']);
 
 @Injectable()
 export class MailService {
-  async listMailboxes(principal: AuthenticatedPrincipal) {
+  async listMailboxes(principal: AuthenticatedPrincipal): Promise<MailboxListItem[]> {
     const mailboxes = await prisma.mailbox.findMany({
       where: {
         organizationId: principal.organizationId,
@@ -89,7 +145,7 @@ export class MailService {
     }
   }
 
-  async listFolders(principal: AuthenticatedPrincipal, mailboxId: string) {
+  async listFolders(principal: AuthenticatedPrincipal, mailboxId: string): Promise<FolderListItem[]> {
     await this.requireMailbox(principal, mailboxId);
     return prisma.folder.findMany({
       where: {
@@ -114,7 +170,7 @@ export class MailService {
     mailboxId: string,
     folderId?: string,
     requestedLimit = 50
-  ) {
+  ): Promise<MailMessageListItem[]> {
     await this.requireMailbox(principal, mailboxId);
     if (folderId) {
       const folder = await prisma.folder.findFirst({
@@ -164,7 +220,7 @@ export class MailService {
     principal: AuthenticatedPrincipal,
     mailboxId: string,
     input: CreateDraftInput
-  ) {
+  ): Promise<DraftMessage> {
     const mailbox = await this.requireMailbox(principal, mailboxId);
     this.assertCanCreateDraft(principal, mailbox);
 
@@ -250,7 +306,7 @@ export class MailService {
     mailboxId: string,
     messageId: string,
     input: UpdateMessageInput
-  ) {
+  ): Promise<UpdatedMailMessage> {
     await this.requireMailbox(principal, mailboxId);
     const message = await prisma.emailMessage.findFirst({
       where: {
