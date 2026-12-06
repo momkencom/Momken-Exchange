@@ -114,7 +114,7 @@ describe('authentication service integration', () => {
     await expect(auth.login(loginInput)).rejects.toThrow();
     const loginTotpCode = totpCodeAt(
       totpSecret,
-      Math.floor(Date.now() / 30) * 30 + 30
+      Math.floor(Date.now() / 30_000) * 30 + 30
     );
     const totpLogin = await auth.login({ ...loginInput, totpCode: loginTotpCode });
     expect(totpLogin.mfaSetupRequired).toBe(false);
