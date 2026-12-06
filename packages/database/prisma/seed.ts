@@ -1,6 +1,5 @@
-import { PrismaClient, MailboxType, SystemFolderType, TenantPlan } from '@prisma/client';
-
-const prisma = new PrismaClient();
+import { MailboxType, SystemFolderType, TenantPlan } from '@prisma/client';
+import { prisma } from '../src';
 
 async function seedOrganization(params: {
   id: string;

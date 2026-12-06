@@ -57,6 +57,7 @@ services:
       redis:
         condition: service_healthy
     environment:
+      DATABASE_PROVIDER: postgresql
       DATABASE_URL: postgresql://${POSTGRES_USER:-exchange}:${POSTGRES_PASSWORD:-exchange_dev_secret}@postgres:5432/${POSTGRES_DB:-vanguard_exchange}?schema=public
       REDIS_URL: redis://redis:6379
       S3_ENDPOINT: http://minio:9000
@@ -100,6 +101,7 @@ services:
       redis:
         condition: service_healthy
     environment:
+      DATABASE_PROVIDER: postgresql
       DATABASE_URL: postgresql://${POSTGRES_USER:-exchange}:${POSTGRES_PASSWORD:-exchange_dev_secret}@postgres:5432/${POSTGRES_DB:-vanguard_exchange}?schema=public
       REDIS_URL: redis://redis:6379
       S3_ENDPOINT: http://minio:9000

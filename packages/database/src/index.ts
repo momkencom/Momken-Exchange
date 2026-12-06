@@ -1,16 +1,31 @@
-import { PrismaClient } from '@prisma/client';
+import { PrismaClient as PostgresPrismaClient } from '@prisma/client';
+import { resolveDatabaseConfig } from './database-config';
 import { TenantContext, buildTenantScopedWhere, assertSameTenant } from './tenant-guard';
 
 export * from './tenant-guard';
-export { PrismaClient };
+
+const databaseConfig = resolveDatabaseConfig();
+
+// The SQLite client is generated from the provider-compatible mirror schema.
+// The PostgreSQL client remains the production type contract.
+const RuntimePrismaClient =
+  databaseConfig.provider === 'sqlite'
+    ? (require('../generated/sqlite') as {
+        PrismaClient: typeof PostgresPrismaClient;
+      }).PrismaClient
+    : PostgresPrismaClient;
+
+export type PrismaClient = InstanceType<typeof PostgresPrismaClient>;
+export const PrismaClient = RuntimePrismaClient;
 
 const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient };
 
-export const prisma =
+export const prisma: PrismaClient =
   globalForPrisma.prisma ??
-  new PrismaClient({
+  (new RuntimePrismaClient({
+    datasources: { db: { url: databaseConfig.url } },
     log: process.env.NODE_ENV === 'development' ? ['warn', 'error'] : ['error'],
-  });
+  }) as PrismaClient);
 
 if (process.env.NODE_ENV !== 'production') {
   globalForPrisma.prisma = prisma;

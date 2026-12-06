@@ -5,10 +5,20 @@
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "scripts": {
-    "db:generate": "prisma generate",
-    "db:migrate": "prisma migrate dev",
-    "db:validate": "prisma validate",
-    "db:seed": "tsx prisma/seed.ts"
+    "db:generate:postgresql": "prisma generate --schema prisma/schema.prisma",
+    "db:generate:sqlite": "prisma generate --schema prisma/schema.sqlite.prisma",
+    "db:generate:all": "pnpm run db:generate:postgresql && pnpm run db:generate:sqlite",
+    "db:validate:postgresql": "prisma validate --schema prisma/schema.prisma",
+    "db:validate:sqlite": "prisma validate --schema prisma/schema.sqlite.prisma",
+    "db:validate:all": "pnpm run db:validate:postgresql && pnpm run db:validate:sqlite",
+    "db:push:dev": "prisma db push --schema prisma/schema.sqlite.prisma",
+    "db:setup:dev": "pnpm run db:validate:sqlite && pnpm run db:generate:sqlite && pnpm run db:push:dev",
+    "db:migrate:postgresql": "prisma migrate dev --schema prisma/schema.prisma",
+    "db:migrate:prod": "prisma migrate deploy --schema prisma/schema.prisma",
+    "db:seed": "tsx prisma/seed.ts",
+    "test": "tsx --test src/*.test.ts",
+    "db:generate": "pnpm run db:generate:postgresql",
+    "db:validate": "pnpm run db:validate:postgresql"
   },
   "dependencies": {
     "@prisma/client": "^6.5.0"
