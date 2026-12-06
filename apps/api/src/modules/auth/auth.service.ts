@@ -133,6 +133,14 @@ export class AuthService {
           where: { id: user.id },
           data: { lockedUntil },
         });
+        await tx.session.updateMany({
+          where: {
+            userId: user.id,
+            organizationId: user.organizationId,
+            revokedAt: null,
+          },
+          data: { revokedAt: new Date() },
+        });
       }
 
       await tx.auditLog.create({
