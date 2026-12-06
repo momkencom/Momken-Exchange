@@ -1,3 +1,4 @@
+import * as argon2 from 'argon2';
 import { prisma } from '../src';
 
 async function seedOrganization(params: {
@@ -9,6 +10,7 @@ async function seedOrganization(params: {
   adminName: string;
   secondUserEmail: string;
   secondUserName: string;
+  passwordHash: string;
 }) {
   const org = await prisma.organization.upsert({
     where: { slug: params.slug },
@@ -19,7 +21,7 @@ async function seedOrganization(params: {
       slug: params.slug,
       primaryDomain: params.primaryDomain,
       plan: 'ENTERPRISE',
-      enforceMfa: true,
+      enforceMfa: false,
     },
   });
 
@@ -52,8 +54,8 @@ async function seedOrganization(params: {
         organizationId: org.id,
         email: u.email,
         username: u.username,
-        passwordHash: '$argon2id$v=19$m=65536,t=3,p=4$seeded_demo_hash',
-        mfaEnabled: true,
+        passwordHash: params.passwordHash,
+        mfaEnabled: false,
         profile: {
           create: {
             firstName,
@@ -104,7 +106,14 @@ async function seedOrganization(params: {
 }
 
 async function main() {
+  const demoPassword = process.env.DEMO_SEED_PASSWORD;
+  if (!demoPassword || demoPassword.length < 12) {
+    throw new Error('Set DEMO_SEED_PASSWORD to a password of at least 12 characters before running the demo seed.');
+  }
+  const passwordHash = await argon2.hash(demoPassword, { type: argon2.argon2id });
+
   await seedOrganization({
+    passwordHash,
     id: 'org_meridian',
     name: 'Meridian Aerospace',
     slug: 'meridian-aero',
@@ -116,6 +125,7 @@ async function main() {
   });
 
   await seedOrganization({
+    passwordHash,
     id: 'org_nordic',
     name: 'Nordic BioLabs',
     slug: 'nordic-bio',
