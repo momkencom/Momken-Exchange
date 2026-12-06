@@ -17,7 +17,7 @@ jobs:
     env:
       NODE_ENV: development
       DATABASE_PROVIDER: sqlite
-      DATABASE_URL: file:\${{ github.workspace }}/packages/database/prisma/dev.db
+      DATABASE_URL: file:${{ github.workspace }}/packages/database/prisma/dev.db
       ACCESS_TOKEN_SECRET: integration-test-access-token-secret-with-32-bytes
       MFA_ENCRYPTION_KEY: ERERERERERERERERERERERERERERERERERERERERERE=
     steps:
