@@ -2,9 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import * as argon2 from 'argon2';
 import { randomUUID } from 'node:crypto';
 import { prisma } from '@vanguard/database';
-import {
-  AuthService,
-} from './auth.service';
+import { AuthService } from './auth.service';
 import { parseRefreshToken, totpCodeAt } from './auth-crypto';
 import { verifyAccessToken } from './access-token';
 
@@ -17,6 +15,7 @@ const organizationId = randomUUID();
 const organizationSlug = `auth-test-${organizationId.slice(0, 8)}`;
 const adminEmail = `admin+${organizationId.slice(0, 8)}@example.test`;
 const lockoutEmail = `lockout+${organizationId.slice(0, 8)}@example.test`;
+const adminUsername = `admin-${organizationId.slice(0, 8)}`;
 
 const loginInput = {
   organizationSlug,
@@ -26,22 +25,25 @@ const loginInput = {
 
 let adminUserId = '';
 let lockoutUserId = '';
+let totpSecret = '';
+let recoveryCodes: string[] = [];
 
-function principalFromAccessToken(
-  token: string,
-  user: { id: string; organizationId: string; email: string; username: string }
-) {
+function principalFromAccessToken(token: string) {
   const claims = verifyAccessToken(token, process.env.ACCESS_TOKEN_SECRET!);
   return {
-    userId: user.id,
-    organizationId: user.organizationId,
+    userId: adminUserId,
+    organizationId,
     sessionId: claims.sid,
-    email: user.email,
-    username: user.username,
+    email: adminEmail,
+    username: adminUsername,
     roles: [],
     permissions: [],
     mfaSetupRequired: claims.mfa_setup === true,
   };
+}
+
+function currentTotpCode(): string {
+  return totpCodeAt(totpSecret, Math.floor(Date.now() / 1000));
 }
 
 describe('authentication service integration', () => {
@@ -61,7 +63,7 @@ describe('authentication service integration', () => {
       data: {
         organizationId: organization.id,
         email: adminEmail,
-        username: `admin-${organizationId.slice(0, 8)}`,
+        username: adminUsername,
         passwordHash,
       },
     });
@@ -91,53 +93,51 @@ describe('authentication service integration', () => {
     expect(parseRefreshToken(result.refreshToken).sessionId).toBe(claims.sid);
   });
 
-  it('enrolls TOTP and issues one-time recovery codes', async () => {
+  it('enrolls TOTP, issues recovery codes, and consumes each recovery code once', async () => {
     const login = await auth.login(loginInput);
-    const principal = principalFromAccessToken(login.accessToken, {
-      id: adminUserId,
-      organizationId,
-      email: adminEmail,
-      username: `admin-${organizationId.slice(0, 8)}`,
-    });
-
+    const principal = principalFromAccessToken(login.accessToken);
     const enrollment = await auth.beginMfaEnrollment(principal);
     expect(enrollment.otpauthUrl).toContain('otpauth://totp/');
-    const code = totpCodeAt(enrollment.secret, Math.floor(Date.now() / 1000));
-    const verified = await auth.verifyMfaEnrollment(principal, code);
+    totpSecret = enrollment.secret;
 
-    expect(verified.recoveryCodes).toHaveLength(10);
+    const verified = await auth.verifyMfaEnrollment(principal, currentTotpCode());
+    recoveryCodes = verified.recoveryCodes;
+    expect(recoveryCodes).toHaveLength(10);
     expect(verified.accessToken.length).toBeGreaterThan(100);
-    const user = await prisma.user.findUniqueOrThrow({ where: { id: adminUserId } });
-    expect(user.mfaEnabled).toBe(true);
-    expect(await prisma.mfaRecoveryCode.count({ where: { userId: adminUserId, usedAt: null } })).toBe(10);
-  });
 
-  it('requires a valid TOTP or one-time recovery code at login', async () => {
-    await expect(auth.login(loginInput)).rejects.toThrow();
-
-    const user = await prisma.user.findUniqueOrThrow({ where: { id: adminUserId } });
-    const secret = (await auth.beginMfaEnrollment(
-      principalFromAccessToken(
-        (await auth.login({ ...loginInput, totpCode: '000000' }).catch(() => ({ accessToken: '' }))).accessToken,
-        { id: adminUserId, organizationId, email: adminEmail, username: `admin-${organizationId.slice(0, 8)}` }
-      )
-    ).catch(() => ({ secret: '' }))).secret;
-    expect(user.mfaEnabled).toBe(true);
-    expect(secret).toBe('');
-  });
-
-  it('rotates refresh tokens and revokes the session on token reuse', async () => {
-    const code = await prisma.mfaRecoveryCode.findFirstOrThrow({
+    const storedUser = await prisma.user.findUniqueOrThrow({ where: { id: adminUserId } });
+    expect(storedUser.mfaEnabled).toBe(true);
+    expect(await prisma.mfaRecoveryCode.count({
       where: { userId: adminUserId, usedAt: null },
-    });
-    const recoveryCode = 'not-a-recovery-code';
-    expect(code.codeHash).not.toBe(recoveryCode);
+    })).toBe(10);
 
-    const current = await auth.login({
+    await expect(auth.login(loginInput)).rejects.toThrow();
+    const totpLogin = await auth.login({ ...loginInput, totpCode: currentTotpCode() });
+    expect(totpLogin.mfaSetupRequired).toBe(false);
+
+    const recoveryLogin = await auth.login({
       ...loginInput,
-      totpCode: totpCodeAt('JBSWY3DPEHPK3PXP', Math.floor(Date.now() / 1000)),
-    }).catch(() => null);
-    expect(current).toBeNull();
+      recoveryCode: recoveryCodes[0],
+    });
+    expect(recoveryLogin.accessToken.length).toBeGreaterThan(100);
+
+    await expect(auth.login({
+      ...loginInput,
+      recoveryCode: recoveryCodes[0],
+    })).rejects.toThrow();
+  });
+
+  it('rotates refresh tokens and revokes the session when an old token is reused', async () => {
+    const login = await auth.login({ ...loginInput, totpCode: currentTotpCode() });
+    const sessionId = parseRefreshToken(login.refreshToken).sessionId;
+    const rotated = await auth.refresh(login.refreshToken);
+
+    expect(rotated.refreshToken).not.toBe(login.refreshToken);
+    expect(rotated.accessToken.length).toBeGreaterThan(100);
+
+    await expect(auth.refresh(login.refreshToken)).rejects.toThrow(/reuse/i);
+    const session = await prisma.session.findUniqueOrThrow({ where: { id: sessionId } });
+    expect(session.revokedAt).not.toBeNull();
   });
 
   it('locks an account after five invalid password attempts', async () => {
