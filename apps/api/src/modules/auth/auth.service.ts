@@ -369,6 +369,7 @@ export class AuthService {
         mfaValid = false;
       }
       if (!mfaValid) {
+        await this.recordFailedLogin(user, request);
         await this.audit(
           organization.id,
           'LOGIN_MFA_FAILED',
