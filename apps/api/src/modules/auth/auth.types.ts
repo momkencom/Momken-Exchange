@@ -6,4 +6,5 @@ export interface AuthenticatedPrincipal {
   username: string;
   roles: string[];
   permissions: string[];
+  mfaSetupRequired?: boolean;
 }

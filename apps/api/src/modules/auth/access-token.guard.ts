@@ -10,6 +10,7 @@ import type { AuthenticatedPrincipal } from './auth.types';
 
 interface AuthenticatedRequest {
   headers: { authorization?: string };
+  url?: string;
   user?: AuthenticatedPrincipal;
 }
 
@@ -35,6 +36,13 @@ export class AccessTokenGuard implements CanActivate {
       );
     } catch {
       throw new UnauthorizedException('Invalid or expired access token.');
+    }
+
+    if (claims.mfa_setup) {
+      const path = request.url?.split('?')[0];
+      if (path !== '/auth/mfa/enroll' && path !== '/auth/mfa/verify-enrollment') {
+        throw new ForbiddenException('Complete MFA enrollment before accessing Exchange.');
+      }
     }
 
     const now = new Date();
@@ -89,6 +97,7 @@ export class AccessTokenGuard implements CanActivate {
       username: session.user.username,
       roles,
       permissions,
+      mfaSetupRequired: claims.mfa_setup === true,
     };
 
     return true;
