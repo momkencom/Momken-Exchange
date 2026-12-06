@@ -218,3 +218,21 @@ export const DisableMfaSchema = z.object({
 export type AuthLoginInput = z.infer<typeof AuthLoginSchema>;
 export type MfaCodeInput = z.infer<typeof MfaCodeSchema>;
 export type DisableMfaInput = z.infer<typeof DisableMfaSchema>;
+
+export const CreateDraftSchema = z.object({
+  to: z.array(EmailAddressSchema).max(100).default([]),
+  cc: z.array(EmailAddressSchema).max(100).default([]),
+  bcc: z.array(EmailAddressSchema).max(100).default([]),
+  subject: z.string().trim().max(998).default(''),
+  bodyText: z.string().max(1_000_000).default(''),
+  importance: z.enum(['LOW', 'NORMAL', 'HIGH']).default('NORMAL'),
+});
+
+export const UpdateMessageSchema = z.object({
+  isRead: z.boolean().optional(),
+  flagged: z.boolean().optional(),
+}).refine((value) => value.isRead !== undefined || value.flagged !== undefined, {
+  message: 'At least one message property must be updated.',
+});
+export type CreateDraftInput = z.infer<typeof CreateDraftSchema>;
+export type UpdateMessageInput = z.infer<typeof UpdateMessageSchema>;
