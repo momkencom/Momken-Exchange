@@ -3,7 +3,8 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
-  TooManyRequestsException,
+  HttpException,
+  HttpStatus,
   UnauthorizedException,
 } from '@nestjs/common';
 import { Prisma, prisma } from '@vanguard/database';
@@ -321,7 +322,7 @@ export class AuthService {
 
     const now = new Date();
     if (user.lockedUntil && user.lockedUntil > now) {
-      throw new TooManyRequestsException('Account is temporarily locked. Try again later.');
+      throw new HttpException('Account is temporarily locked. Try again later.', HttpStatus.TOO_MANY_REQUESTS);
     }
 
     if (user.lockedUntil && user.lockedUntil <= now) {
