@@ -115,7 +115,7 @@ export const CreateNoteSchema = z.object({
 export const CreateContactSchema = z.object({
   organizationId: z.string().min(1),
   displayName: z.string().trim().min(2).max(120),
-  email: EmailAddressSchema,
+  email: EmailAddressSchema.transform((value) => value.toLowerCase()),
   phone: z.string().trim().max(60).default(''),
   department: z.string().trim().max(80).default('External'),
   jobTitle: z.string().trim().max(80).default('Contact'),

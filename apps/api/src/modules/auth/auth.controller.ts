@@ -62,7 +62,15 @@ function requestMetadata(request: AuthHttpRequest): AuthRequestMetadata {
 function assertTrustedRefreshOrigin(request: AuthHttpRequest): void {
   const origin = request.headers.origin;
   const allowedOrigin = process.env.WEB_ORIGIN ?? 'http://localhost:3000';
-  if (!origin || origin !== allowedOrigin) {
+  let normalizedOrigin = '';
+  let normalizedAllowedOrigin = '';
+  try {
+    normalizedOrigin = new URL(origin ?? '').origin;
+    normalizedAllowedOrigin = new URL(allowedOrigin).origin;
+  } catch {
+    throw new ForbiddenException('Refresh requests must originate from the configured web application.');
+  }
+  if (!origin || normalizedOrigin !== normalizedAllowedOrigin) {
     throw new ForbiddenException('Refresh requests must originate from the configured web application.');
   }
 }
