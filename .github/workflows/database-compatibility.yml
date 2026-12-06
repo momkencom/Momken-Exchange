@@ -33,7 +33,7 @@ jobs:
           node-version: 22
 
       - name: Install workspace dependencies
-        run: pnpm install --no-frozen-lockfile
+        run: pnpm install --filter @vanguard/database --no-frozen-lockfile
 
       - name: Validate PostgreSQL and SQLite schemas
         run: pnpm --filter @vanguard/database db:validate:all
