@@ -7,6 +7,7 @@ import {
   computeThreadKey,
   evaluateMailboxInboxRules,
   expandDistributionGroups,
+  findMailboxOwnedDraft,
   extractDomain,
 } from '@/packages/mail-core/src/index';
 import { OutboundRelayService } from '@/apps/mail-server/src/outbound-relay.service';
@@ -62,10 +63,15 @@ export async function POST(req: NextRequest) {
     // Handle Saving/Updating Drafts directly without transmitting over SMTP
     if (input.actionMode === 'DRAFT') {
       if (input.draftMessageId) {
-        const existingDraft = dataset.messages.find(
-          (m) => m.id === input.draftMessageId && m.folder === 'DRAFTS'
+        const existingDraft = findMailboxOwnedDraft(
+          dataset.messages,
+          input.draftMessageId,
+          senderMailbox.id
         );
-        if (existingDraft) {
+        if (!existingDraft) {
+          return NextResponse.json({ error: 'Draft not found in this mailbox' }, { status: 404 });
+        }
+        {
           existingDraft.to = input.to.map((addr) => ({ address: addr }));
           existingDraft.cc = input.cc.map((addr) => ({ address: addr }));
           existingDraft.bcc = input.bcc.map((addr) => ({ address: addr }));
@@ -121,11 +127,17 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ message: draftMsg, draftSaved: true });
     }
 
-    // Remove source draft if user sent an existing draft
+    // A draft may only be sent by the mailbox that owns it.
     if (input.draftMessageId) {
-      dataset.messages = dataset.messages.filter(
-        (m) => !(m.id === input.draftMessageId && m.folder === 'DRAFTS')
+      const sourceDraft = findMailboxOwnedDraft(
+        dataset.messages,
+        input.draftMessageId,
+        senderMailbox.id
       );
+      if (!sourceDraft) {
+        return NextResponse.json({ error: 'Draft not found in this mailbox' }, { status: 404 });
+      }
+      dataset.messages = dataset.messages.filter((message) => message !== sourceDraft);
     }
 
     // Expand Distribution Lists in To / Cc / Bcc

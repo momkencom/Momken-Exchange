@@ -441,3 +441,22 @@ export function evaluateMailboxInboxRules(params: {
 
   return { targetFolder, customFolderName, categoriesToAdd, markAsRead, matchedRuleNames };
 }
+
+
+/**
+ * Finds a draft only when it belongs to the mailbox performing the operation.
+ * Draft IDs are not authorization: mailbox ownership must be checked on every
+ * update or send operation, even inside the same organization.
+ */
+export function findMailboxOwnedDraft<T extends { id: string; mailboxId: string; folder: string }>(
+  messages: readonly T[],
+  draftMessageId: string,
+  mailboxId: string
+): T | undefined {
+  return messages.find(
+    (message) =>
+      message.id === draftMessageId &&
+      message.mailboxId === mailboxId &&
+      message.folder === 'DRAFTS'
+  );
+}

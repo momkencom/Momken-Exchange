@@ -8,6 +8,7 @@ import {
   evaluateTransportRules,
   expandDistributionGroups,
   filterMessagesAdvanced,
+  findMailboxOwnedDraft,
   generateIcsEvent,
   isDangerousAttachment,
   normalizeSubjectForThreading,
@@ -296,5 +297,29 @@ test('filterMessagesAdvanced filters by custom folder, attachments, importance, 
       listFilter: 'ALL',
     }).length,
     0
+  );
+});
+
+test('findMailboxOwnedDraft only returns drafts owned by the requesting mailbox', () => {
+  const messages = [
+    { id: 'draft_shared', mailboxId: 'mbx_nadia', folder: 'DRAFTS', subject: 'Private draft' },
+    { id: 'draft_sent', mailboxId: 'mbx_nadia', folder: 'SENT', subject: 'Sent message' },
+  ];
+
+  assert.equal(
+    findMailboxOwnedDraft(messages, 'draft_shared', 'mbx_nadia'),
+    messages[0]
+  );
+  assert.equal(
+    findMailboxOwnedDraft(messages, 'draft_shared', 'mbx_henrik'),
+    undefined
+  );
+  assert.equal(
+    findMailboxOwnedDraft(messages, 'draft_sent', 'mbx_nadia'),
+    undefined
+  );
+  assert.equal(
+    findMailboxOwnedDraft(messages, 'missing', 'mbx_nadia'),
+    undefined
   );
 });
