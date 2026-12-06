@@ -1,14 +1,25 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { after, describe, it } from 'node:test';
 import { PrismaClient } from '../generated/sqlite';
 
 describe('SQLite development database integration', () => {
   const directory = mkdtempSync(join(tmpdir(), 'vanguard-sqlite-'));
+  const databaseUrl = `file:${join(directory, 'integration.db')}`;
+  execFileSync(
+    'prisma',
+    ['db', 'push', '--schema', resolve(__dirname, '../prisma/schema.sqlite.prisma'), '--skip-generate'],
+    {
+      cwd: resolve(__dirname, '..'),
+      env: { ...process.env, DATABASE_URL: databaseUrl },
+      stdio: 'inherit',
+    }
+  );
   const prisma = new PrismaClient({
-    datasources: { db: { url: `file:${join(directory, 'integration.db')}` } },
+    datasources: { db: { url: databaseUrl } },
   });
 
   after(async () => {
