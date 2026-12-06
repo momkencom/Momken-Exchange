@@ -194,7 +194,7 @@ export type CreateTransportRuleInput = z.infer<typeof CreateTransportRuleSchema>
 
 export const AuthLoginSchema = z.object({
   organizationSlug: z.string().trim().min(2).max(100).regex(/^[a-z0-9-]+$/i),
-  email: EmailAddressSchema,
+  email: EmailAddressSchema.transform((value) => value.toLowerCase()),
   password: z.string().min(1).max(1024),
   totpCode: z.string().regex(/^\d{6}$/).optional(),
   recoveryCode: z.string().regex(/^[A-Fa-f0-9]{4}(?:-[A-Fa-f0-9]{4}){7}$/).optional(),
