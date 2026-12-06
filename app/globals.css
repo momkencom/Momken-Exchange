@@ -1,0 +1,40 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --fluent-brand: #0f6cbd;
+    --fluent-brand-hover: #115ea3;
+    --fluent-brand-pressed: #0c3b5e;
+    --fluent-brand-tint: #ebf3fc;
+    --fluent-canvas: #f5f5f5;
+    --fluent-surface: #ffffff;
+    --fluent-subtle: #fafafa;
+    --fluent-border: #e0e0e0;
+  }
+
+  .dark {
+    --fluent-brand: #479ef5;
+    --fluent-brand-hover: #62abf5;
+    --fluent-brand-pressed: #2886de;
+    --fluent-brand-tint: #132b45;
+    --fluent-canvas: #141414;
+    --fluent-surface: #1f1f1f;
+    --fluent-subtle: #181818;
+    --fluent-border: #2e2e2e;
+  }
+
+  body {
+    font-family: var(--font-dm-sans), system-ui, -apple-system, sans-serif;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    background-color: var(--fluent-canvas);
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-plus-jakarta), system-ui, -apple-system, sans-serif;
+  }
+
+  code, pre, .font-mono {
+    font-family: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, monospace;
+  }
+}

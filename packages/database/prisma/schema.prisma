@@ -1,0 +1,895 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================================
+// 1. MULTI-TENANCY, ORGANIZATIONS & DOMAINS
+// ============================================================================
+
+enum TenantPlan {
+  STANDARD
+  ENTERPRISE
+  SOVEREIGN
+}
+
+enum TenantStatus {
+  ACTIVE
+  SUSPENDED
+  PENDING_DELETION
+}
+
+enum DomainStatus {
+  PENDING_VERIFICATION
+  VERIFIED
+  SUSPENDED
+}
+
+model Organization {
+  id                     String       @id @default(cuid())
+  name                   String
+  slug                   String       @unique
+  primaryDomain          String       @unique
+  plan                   TenantPlan   @default(ENTERPRISE)
+  status                 TenantStatus @default(ACTIVE)
+  defaultQuotaMb         Int          @default(51200) // 50 GB default mailbox quota
+  maxUsers               Int          @default(5000)
+  enforceMfa             Boolean      @default(false)
+  passwordMinLength      Int          @default(12)
+  retentionDays          Int          @default(2555)  // 7 years compliance default
+  createdAt              DateTime     @default(now())
+  updatedAt              DateTime     @updatedAt
+  deletedAt              DateTime?
+
+  domains                Domain[]
+  domainVerifications    DomainVerification[]
+  users                  User[]
+  roles                  Role[]
+  sessions               Session[]
+  mailboxes              Mailbox[]
+  mailboxAliases         MailboxAlias[]
+  mailboxPermissions     MailboxPermission[]
+  folders                Folder[]
+  emailThreads           EmailThread[]
+  emailMessages          EmailMessage[]
+  emailAttachments       EmailAttachment[]
+  emailFlags             EmailFlag[]
+  emailCategories        EmailCategory[]
+  emailRules             EmailRule[]
+  distributionGroups     DistributionGroup[]
+  calendars              Calendar[]
+  calendarEvents         CalendarEvent[]
+  contacts               Contact[]
+  contactGroups          ContactGroup[]
+  taskLists              TaskList[]
+  tasks                  Task[]
+  notes                  Note[]
+  notifications          Notification[]
+  auditLogs              AuditLog[]
+  retentionPolicies      RetentionPolicy[]
+  transportRules         TransportRule[]
+  mailDeliveries         MailDelivery[]
+  mailQueues             MailQueue[]
+  subscriptions          Subscription[]
+  systemSettings         SystemSetting[]
+
+  @@index([status, deletedAt])
+}
+
+model Domain {
+  id                  String       @id @default(cuid())
+  organizationId      String
+  domainName          String       @unique
+  isDefault           Boolean      @default(false)
+  status              DomainStatus @default(PENDING_VERIFICATION)
+  mxTarget            String       @default("mx1.vanguard-exchange.local")
+  spfRecord           String?
+  dkimSelector        String       @default("vg2026")
+  dkimPublicKey       String?
+  dkimPrivateKeyEnc   String?      // Encrypted at rest; never exposed to API clients
+  dmarcPolicy         String       @default("v=DMARC1; p=quarantine; rua=mailto:dmarc@vanguard-exchange.local")
+  verifiedAt          DateTime?
+  createdAt           DateTime     @default(now())
+  updatedAt           DateTime     @updatedAt
+
+  organization        Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  verifications       DomainVerification[]
+
+  @@unique([organizationId, domainName])
+  @@index([organizationId, status])
+}
+
+model DomainVerification {
+  id             String       @id @default(cuid())
+  organizationId String
+  domainId       String
+  recordType     String       // TXT | MX | CNAME
+  host           String
+  expectedValue  String
+  observedValue  String?
+  isVerified     Boolean      @default(false)
+  checkedAt      DateTime?
+  createdAt      DateTime     @default(now())
+
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  domain         Domain       @relation(fields: [domainId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, domainId])
+}
+
+// ============================================================================
+// 2. IDENTITY, RBAC & SESSIONS (TENANT-SCOPED)
+// ============================================================================
+
+enum UserStatus {
+  ACTIVE
+  INVITED
+  SUSPENDED
+  LOCKED
+}
+
+model User {
+  id                  String     @id @default(cuid())
+  organizationId      String
+  email               String
+  username            String
+  passwordHash        String
+  status              UserStatus @default(ACTIVE)
+  mfaEnabled          Boolean    @default(false)
+  mfaSecretEnc        String?
+  failedLoginAttempts Int        @default(0)
+  lockedUntil         DateTime?
+  lastLoginAt         DateTime?
+  lastLoginIp         String?
+  preferredLocale     String     @default("en")
+  preferredTheme      String     @default("light")
+  createdAt           DateTime   @default(now())
+  updatedAt           DateTime   @updatedAt
+  deletedAt           DateTime?
+
+  organization        Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  profile             UserProfile?
+  userRoles           UserRole[]
+  sessions            Session[]
+  primaryMailboxes    Mailbox[]           @relation("MailboxOwner")
+  mailboxPermissions  MailboxPermission[]
+  calendarPermissions CalendarPermission[]
+  emailFlags          EmailFlag[]
+  notifications       Notification[]
+  auditLogs           AuditLog[]
+  assignedTasks       Task[]              @relation("TaskAssignee")
+  createdTasks        Task[]              @relation("TaskCreator")
+  notes               Note[]
+
+  @@unique([organizationId, email])
+  @@unique([organizationId, username])
+  @@index([organizationId, status, deletedAt])
+}
+
+model UserProfile {
+  id             String    @id @default(cuid())
+  userId         String    @unique
+  firstName      String
+  lastName       String
+  displayName    String
+  title          String?
+  department     String?
+  team           String?
+  officeLocation String?
+  phone          String?
+  timezone       String    @default("UTC")
+  avatarUrl      String?
+  managerId      String?
+  updatedAt      DateTime  @updatedAt
+
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Role {
+  id             String     @id @default(cuid())
+  organizationId String
+  name           String
+  description    String?
+  isSystem       Boolean    @default(false)
+  createdAt      DateTime   @default(now())
+
+  organization   Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  permissions    RolePermission[]
+  userRoles      UserRole[]
+
+  @@unique([organizationId, name])
+}
+
+model Permission {
+  id          String           @id @default(cuid())
+  code        String           @unique // e.g. "mailbox:read", "admin:transport_rules:write"
+  resource    String
+  action      String
+  description String?
+  roles       RolePermission[]
+}
+
+model RolePermission {
+  roleId       String
+  permissionId String
+
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+}
+
+model UserRole {
+  id         String   @id @default(cuid())
+  userId     String
+  roleId     String
+  assignedAt DateTime @default(now())
+
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role       Role     @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, roleId])
+}
+
+model Session {
+  id               String    @id @default(cuid())
+  organizationId   String
+  userId           String
+  refreshTokenHash String    @unique
+  userAgent        String?
+  ipAddress        String?
+  expiresAt        DateTime
+  revokedAt        DateTime?
+  createdAt        DateTime  @default(now())
+
+  organization     Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user             User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, userId, revokedAt])
+}
+
+// ============================================================================
+// 3. MAILBOXES, ALIASES, PERMISSIONS & FOLDERS
+// ============================================================================
+
+enum MailboxType {
+  USER
+  SHARED
+  ROOM
+  EQUIPMENT
+}
+
+enum MailboxStatus {
+  ACTIVE
+  ARCHIVED
+  LITIGATION_HOLD
+  SUSPENDED
+}
+
+enum MailboxAccessLevel {
+  FULL_ACCESS
+  SEND_AS
+  SEND_ON_BEHALF
+  READ_ONLY
+}
+
+enum SystemFolderType {
+  INBOX
+  SENT
+  DRAFTS
+  DELETED
+  JUNK
+  ARCHIVE
+  OUTBOX
+  CUSTOM
+}
+
+model Mailbox {
+  id                  String        @id @default(cuid())
+  organizationId      String
+  ownerUserId         String?
+  type                MailboxType   @default(USER)
+  status              MailboxStatus @default(ACTIVE)
+  primaryAddress      String
+  displayName         String
+  quotaMb             Int           @default(51200)
+  usedBytes           BigInt        @default(0)
+  autoReplyEnabled    Boolean       @default(false)
+  autoReplySubject    String?
+  autoReplyBody       String?
+  signatureHtml       String?
+  litigationHold      Boolean       @default(false)
+  roomCapacity        Int?
+  roomLocation        String?
+  equipmentAssetTag   String?
+  createdAt           DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
+  deletedAt           DateTime?
+
+  organization        Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  ownerUser           User?               @relation("MailboxOwner", fields: [ownerUserId], references: [id], onDelete: SetNull)
+  aliases             MailboxAlias[]
+  permissions         MailboxPermission[]
+  folders             Folder[]
+  threads             EmailThread[]
+  messages            EmailMessage[]
+  rules               EmailRule[]
+  calendars           Calendar[]
+  contacts            Contact[]
+  contactGroups       ContactGroup[]
+  taskLists           TaskList[]
+  mailDeliveries      MailDelivery[]
+
+  @@unique([organizationId, primaryAddress])
+  @@index([organizationId, type, status, deletedAt])
+}
+
+model MailboxAlias {
+  id             String       @id @default(cuid())
+  organizationId String
+  mailboxId      String
+  address        String
+  isPrimary      Boolean      @default(false)
+  createdAt      DateTime     @default(now())
+
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  mailbox        Mailbox      @relation(fields: [mailboxId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, address])
+  @@index([mailboxId])
+}
+
+model MailboxPermission {
+  id             String             @id @default(cuid())
+  organizationId String
+  mailboxId      String
+  userId         String
+  accessLevel    MailboxAccessLevel
+  grantedAt      DateTime           @default(now())
+
+  organization   Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  mailbox        Mailbox            @relation(fields: [mailboxId], references: [id], onDelete: Cascade)
+  user           User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([mailboxId, userId, accessLevel])
+  @@index([organizationId, userId])
+}
+
+model Folder {
+  id             String           @id @default(cuid())
+  organizationId String
+  mailboxId      String
+  parentId       String?
+  name           String
+  systemType     SystemFolderType @default(CUSTOM)
+  sortOrder      Int              @default(100)
+  unreadCount    Int              @default(0)
+  totalCount     Int              @default(0)
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  organization   Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  mailbox        Mailbox          @relation(fields: [mailboxId], references: [id], onDelete: Cascade)
+  parent         Folder?          @relation("FolderHierarchy", fields: [parentId], references: [id], onDelete: SetNull)
+  children       Folder[]         @relation("FolderHierarchy")
+  messages       EmailMessage[]
+
+  @@unique([mailboxId, parentId, name])
+  @@index([organizationId, mailboxId, systemType])
+}
+
+// ============================================================================
+// 4. EMAIL THREADS, MESSAGES, RECIPIENTS, ATTACHMENTS & RULES
+// ============================================================================
+
+enum EmailImportance {
+  LOW
+  NORMAL
+  HIGH
+}
+
+enum RecipientType {
+  TO
+  CC
+  BCC
+}
+
+enum DeliveryDirection {
+  INBOUND
+  OUTBOUND
+  INTERNAL
+}
+
+model EmailThread {
+  id              String         @id @default(cuid())
+  organizationId  String
+  mailboxId       String
+  subject         String
+  normalizedSubj  String
+  lastMessageAt   DateTime       @default(now())
+  messageCount    Int            @default(1)
+  unreadCount     Int            @default(0)
+  hasAttachments  Boolean        @default(false)
+
+  organization    Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  mailbox         Mailbox        @relation(fields: [mailboxId], references: [id], onDelete: Cascade)
+  messages        EmailMessage[]
+
+  @@index([organizationId, mailboxId, lastMessageAt(sort: Desc)])
+}
+
+model EmailMessage {
+  id                String            @id @default(cuid())
+  organizationId    String
+  mailboxId         String
+  folderId          String
+  threadId          String?
+  internetMessageId String
+  inReplyTo         String?
+  referencesHeader  String[]          @default([])
+  direction         DeliveryDirection @default(INBOUND)
+  fromAddress       String
+  fromName          String?
+  replyToAddress    String?
+  subject           String
+  snippet           String?
+  bodyText          String?
+  bodyHtml          String?
+  rawS3Key          String?           // Raw RFC 5322 MIME stored in S3/MinIO
+  sizeBytes         Int               @default(0)
+  importance        EmailImportance   @default(NORMAL)
+  isRead            Boolean           @default(false)
+  isDraft           Boolean           @default(false)
+  isFlagged         Boolean           @default(false)
+  hasAttachments    Boolean           @default(false)
+  spfResult         String?           // pass | fail | softfail | neutral | none
+  dkimResult        String?           // pass | fail | none
+  dmarcResult       String?           // pass | fail | none
+  spamScore         Float             @default(0)
+  scheduledSendAt   DateTime?
+  sentAt            DateTime?
+  receivedAt        DateTime          @default(now())
+  createdAt         DateTime          @default(now())
+  deletedAt         DateTime?
+
+  organization      Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  mailbox           Mailbox           @relation(fields: [mailboxId], references: [id], onDelete: Cascade)
+  folder            Folder            @relation(fields: [folderId], references: [id], onDelete: Restrict)
+  thread            EmailThread?      @relation(fields: [threadId], references: [id], onDelete: SetNull)
+  recipients        EmailRecipient[]
+  attachments       EmailAttachment[]
+  flags             EmailFlag[]
+  categories        EmailMessageCategory[]
+  deliveries        MailDelivery[]
+
+  @@unique([organizationId, mailboxId, internetMessageId])
+  @@index([organizationId, mailboxId, folderId, receivedAt(sort: Desc)])
+  @@index([organizationId, mailboxId, isRead])
+  @@index([threadId])
+}
+
+model EmailRecipient {
+  id          String        @id @default(cuid())
+  messageId   String
+  type        RecipientType
+  address     String
+  displayName String?
+
+  message     EmailMessage  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@index([messageId, type])
+  @@index([address])
+}
+
+model EmailAttachment {
+  id             String       @id @default(cuid())
+  organizationId String
+  messageId      String
+  filename       String
+  contentType    String
+  sizeBytes      Int
+  contentId      String?      // For inline cid: images
+  isInline       Boolean      @default(false)
+  s3Bucket       String
+  s3ObjectKey    String
+  sha256         String
+  scanStatus     String       @default("CLEAN") // PENDING | CLEAN | QUARANTINED
+  createdAt      DateTime     @default(now())
+
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  message        EmailMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, messageId])
+}
+
+model EmailFlag {
+  id             String       @id @default(cuid())
+  organizationId String
+  messageId      String
+  userId         String
+  status         String       @default("FLAGGED") // FLAGGED | COMPLETED
+  dueDate        DateTime?
+  reminderAt     DateTime?
+  createdAt      DateTime     @default(now())
+
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  message        EmailMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, userId])
+}
+
+model EmailCategory {
+  id             String                 @id @default(cuid())
+  organizationId String
+  name           String
+  colorHex       String
+  messages       EmailMessageCategory[]
+
+  organization   Organization           @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, name])
+}
+
+model EmailMessageCategory {
+  messageId  String
+  categoryId String
+
+  message    EmailMessage  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  category   EmailCategory @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@id([messageId, categoryId])
+}
+
+model EmailRule {
+  id             String       @id @default(cuid())
+  organizationId String
+  mailboxId      String
+  name           String
+  priority       Int          @default(10)
+  isEnabled      Boolean      @default(true)
+  stopProcessing Boolean      @default(false)
+  conditionsJson Json
+  actionsJson    Json
+  createdAt      DateTime     @default(now())
+
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  mailbox        Mailbox      @relation(fields: [mailboxId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, mailboxId, isEnabled, priority])
+}
+
+// ============================================================================
+// 5. DISTRIBUTION GROUPS, CALENDARS, CONTACTS & TASKS
+// ============================================================================
+
+model DistributionGroup {
+  id             String                    @id @default(cuid())
+  organizationId String
+  name           String
+  email          String
+  description    String?
+  isDynamic      Boolean                   @default(false)
+  dynamicFilter  Json?
+  requireAuth    Boolean                   @default(true)
+  createdAt      DateTime                  @default(now())
+
+  organization   Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  members        DistributionGroupMember[]
+
+  @@unique([organizationId, email])
+  @@index([organizationId])
+}
+
+model DistributionGroupMember {
+  id        String            @id @default(cuid())
+  groupId   String
+  address   String
+  role      String            @default("MEMBER") // OWNER | MEMBER
+
+  group     DistributionGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@unique([groupId, address])
+}
+
+model Calendar {
+  id             String               @id @default(cuid())
+  organizationId String
+  mailboxId      String
+  name           String
+  colorHex       String               @default("#0284c7")
+  timezone       String               @default("UTC")
+  isPrimary      Boolean              @default(false)
+  events         CalendarEvent[]
+  permissions    CalendarPermission[]
+
+  organization   Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  mailbox        Mailbox              @relation(fields: [mailboxId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, mailboxId])
+}
+
+model CalendarEvent {
+  id             String          @id @default(cuid())
+  organizationId String
+  calendarId     String
+  uidIcs         String
+  title          String
+  description    String?
+  location       String?
+  roomAddress    String?
+  startAt        DateTime
+  endAt          DateTime
+  timezone       String          @default("UTC")
+  isAllDay       Boolean         @default(false)
+  recurrenceRule String?
+  showAs         String          @default("BUSY") // FREE | TENTATIVE | BUSY | OOF
+  reminderMins   Int             @default(15)
+  organizerEmail String
+  createdAt      DateTime        @default(now())
+
+  organization   Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  calendar       Calendar        @relation(fields: [calendarId], references: [id], onDelete: Cascade)
+  attendees      EventAttendee[]
+
+  @@index([organizationId, calendarId, startAt, endAt])
+}
+
+model EventAttendee {
+  id             String        @id @default(cuid())
+  eventId        String
+  email          String
+  displayName    String?
+  isResource     Boolean       @default(false)
+  responseStatus String        @default("NEEDS_ACTION") // ACCEPTED | TENTATIVE | DECLINED | NEEDS_ACTION
+
+  event          CalendarEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@unique([eventId, email])
+}
+
+model CalendarPermission {
+  id          String   @id @default(cuid())
+  calendarId  String
+  userId      String
+  accessLevel String   @default("READ_DETAILS") // FREE_BUSY | READ_DETAILS | EDITOR | DELEGATE
+
+  calendar    Calendar @relation(fields: [calendarId], references: [id], onDelete: Cascade)
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([calendarId, userId])
+}
+
+model Contact {
+  id             String         @id @default(cuid())
+  organizationId String
+  mailboxId      String
+  firstName      String
+  lastName       String
+  displayName    String
+  email          String
+  phone          String?
+  company        String?
+  jobTitle       String?
+  department     String?
+  isShared       Boolean        @default(false)
+  notes          String?
+  createdAt      DateTime       @default(now())
+
+  organization   Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  mailbox        Mailbox        @relation(fields: [mailboxId], references: [id], onDelete: Cascade)
+  groups         ContactGroupMembership[]
+
+  @@index([organizationId, mailboxId, displayName])
+}
+
+model ContactGroup {
+  id             String                   @id @default(cuid())
+  organizationId String
+  mailboxId      String
+  name           String
+  members        ContactGroupMembership[]
+
+  organization   Organization             @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  mailbox        Mailbox                  @relation(fields: [mailboxId], references: [id], onDelete: Cascade)
+
+  @@unique([mailboxId, name])
+}
+
+model ContactGroupMembership {
+  contactId String
+  groupId   String
+
+  contact   Contact      @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  group     ContactGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@id([contactId, groupId])
+}
+
+model TaskList {
+  id             String       @id @default(cuid())
+  organizationId String
+  mailboxId      String
+  name           String
+  isShared       Boolean      @default(false)
+  tasks          Task[]
+
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  mailbox        Mailbox      @relation(fields: [mailboxId], references: [id], onDelete: Cascade)
+}
+
+model Task {
+  id             String       @id @default(cuid())
+  organizationId String
+  taskListId     String
+  creatorId      String
+  assigneeId     String?
+  title          String
+  description    String?
+  priority       String       @default("MEDIUM") // LOW | MEDIUM | HIGH | URGENT
+  status         String       @default("NOT_STARTED") // NOT_STARTED | IN_PROGRESS | COMPLETED
+  dueDate        DateTime?
+  reminderAt     DateTime?
+  completedAt    DateTime?
+  createdAt      DateTime     @default(now())
+
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  taskList       TaskList     @relation(fields: [taskListId], references: [id], onDelete: Cascade)
+  creator        User         @relation("TaskCreator", fields: [creatorId], references: [id], onDelete: Cascade)
+  assignee       User?        @relation("TaskAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, status, dueDate])
+}
+
+model Note {
+  id             String       @id @default(cuid())
+  organizationId String
+  userId         String
+  title          String
+  content        String
+  colorHex       String       @default("#fef9c3")
+  updatedAt      DateTime     @updatedAt
+
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, userId])
+}
+
+// ============================================================================
+// 6. TRANSPORT, QUEUES, NOTIFICATIONS, COMPLIANCE & AUDIT
+// ============================================================================
+
+model TransportRule {
+  id             String       @id @default(cuid())
+  organizationId String
+  name           String
+  priority       Int          @default(10)
+  direction      String       @default("ALL") // INBOUND | OUTBOUND | ALL
+  isEnabled      Boolean      @default(true)
+  conditionsJson Json
+  actionsJson    Json
+  createdAt      DateTime     @default(now())
+
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, isEnabled, priority])
+}
+
+model MailDelivery {
+  id                String            @id @default(cuid())
+  organizationId    String
+  mailboxId         String?
+  messageId         String?
+  internetMessageId String
+  direction         DeliveryDirection
+  senderAddress     String
+  recipientAddress  String
+  remoteMtaHost     String?
+  smtpStatusCode    Int               @default(250)
+  status            String            @default("DELIVERED") // QUEUED | DELIVERED | DEFERRED | BOUNCED | REJECTED
+  diagnosticText    String?
+  attemptCount      Int               @default(1)
+  processedAt       DateTime          @default(now())
+
+  organization      Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  mailbox           Mailbox?          @relation(fields: [mailboxId], references: [id], onDelete: SetNull)
+  message           EmailMessage?     @relation(fields: [messageId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, status, processedAt(sort: Desc)])
+}
+
+model MailQueue {
+  id             String       @id @default(cuid())
+  organizationId String
+  jobId          String       @unique
+  queueName      String       // smtp-inbound | smtp-outbound | mime-index
+  payloadJson    Json
+  status         String       @default("WAITING") // WAITING | ACTIVE | COMPLETED | FAILED
+  attempts       Int          @default(0)
+  nextAttemptAt  DateTime?
+  lastError      String?
+  createdAt      DateTime     @default(now())
+
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, queueName, status])
+}
+
+model Notification {
+  id             String       @id @default(cuid())
+  organizationId String
+  userId         String
+  type           String       // NEW_EMAIL | CALENDAR_REMINDER | MEETING_INVITE | TRANSPORT_ALERT
+  title          String
+  body           String
+  isRead         Boolean      @default(false)
+  createdAt      DateTime     @default(now())
+
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, userId, isRead])
+}
+
+model AuditLog {
+  id             String       @id @default(cuid())
+  organizationId String
+  actorUserId    String?
+  action         String       // e.g. "MAILBOX_PERMISSION_GRANTED", "DOMAIN_VERIFIED", "LOGIN_FAILED"
+  targetType     String
+  targetId       String
+  ipAddress      String?
+  metadataJson   Json?
+  createdAt      DateTime     @default(now())
+
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  actor          User?        @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, createdAt(sort: Desc)])
+  @@index([organizationId, action])
+}
+
+model RetentionPolicy {
+  id             String       @id @default(cuid())
+  organizationId String
+  name           String
+  retentionDays  Int
+  action         String       @default("ARCHIVE") // ARCHIVE | PERMANENT_DELETE | LEGAL_HOLD
+  isDefault      Boolean      @default(false)
+  createdAt      DateTime     @default(now())
+
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, name])
+}
+
+model Subscription {
+  id             String       @id @default(cuid())
+  organizationId String
+  plan           TenantPlan
+  seatsPurchased Int
+  seatsAssigned  Int          @default(0)
+  status         String       @default("ACTIVE")
+  renewsAt       DateTime
+
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+}
+
+model SystemSetting {
+  id             String        @id @default(cuid())
+  organizationId String?
+  key            String
+  valueJson      Json
+  updatedAt      DateTime      @updatedAt
+
+  organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, key])
+}

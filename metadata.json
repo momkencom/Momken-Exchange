@@ -1,0 +1,6 @@
+{
+  "name": "Vanguard Exchange",
+  "description": "Enterprise multi-tenant email, calendar, contacts, tasks, and SMTP mail transport platform.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

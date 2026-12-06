@@ -1,0 +1,232 @@
+export type TenantPlan = 'STANDARD' | 'ENTERPRISE' | 'SOVEREIGN';
+export type DomainStatus = 'PENDING_VERIFICATION' | 'VERIFIED' | 'SUSPENDED';
+export type MailboxType = 'USER' | 'SHARED' | 'ROOM' | 'EQUIPMENT';
+export type SystemFolderType = 'INBOX' | 'SENT' | 'DRAFTS' | 'DELETED' | 'JUNK' | 'ARCHIVE' | 'OUTBOX' | 'CUSTOM';
+export type EmailImportance = 'LOW' | 'NORMAL' | 'HIGH';
+export type DeliveryDirection = 'INBOUND' | 'OUTBOUND' | 'INTERNAL';
+export type AuthEvalResult = 'pass' | 'fail' | 'softfail' | 'neutral' | 'none';
+
+export interface EmailAddressInfo {
+  address: string;
+  name?: string;
+}
+
+export interface SmtpAuthSignals {
+  spf: AuthEvalResult;
+  dkim: AuthEvalResult;
+  dmarc: AuthEvalResult;
+  spamScore: number;
+  quarantineRecommended: boolean;
+  reasons: string[];
+}
+
+export interface ParsedAttachmentPayload {
+  filename: string;
+  contentType: string;
+  sizeBytes: number;
+  contentId?: string;
+  isInline: boolean;
+  sha256: string;
+  scanStatus: 'CLEAN' | 'QUARANTINED';
+  contentBase64?: string;
+}
+
+export interface IngestedEmailEnvelope {
+  ingestionId: string;
+  receivedAtIso: string;
+  organizationId: string;
+  targetMailboxIds: string[];
+  targetAddresses: string[];
+  envelopeFrom: string;
+  envelopeTo: string[];
+  remoteIp: string;
+  heloHost: string;
+  internetMessageId: string;
+  inReplyTo?: string;
+  references: string[];
+  threadKey: string;
+  from: EmailAddressInfo;
+  to: EmailAddressInfo[];
+  cc: EmailAddressInfo[];
+  bcc: EmailAddressInfo[];
+  replyTo?: EmailAddressInfo;
+  subject: string;
+  snippet: string;
+  bodyText: string;
+  bodyHtml: string;
+  sizeBytes: number;
+  attachments: ParsedAttachmentPayload[];
+  headers: Record<string, string>;
+  authSignals: SmtpAuthSignals;
+  appliedTransportRules: string[];
+  targetFolder: SystemFolderType;
+  rawMimeSha256: string;
+}
+
+export interface OrganizationSummary {
+  id: string;
+  name: string;
+  slug: string;
+  primaryDomain: string;
+  plan: TenantPlan;
+  enforceMfa: boolean;
+  retentionDays: number;
+  userCount: number;
+  mailboxCount: number;
+  storageUsedMb: number;
+  storageQuotaMb: number;
+}
+
+export interface DomainRecordSummary {
+  id: string;
+  organizationId: string;
+  domainName: string;
+  isDefault: boolean;
+  status: DomainStatus;
+  mxTarget: string;
+  spfRecord: string;
+  dkimSelector: string;
+  dkimPublicKeyPreview: string;
+  dmarcPolicy: string;
+}
+
+export interface MailboxSummary {
+  id: string;
+  organizationId: string;
+  type: MailboxType;
+  primaryAddress: string;
+  displayName: string;
+  department?: string;
+  title?: string;
+  quotaMb: number;
+  usedMb: number;
+  litigationHold: boolean;
+  delegates: string[];
+  aliases: string[];
+}
+
+export interface EmailMessageView {
+  id: string;
+  organizationId: string;
+  mailboxId: string;
+  folder: SystemFolderType;
+  customFolderName?: string;
+  threadId: string;
+  internetMessageId: string;
+  inReplyTo?: string;
+  direction: DeliveryDirection;
+  fromAddress: string;
+  fromName: string;
+  to: EmailAddressInfo[];
+  cc: EmailAddressInfo[];
+  subject: string;
+  snippet: string;
+  bodyText: string;
+  bodyHtml: string;
+  importance: EmailImportance;
+  isRead: boolean;
+  isFlagged: boolean;
+  categories: string[];
+  hasAttachments: boolean;
+  attachments: Array<{
+    id: string;
+    filename: string;
+    contentType: string;
+    sizeBytes: number;
+    scanStatus: 'CLEAN' | 'QUARANTINED';
+  }>;
+  spfResult: AuthEvalResult;
+  dkimResult: AuthEvalResult;
+  dmarcResult: AuthEvalResult;
+  spamScore: number;
+  receivedAt: string;
+}
+
+export interface CalendarEventView {
+  id: string;
+  organizationId: string;
+  title: string;
+  description?: string;
+  location: string;
+  roomAddress?: string;
+  startAt: string;
+  endAt: string;
+  organizerEmail: string;
+  showAs: 'FREE' | 'TENTATIVE' | 'BUSY' | 'OOF';
+  attendees: Array<{
+    email: string;
+    displayName: string;
+    isResource?: boolean;
+    responseStatus: 'ACCEPTED' | 'TENTATIVE' | 'DECLINED' | 'NEEDS_ACTION';
+  }>;
+}
+
+export interface ContactView {
+  id: string;
+  organizationId: string;
+  displayName: string;
+  email: string;
+  phone: string;
+  department: string;
+  jobTitle: string;
+  company: string;
+  isDirectoryUser: boolean;
+}
+
+export interface TaskView {
+  id: string;
+  organizationId: string;
+  title: string;
+  description?: string;
+  priority: 'LOW' | 'MEDIUM' | 'HIGH' | 'URGENT';
+  status: 'NOT_STARTED' | 'IN_PROGRESS' | 'COMPLETED';
+  dueDate: string;
+  assigneeEmail: string;
+  listName: string;
+}
+
+export interface TransportRuleView {
+  id: string;
+  organizationId: string;
+  name: string;
+  priority: number;
+  direction: 'INBOUND' | 'OUTBOUND' | 'ALL';
+  isEnabled: boolean;
+  conditionSummary: string;
+  actionSummary: string;
+}
+
+export interface AuditLogView {
+  id: string;
+  organizationId: string;
+  actorEmail: string;
+  action: string;
+  targetType: string;
+  targetId: string;
+  ipAddress: string;
+  createdAt: string;
+  details: string;
+}
+
+export interface MailDeliveryView {
+  id: string;
+  organizationId: string;
+  internetMessageId: string;
+  direction: DeliveryDirection;
+  senderAddress: string;
+  recipientAddress: string;
+  smtpStatusCode: number;
+  status: 'DELIVERED' | 'QUARANTINED' | 'REJECTED' | 'QUEUED';
+  diagnosticText: string;
+  processedAt: string;
+}
+
+export interface NestDomainModuleSpec {
+  moduleName: string;
+  domainBoundary: string;
+  ownsModels: string[];
+  publishedEvents: string[];
+  consumedDependencies: string[];
+  keyEndpoints: string[];
+  tenantIsolationRule: string;
+}
