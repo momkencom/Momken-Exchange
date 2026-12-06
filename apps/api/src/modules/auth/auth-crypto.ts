@@ -154,14 +154,14 @@ export function generateRecoveryCodes(count = 10): string[] {
   }
 
   return Array.from({ length: count }, () => {
-    const value = randomBytes(6).toString('hex').toUpperCase();
-    return `${value.slice(0, 4)}-${value.slice(4)}`;
+    const value = randomBytes(16).toString('hex').toUpperCase();
+    return value.match(/.{4}/g)!.join('-');
   });
 }
 
 export function hashRecoveryCode(code: string): string {
   const normalized = code.replace(/-/g, '').toUpperCase();
-  if (!/^[A-F0-9]{12}$/.test(normalized)) {
+  if (!/^[A-F0-9]{32}$/.test(normalized)) {
     throw new Error('Invalid recovery code format.');
   }
   return createHash('sha256').update(normalized).digest('hex');
