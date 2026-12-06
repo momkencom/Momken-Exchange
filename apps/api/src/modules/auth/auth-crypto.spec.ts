@@ -7,6 +7,7 @@ import {
   generateTotpSecret,
   hashRecoveryCode,
   hashRefreshToken,
+  secureHashEquals,
   parseRefreshToken,
   totpCodeAt,
   verifyTotpCode,
@@ -45,7 +46,11 @@ describe('authentication cryptography', () => {
     const sessionId = 'session_test_123';
     const token = createRefreshToken(sessionId);
     expect(parseRefreshToken(token)).toEqual({ sessionId, secret: expect.any(String) });
-    expect(hashRefreshToken(token)).toHaveLength(64);
+    const digest = hashRefreshToken(token);
+    expect(digest).toHaveLength(64);
+    expect(secureHashEquals(digest, digest)).toBe(true);
+    expect(secureHashEquals(digest, '0'.repeat(64))).toBe(false);
+    expect(secureHashEquals(digest, 'invalid')).toBe(false);
     expect(() => parseRefreshToken('not-a-refresh-token')).toThrow();
     expect(() => parseRefreshToken(sessionId + '.')).toThrow();
   });
