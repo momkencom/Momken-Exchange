@@ -112,7 +112,10 @@ describe('authentication service integration', () => {
     })).toBe(10);
 
     await expect(auth.login(loginInput)).rejects.toThrow();
-    const loginTotpCode = currentTotpCode();
+    const loginTotpCode = totpCodeAt(
+      totpSecret,
+      Math.floor(Date.now() / 30) * 30 + 30
+    );
     const totpLogin = await auth.login({ ...loginInput, totpCode: loginTotpCode });
     expect(totpLogin.mfaSetupRequired).toBe(false);
 
@@ -133,7 +136,7 @@ describe('authentication service integration', () => {
   });
 
   it('rotates refresh tokens and revokes the session when an old token is reused', async () => {
-    const login = await auth.login({ ...loginInput, totpCode: currentTotpCode() });
+    const login = await auth.login({ ...loginInput, recoveryCode: recoveryCodes[1] });
     const sessionId = parseRefreshToken(login.refreshToken).sessionId;
     const rotated = await auth.refresh(login.refreshToken);
 

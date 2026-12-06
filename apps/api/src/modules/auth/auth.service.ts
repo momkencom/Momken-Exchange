@@ -19,9 +19,9 @@ import {
   generateTotpSecret,
   hashRecoveryCode,
   hashRefreshToken,
+  matchingTotpStep,
   parseRefreshToken,
   secureHashEquals,
-  verifyTotpCode,
 } from './auth-crypto';
 import { signAccessToken } from './access-token';
 import type { AuthenticatedPrincipal } from './auth.types';
@@ -162,13 +162,26 @@ export class AuthService {
   }
 
   private async verifyLoginMfa(
-    user: { id: string; organizationId: string; email: string; mfaSecretEnc: string | null },
+    user: { id: string; organizationId: string; email: string; mfaSecretEnc: string | null; mfaLastTotpStep: number | null },
     input: Pick<AuthLoginInput, 'totpCode' | 'recoveryCode'>,
     request: AuthRequestMetadata
   ): Promise<boolean> {
     if (input.totpCode && user.mfaSecretEnc) {
       const secret = decryptMfaSecret(user.mfaSecretEnc, this.getMfaEncryptionKey());
-      return verifyTotpCode(secret, input.totpCode);
+      const acceptedStep = matchingTotpStep(secret, input.totpCode);
+      if (acceptedStep === null) return false;
+
+      const consumed = await prisma.user.updateMany({
+        where: {
+          id: user.id,
+          OR: [
+            { mfaLastTotpStep: null },
+            { mfaLastTotpStep: { lt: acceptedStep } },
+          ],
+        },
+        data: { mfaLastTotpStep: acceptedStep },
+      });
+      return consumed.count === 1;
     }
 
     if (!input.recoveryCode) return false;
@@ -585,16 +598,27 @@ export class AuthService {
     }
 
     const secret = decryptMfaSecret(user.mfaSecretEnc, this.getMfaEncryptionKey());
-    if (!verifyTotpCode(secret, code)) {
+    const acceptedStep = matchingTotpStep(secret, code);
+    if (acceptedStep === null) {
       throw new UnauthorizedException('Invalid MFA verification code.');
     }
 
     const recoveryCodes = generateRecoveryCodes(MFA_RECOVERY_CODE_COUNT);
     await prisma.$transaction(async (tx) => {
-      await tx.user.update({
-        where: { id: user.id },
-        data: { mfaEnabled: true },
+      const enrolled = await tx.user.updateMany({
+        where: {
+          id: user.id,
+          mfaEnabled: false,
+          OR: [
+            { mfaLastTotpStep: null },
+            { mfaLastTotpStep: { lt: acceptedStep } },
+          ],
+        },
+        data: { mfaEnabled: true, mfaLastTotpStep: acceptedStep },
       });
+      if (enrolled.count !== 1) {
+        throw new ConflictException('This MFA code has already been used. Request a new code.');
+      }
       await tx.mfaRecoveryCode.deleteMany({ where: { userId: user.id } });
       await tx.mfaRecoveryCode.createMany({
         data: recoveryCodes.map((recoveryCode) => ({
@@ -656,7 +680,7 @@ export class AuthService {
     await prisma.$transaction(async (tx) => {
       await tx.user.update({
         where: { id: user.id },
-        data: { mfaEnabled: false, mfaSecretEnc: null },
+        data: { mfaEnabled: false, mfaSecretEnc: null, mfaLastTotpStep: null },
       });
       await tx.mfaRecoveryCode.deleteMany({ where: { userId: user.id } });
       await tx.session.updateMany({

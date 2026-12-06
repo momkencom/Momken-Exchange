@@ -105,6 +105,13 @@ export function decryptMfaSecret(encrypted: string, key: Buffer): string {
   }
 }
 
+export function totpCounterAt(timestampSeconds: number): number {
+  if (!Number.isFinite(timestampSeconds) || timestampSeconds < 0) {
+    throw new Error('Invalid TOTP timestamp.');
+  }
+  return Math.floor(timestampSeconds / TOTP_STEP_SECONDS);
+}
+
 export function totpCodeAt(secret: string, timestampSeconds: number): string {
   if (!Number.isFinite(timestampSeconds) || timestampSeconds < 0) {
     throw new Error('Invalid TOTP timestamp.');
@@ -127,25 +134,41 @@ export function totpCodeAt(secret: string, timestampSeconds: number): string {
   return String(binary % 10 ** TOTP_DIGITS).padStart(TOTP_DIGITS, '0');
 }
 
+export function matchingTotpStep(
+  secret: string,
+  suppliedCode: string,
+  timestampSeconds = Math.floor(Date.now() / 1000),
+  window = 1
+): number | null {
+  if (
+    !/^\d{6}$/.test(suppliedCode) ||
+    !Number.isInteger(window) ||
+    window < 0 ||
+    window > 2 ||
+    !Number.isFinite(timestampSeconds) ||
+    timestampSeconds < 0
+  ) {
+    return null;
+  }
+
+  const supplied = Buffer.from(suppliedCode);
+  const currentStep = totpCounterAt(timestampSeconds);
+  for (let offset = -window; offset <= window; offset += 1) {
+    const acceptedStep = currentStep + offset;
+    if (acceptedStep < 0) continue;
+    const expected = Buffer.from(totpCodeAt(secret, acceptedStep * TOTP_STEP_SECONDS));
+    if (timingSafeEqual(supplied, expected)) return acceptedStep;
+  }
+  return null;
+}
+
 export function verifyTotpCode(
   secret: string,
   suppliedCode: string,
   timestampSeconds = Math.floor(Date.now() / 1000),
   window = 1
 ): boolean {
-  if (!/^\d{6}$/.test(suppliedCode) || !Number.isInteger(window) || window < 0 || window > 2) {
-    return false;
-  }
-
-  const supplied = Buffer.from(suppliedCode);
-  for (let offset = -window; offset <= window; offset += 1) {
-    const expected = Buffer.from(totpCodeAt(
-      secret,
-      timestampSeconds + offset * TOTP_STEP_SECONDS
-    ));
-    if (timingSafeEqual(supplied, expected)) return true;
-  }
-  return false;
+  return matchingTotpStep(secret, suppliedCode, timestampSeconds, window) !== null;
 }
 
 export function generateRecoveryCodes(count = 10): string[] {

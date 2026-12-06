@@ -7,6 +7,7 @@ import {
   generateTotpSecret,
   hashRecoveryCode,
   hashRefreshToken,
+  matchingTotpStep,
   secureHashEquals,
   parseRefreshToken,
   totpCodeAt,
@@ -31,6 +32,8 @@ describe('authentication cryptography', () => {
     expect(code).toMatch(/^\d{6}$/);
     expect(verifyTotpCode(secret, code, now)).toBe(true);
     expect(verifyTotpCode(secret, code, now + 30)).toBe(true);
+    expect(matchingTotpStep(secret, code, now)).toBe(Math.floor(now / 30));
+    expect(matchingTotpStep(secret, '000000', now)).toBeNull();
     expect(verifyTotpCode(secret, '000000', now)).toBe(false);
   });
 

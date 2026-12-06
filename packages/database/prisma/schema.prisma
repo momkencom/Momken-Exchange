@@ -141,6 +141,7 @@ model User {
   status              UserStatus @default(ACTIVE)
   mfaEnabled          Boolean    @default(false)
   mfaSecretEnc        String?
+  mfaLastTotpStep     Int?
   failedLoginAttempts Int        @default(0)
   lockedUntil         DateTime?
   lastLoginAt         DateTime?
