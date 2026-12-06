@@ -1,0 +1,410 @@
+'use client';
+
+import React, { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
+import {
+  Activity,
+  ArrowUpRight,
+  Building2,
+  Globe,
+  Layers,
+  Mail,
+  Moon,
+  Server,
+  Shield,
+  SlidersHorizontal,
+  Sun,
+  X,
+} from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
+import type { NestDomainModuleSpec } from '@/packages/types/src/index';
+import type { ExchangeTenantDataset } from '@/lib/exchange-store';
+import {
+  LOCALE_STORAGE_KEY,
+  THEME_STORAGE_KEY,
+  UI_COPY,
+  type Locale,
+} from '@/lib/i18n';
+import { AdminCenterWorkspace, type AdminTab } from '@/components/exchange/AdminCenterWorkspace';
+import { SmtpTransportConsole } from '@/components/exchange/SmtpTransportConsole';
+
+type AdminPortalSection = AdminTab | 'TRANSPORT';
+
+interface TenantOption {
+  id: string;
+  name: string;
+  primaryDomain: string;
+  plan: string;
+}
+
+interface AdminPortalShellProps {
+  initialOrganizations: TenantOption[];
+  initialDataset: ExchangeTenantDataset;
+  domainBoundaries: NestDomainModuleSpec[];
+  initialLocale?: Locale;
+  initialDarkMode?: boolean;
+}
+
+export function AdminPortalShell({
+  initialOrganizations,
+  initialDataset,
+  domainBoundaries,
+  initialLocale = 'en',
+  initialDarkMode = false,
+}: AdminPortalShellProps) {
+  const [organizations] = useState<TenantOption[]>(initialOrganizations);
+  const [activeOrgId, setActiveOrgId] = useState(initialDataset.organization.id);
+  const [dataset, setDataset] = useState<ExchangeTenantDataset>(initialDataset);
+  const [section, setSection] = useState<AdminPortalSection>('OVERVIEW');
+  const [locale, setLocale] = useState<Locale>(initialLocale);
+  const [darkMode, setDarkMode] = useState(initialDarkMode);
+  const [mobilePrefsOpen, setMobilePrefsOpen] = useState(false);
+
+  const t = UI_COPY[locale];
+
+  useEffect(() => {
+    const html = document.documentElement;
+    if (darkMode) {
+      html.classList.add('dark');
+    } else {
+      html.classList.remove('dark');
+    }
+    document.cookie = `${THEME_STORAGE_KEY}=${darkMode ? 'dark' : 'light'}; path=/; max-age=31536000; SameSite=Lax`;
+  }, [darkMode]);
+
+  useEffect(() => {
+    document.documentElement.dir = locale === 'ar' ? 'rtl' : 'ltr';
+    document.documentElement.lang = locale;
+    document.cookie = `${LOCALE_STORAGE_KEY}=${locale}; path=/; max-age=31536000; SameSite=Lax`;
+  }, [locale]);
+
+  const refreshWorkspace = useCallback(
+    async (orgId = activeOrgId) => {
+      const res = await fetch(
+        `/api/exchange/workspace?organizationId=${encodeURIComponent(orgId)}`,
+        { cache: 'no-store' }
+      );
+      if (res.ok) {
+        const data = (await res.json()) as { dataset: ExchangeTenantDataset };
+        setDataset(data.dataset);
+      }
+    },
+    [activeOrgId]
+  );
+
+  const handleSwitchTenant = async (newOrgId: string) => {
+    setActiveOrgId(newOrgId);
+    await refreshWorkspace(newOrgId);
+  };
+
+  const navItems: Array<{
+    key: AdminPortalSection;
+    label: string;
+    shortLabel: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }> = [
+    { key: 'OVERVIEW', label: t.adminOverview, shortLabel: t.adminOverview, icon: Activity },
+    { key: 'MAILBOXES', label: t.adminMailboxes, shortLabel: t.adminShortMailboxes, icon: Mail },
+    { key: 'DOMAINS', label: t.adminDomains, shortLabel: t.adminShortDomains, icon: Globe },
+    { key: 'RULES_AUDIT', label: t.adminRulesAudit, shortLabel: t.adminShortRules, icon: Shield },
+    { key: 'TRANSPORT', label: t.adminTransport, shortLabel: t.adminShortTransport, icon: Server },
+    { key: 'ARCHITECTURE', label: t.adminArchitecture, shortLabel: t.adminShortArchitecture, icon: Layers },
+  ];
+
+  const activeLabel = navItems.find((n) => n.key === section)?.label ?? t.adminOverview;
+
+  return (
+    <div className="min-h-screen flex flex-col bg-[#f5f5f5] dark:bg-[#141414] text-[#242424] dark:text-[#f5f5f5]">
+      {/* Dedicated System Administration Suite Header (Charcoal Admin Chrome) */}
+      <header className="sticky top-0 z-30 h-[52px] md:h-12 bg-[#201f1e] dark:bg-[#0d0d0d] text-white px-3 md:px-6 flex items-center justify-between gap-2 md:gap-8 shrink-0 border-b border-white/10">
+        <div className="flex items-center gap-2 min-w-0 shrink-0">
+          <span className="font-display text-sm md:text-[15px] font-semibold tracking-tight text-white whitespace-nowrap shrink-0">
+            <span className="sm:hidden">{t.adminBrandShort}</span>
+            <span className="hidden sm:inline">{t.adminBrand}</span>
+          </span>
+        </div>
+
+        <nav aria-label={t.adminBrand} className="hidden lg:flex items-center gap-6">
+          {navItems.slice(0, 5).map((item) => {
+            const active = section === item.key;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => setSection(item.key)}
+                className={`h-12 text-xs font-medium whitespace-nowrap shrink-0 border-b-2 transition-colors ${
+                  active
+                    ? 'border-[#479ef5] text-white font-semibold'
+                    : 'border-transparent text-white/75 hover:text-white'
+                }`}
+              >
+                {item.label}
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="flex items-center gap-1.5 md:gap-2 shrink-0 min-w-0">
+          <button
+            type="button"
+            onClick={() => setMobilePrefsOpen(true)}
+            aria-label={t.adminSettingsTitle}
+            className="lg:hidden min-h-[40px] px-2.5 py-1.5 rounded-lg border border-white/20 bg-white/10 text-xs font-medium text-white inline-flex items-center gap-1.5 max-w-[132px] min-w-0"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+            <span dir="ltr" className="truncate font-mono">
+              {dataset.organization.primaryDomain}
+            </span>
+          </button>
+
+          <Link
+            href="/"
+            className="min-h-[40px] md:min-h-0 px-3 md:px-3.5 py-1.5 rounded-lg md:rounded-md bg-[#0f6cbd] hover:bg-[#115ea3] text-white text-xs font-semibold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors"
+          >
+            <span className="sm:hidden">{t.openUserPortalShort}</span>
+            <span className="hidden sm:inline">{t.openUserPortal}</span>
+            <ArrowUpRight className="w-3.5 h-3.5 shrink-0 rtl:-scale-x-100" />
+          </Link>
+        </div>
+      </header>
+
+      {/* Main Split Admin Portal: Dedicated Left Sidebar + Operations Canvas */}
+      <div className="flex-1 flex max-w-[1600px] w-full mx-auto">
+        {/* Desktop Admin Sidebar (248px) */}
+        <aside
+          aria-label={t.adminBrand}
+          className="hidden lg:flex w-[248px] shrink-0 border-e border-[#e0e0e0] dark:border-[#2e2e2e] bg-[#fafafa] dark:bg-[#1b1b1b] p-4 flex-col justify-between gap-6"
+        >
+          <div className="flex flex-col gap-5">
+            <div className="flex flex-col gap-1.5">
+              <label className="text-[11px] font-semibold text-[#616161] dark:text-[#adadad] inline-flex items-center gap-1.5">
+                <Building2 className="w-3.5 h-3.5 text-[#0f6cbd] dark:text-[#479ef5]" />
+                <span>{t.managedOrganization}</span>
+              </label>
+              <select
+                dir="ltr"
+                aria-label={t.managedOrganization}
+                value={activeOrgId}
+                onChange={(e) => handleSwitchTenant(e.target.value)}
+                className="w-full px-2.5 py-2 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-white dark:bg-[#242424] text-xs font-medium text-[#242424] dark:text-[#f5f5f5] focus:outline-none focus:border-[#0f6cbd] dark:focus:border-[#479ef5]"
+              >
+                {organizations.map((org) => (
+                  <option key={org.id} value={org.id}>
+                    {org.name} ({org.primaryDomain})
+                  </option>
+                ))}
+              </select>
+              <p dir="ltr" className="text-[11px] font-mono text-[#616161] dark:text-[#adadad] px-0.5 text-start">
+                {dataset.organization.id} · {dataset.organization.plan}
+              </p>
+            </div>
+
+            <nav aria-label={t.adminBrand} className="flex flex-col gap-1">
+              {navItems.map((item) => {
+                const Icon = item.icon;
+                const active = section === item.key;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => setSection(item.key)}
+                    aria-current={active ? 'page' : undefined}
+                    className={`w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 rounded-md text-[13px] transition-colors text-start ${
+                      active
+                        ? 'bg-[#ebf3fc] dark:bg-[#132b45] text-[#0f6cbd] dark:text-[#62abf5] font-semibold'
+                        : 'text-[#424242] dark:text-[#d6d6d6] hover:bg-[#ededed] dark:hover:bg-[#292929]'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4 shrink-0" />
+                    <span className="truncate">{item.label}</span>
+                  </button>
+                );
+              })}
+            </nav>
+          </div>
+
+          <div className="border-t border-[#e0e0e0] dark:border-[#2e2e2e] pt-3 flex flex-col gap-2">
+            <button
+              type="button"
+              onClick={() => setLocale((prev) => (prev === 'en' ? 'ar' : 'en'))}
+              className="w-full px-3 py-1.5 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-white dark:bg-[#242424] text-xs font-medium text-[#242424] dark:text-[#e0e0e0] hover:bg-[#f0f0f0] dark:hover:bg-[#2e2e2e] inline-flex items-center justify-center gap-1.5"
+            >
+              <Globe className="w-3.5 h-3.5 text-[#0f6cbd] dark:text-[#479ef5]" />
+              <span>{t.switchLanguage}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setDarkMode((prev) => !prev)}
+              className="w-full px-3 py-1.5 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-white dark:bg-[#242424] text-xs font-medium text-[#242424] dark:text-[#e0e0e0] hover:bg-[#f0f0f0] dark:hover:bg-[#2e2e2e] inline-flex items-center justify-center gap-1.5"
+            >
+              {darkMode ? (
+                <Sun className="w-3.5 h-3.5 text-amber-400" />
+              ) : (
+                <Moon className="w-3.5 h-3.5 text-[#0f6cbd]" />
+              )}
+              <span>{darkMode ? t.lightMode : t.darkMode}</span>
+            </button>
+          </div>
+        </aside>
+
+        {/* Admin Operations Main Viewport */}
+        <main className="flex-1 min-w-0 p-3 pb-20 lg:p-6">
+          {/* Context Header Breadcrumb */}
+          <div className="mb-4 pb-3 border-b border-[#e0e0e0] dark:border-[#2e2e2e] flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-xs font-medium text-[#616161] dark:text-[#adadad]">
+                {dataset.organization.name} ·{' '}
+                <span dir="ltr" className="font-mono">
+                  {dataset.organization.primaryDomain}
+                </span>
+              </p>
+              <h1 className="text-lg font-semibold text-[#242424] dark:text-white">
+                {activeLabel}
+              </h1>
+            </div>
+            <span className="text-xs tabular-nums text-[#616161] dark:text-[#adadad]">
+              {dataset.mailboxes.length} {t.mailboxesCountWord} · {dataset.domains.length}{' '}
+              {t.domainsCountWord}
+            </span>
+          </div>
+
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={`${activeOrgId}-${section}`}
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.14 }}
+            >
+              {section === 'TRANSPORT' ? (
+                <SmtpTransportConsole
+                  locale={locale}
+                  organizationId={activeOrgId}
+                  primaryDomain={dataset.organization.primaryDomain}
+                  mailboxes={dataset.mailboxes}
+                  deliveries={dataset.deliveries}
+                  onRefreshWorkspace={() => refreshWorkspace(activeOrgId)}
+                />
+              ) : (
+                <AdminCenterWorkspace
+                  locale={locale}
+                  organization={dataset.organization}
+                  domains={dataset.domains}
+                  mailboxes={dataset.mailboxes}
+                  transportRules={dataset.transportRules}
+                  auditLogs={dataset.auditLogs}
+                  domainBoundaries={domainBoundaries}
+                  activeTab={section}
+                  onTabChange={(next) => setSection(next)}
+                  hideHeader
+                  onRefreshWorkspace={() => refreshWorkspace(activeOrgId)}
+                />
+              )}
+            </motion.div>
+          </AnimatePresence>
+        </main>
+      </div>
+
+      {/* Mobile Bottom Navigation for Admin Portal (6 Admin Sections) */}
+      <nav
+        aria-label={t.adminBrand}
+        className="lg:hidden fixed bottom-0 inset-x-0 z-40 h-[60px] bg-white/95 dark:bg-[#1f1f1f]/95 backdrop-blur-md border-t border-[#e0e0e0] dark:border-[#2e2e2e] grid grid-cols-6 items-center px-1"
+      >
+        {navItems.map((item) => {
+          const Icon = item.icon;
+          const active = section === item.key;
+          return (
+            <button
+              key={item.key}
+              type="button"
+              onClick={() => setSection(item.key)}
+              aria-label={item.label}
+              aria-current={active ? 'page' : undefined}
+              className={`min-h-[48px] flex flex-col items-center justify-center rounded-xl transition-colors ${
+                active
+                  ? 'bg-[#ebf3fc] dark:bg-[#132b45] text-[#0f6cbd] dark:text-[#479ef5] font-semibold'
+                  : 'text-[#616161] dark:text-[#adadad] hover:text-[#242424] dark:hover:text-[#f5f5f5]'
+              }`}
+            >
+              <Icon className="w-[18px] h-[18px] shrink-0" />
+              <span className="text-[10px] leading-tight mt-0.5 truncate max-w-[56px]">
+                {item.shortLabel}
+              </span>
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Mobile Admin Preferences Bottom Sheet */}
+      {mobilePrefsOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={t.adminSettingsTitle}
+          className="fixed inset-0 z-50 lg:hidden flex items-end bg-black/50 backdrop-blur-xs"
+        >
+          <div className="w-full rounded-t-3xl bg-white dark:bg-[#1f1f1f] border-t border-[#e0e0e0] dark:border-[#2e2e2e] p-5 flex flex-col gap-4">
+            <div className="w-10 h-1.5 bg-[#d1d1d1] dark:bg-[#424242] rounded-full mx-auto -mt-1" />
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-semibold text-[#242424] dark:text-[#f5f5f5]">
+                {t.adminSettingsTitle}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setMobilePrefsOpen(false)}
+                aria-label={t.closeSettings}
+                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-[#616161] dark:text-[#adadad] hover:bg-[#f0f0f0] dark:hover:bg-[#292929]"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <label className="flex flex-col gap-1.5 text-xs font-medium text-[#424242] dark:text-[#d6d6d6]">
+              <span>{t.managedOrganization}</span>
+              <select
+                dir="ltr"
+                aria-label={t.managedOrganization}
+                value={activeOrgId}
+                onChange={async (e) => {
+                  await handleSwitchTenant(e.target.value);
+                  setMobilePrefsOpen(false);
+                }}
+                className="min-h-[44px] px-3 py-2 rounded-xl border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-sm text-[#242424] dark:text-[#f5f5f5]"
+              >
+                {organizations.map((org) => (
+                  <option key={org.id} value={org.id}>
+                    {org.name} ({org.primaryDomain})
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <div className="grid grid-cols-2 gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setLocale((prev) => (prev === 'en' ? 'ar' : 'en'))}
+                className="min-h-[44px] px-3 py-2 rounded-xl border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#242424] text-xs font-medium text-[#242424] dark:text-[#f5f5f5] inline-flex items-center justify-center gap-2"
+              >
+                <Globe className="w-4 h-4 text-[#0f6cbd] dark:text-[#479ef5]" />
+                <span>{t.switchLanguage}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setDarkMode((prev) => !prev)}
+                className="min-h-[44px] px-3 py-2 rounded-xl border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#242424] text-xs font-medium text-[#242424] dark:text-[#f5f5f5] inline-flex items-center justify-center gap-2"
+              >
+                {darkMode ? (
+                  <Sun className="w-4 h-4 text-amber-400" />
+                ) : (
+                  <Moon className="w-4 h-4 text-[#0f6cbd]" />
+                )}
+                <span>{darkMode ? t.lightMode : t.darkMode}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

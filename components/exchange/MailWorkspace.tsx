@@ -169,9 +169,9 @@ export function MailWorkspace({
   const formatShortTime = (iso: string) => formatUtcShortDateTime(iso, locale);
 
   const formatBytes = (bytes: number) => {
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+    if (bytes < 1024) return `${bytes} ${t.unitByte}`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} ${t.unitKb}`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} ${t.unitMb}`;
   };
 
   const renderFolderListContent = (onPicked?: () => void) => (
@@ -185,7 +185,7 @@ export function MailWorkspace({
           {foldersExpanded ? (
             <ChevronDown className="w-3.5 h-3.5 shrink-0" />
           ) : (
-            <ChevronRight className="w-3.5 h-3.5 shrink-0" />
+            <ChevronRight className="w-3.5 h-3.5 shrink-0 rtl:rotate-180" />
           )}
           <span>{t.folders}</span>
         </button>
@@ -238,7 +238,7 @@ export function MailWorkspace({
           {sharedExpanded ? (
             <ChevronDown className="w-3.5 h-3.5 shrink-0" />
           ) : (
-            <ChevronRight className="w-3.5 h-3.5 shrink-0" />
+            <ChevronRight className="w-3.5 h-3.5 shrink-0 rtl:rotate-180" />
           )}
           <span className="truncate">{t.sharedMailboxes}</span>
         </button>
@@ -257,7 +257,7 @@ export function MailWorkspace({
                   : 'text-[#616161] dark:text-[#adadad] hover:bg-[#e6e6e6]/60 dark:hover:bg-[#292929]'
               }`}
             >
-              All Tenant Mailboxes
+              {t.allTenantMailboxes}
             </button>
             {mailboxes
               .filter((m) => m.type !== 'ROOM')
@@ -415,18 +415,18 @@ export function MailWorkspace({
           )}
         </div>
 
-        <div className="flex items-center gap-2 text-xs font-mono tabular-nums text-[#616161] dark:text-[#adadad] shrink-0">
+        <div className="flex items-center gap-2 text-xs tabular-nums text-[#616161] dark:text-[#adadad] shrink-0">
           {checkedIds.length > 0 ? (
             <>
               <span className="font-semibold text-[#0f6cbd] dark:text-[#62abf5]">
-                {checkedIds.length} selected
+                {checkedIds.length} {t.selectedCountSuffix}
               </span>
               <button
                 type="button"
                 onClick={() => setCheckedIds([])}
-                className="text-xs font-sans underline hover:text-[#242424] dark:hover:text-white"
+                className="text-xs underline hover:text-[#242424] dark:hover:text-white"
               >
-                Clear
+                {t.clearSelection}
               </button>
             </>
           ) : (
@@ -441,7 +441,7 @@ export function MailWorkspace({
       <div className="grid grid-cols-1 lg:grid-cols-12 flex-1 min-h-0">
         {/* Pane 1: Desktop Folders & Mailboxes Column */}
         <aside
-          aria-label="Mailbox folders"
+          aria-label={t.folders}
           className="hidden lg:flex lg:col-span-3 xl:col-span-2 border-e border-[#e0e0e0] dark:border-[#2e2e2e] bg-[#f3f2f1] dark:bg-[#1b1b1b] p-2.5 flex-col gap-3"
         >
           {renderFolderListContent()}
@@ -449,7 +449,7 @@ export function MailWorkspace({
 
         {/* Pane 2: Message List Column */}
         <section
-          aria-label="Message list"
+          aria-label={t.inbox}
           className={`${
             mobilePane === 'LIST' ? 'flex' : 'hidden lg:flex'
           } lg:col-span-4 xl:col-span-4 lg:border-e border-[#e0e0e0] dark:border-[#2e2e2e] bg-white dark:bg-[#1f1f1f] flex-col`}
@@ -460,7 +460,7 @@ export function MailWorkspace({
               <button
                 type="button"
                 onClick={() => setMobileFoldersOpen(true)}
-                aria-label="Choose mail folder"
+                aria-label={t.chooseFolder}
                 className="min-h-[44px] px-3 py-2 rounded-lg border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-sm font-semibold text-[#242424] dark:text-white inline-flex items-center gap-2"
               >
                 <FolderOpen className="w-4 h-4 text-[#0f6cbd] dark:text-[#479ef5]" />
@@ -472,8 +472,8 @@ export function MailWorkspace({
                 )}
               </button>
 
-              <span className="text-xs font-mono tabular-nums text-[#616161] dark:text-[#adadad]">
-                {filteredMessages.length} msgs
+              <span className="text-xs tabular-nums text-[#616161] dark:text-[#adadad]">
+                {filteredMessages.length} {t.msgsCountSuffix}
               </span>
             </div>
 
@@ -482,8 +482,8 @@ export function MailWorkspace({
                 {activeFolderLabel}
               </h2>
               {(folderCounts[selectedFolder]?.unread ?? 0) > 0 && (
-                <span className="text-xs font-mono tabular-nums text-[#0f6cbd] dark:text-[#62abf5] font-semibold">
-                  {folderCounts[selectedFolder].unread} unread
+                <span className="text-xs tabular-nums text-[#0f6cbd] dark:text-[#62abf5] font-semibold">
+                  {folderCounts[selectedFolder].unread} {t.unreadCountSuffix}
                 </span>
               )}
             </div>
@@ -614,19 +614,20 @@ export function MailWorkspace({
                           {msg.fromName}
                         </span>
                         <span
-                          className={`text-[11px] font-mono tabular-nums shrink-0 inline-flex items-center gap-1 ${
+                          className={`text-[11px] tabular-nums shrink-0 inline-flex items-center gap-1 ${
                             !msg.isRead
                               ? 'text-[#0f6cbd] dark:text-[#62abf5] font-semibold'
                               : 'text-[#616161] dark:text-[#adadad]'
                           }`}
                         >
                           {formatShortTime(msg.receivedAt)}
-                          <ChevronRight className="w-3.5 h-3.5 lg:hidden text-[#8a8886]" />
+                          <ChevronRight className="w-3.5 h-3.5 lg:hidden text-[#8a8886] rtl:rotate-180" />
                         </span>
                       </div>
 
                       <span
-                        className={`text-xs truncate w-full ${
+                        dir="auto"
+                        className={`text-xs truncate w-full text-start ${
                           !msg.isRead
                             ? 'font-semibold text-[#0f6cbd] dark:text-[#62abf5]'
                             : 'text-[#424242] dark:text-[#d6d6d6]'
@@ -635,7 +636,7 @@ export function MailWorkspace({
                         {msg.subject}
                       </span>
 
-                      <p className="text-xs text-[#616161] dark:text-[#adadad] line-clamp-2 mt-0.5">
+                      <p dir="auto" className="text-xs text-[#616161] dark:text-[#adadad] line-clamp-2 mt-0.5 text-start w-full">
                         {msg.snippet}
                       </p>
 
@@ -643,7 +644,7 @@ export function MailWorkspace({
                         {!msg.isRead && (
                           <>
                             <span className="text-[#0f6cbd] dark:text-[#62abf5] font-semibold">
-                              Unread
+                              {t.unreadBadge}
                             </span>
                             <span aria-hidden="true">·</span>
                           </>
@@ -660,12 +661,14 @@ export function MailWorkspace({
                         {msg.importance === 'HIGH' && (
                           <>
                             <span className="text-[#c50f1f] dark:text-rose-400 font-semibold">
-                              High Importance
+                              {t.highImportance}
                             </span>
                             <span aria-hidden="true">·</span>
                           </>
                         )}
-                        <span className="font-mono">DMARC:{msg.dmarcResult}</span>
+                        <span dir="ltr" className="font-mono">
+                          DMARC:{msg.dmarcResult}
+                        </span>
                       </div>
                     </button>
 
@@ -711,14 +714,16 @@ export function MailWorkspace({
                   onClick={() => setMobilePane('LIST')}
                   className="min-h-[44px] px-2.5 py-2 rounded-lg text-sm font-semibold text-[#0f6cbd] dark:text-[#62abf5] inline-flex items-center gap-1.5"
                 >
-                  <ArrowLeft className="w-4 h-4" />
-                  <span>Back to {activeFolderLabel}</span>
+                  <ArrowLeft className="w-4 h-4 rtl:rotate-180" />
+                  <span>
+                    {t.backToFolderPrefix} {activeFolderLabel}
+                  </span>
                 </button>
                 <div className="flex items-center gap-1">
                   <button
                     type="button"
                     onClick={() => onMutateMessages([activeMessage.id], 'MOVE_FOLDER', 'ARCHIVE').then(() => setMobilePane('LIST'))}
-                    aria-label="Archive open message"
+                    aria-label={t.moveToArchive}
                     className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-[#424242] dark:text-[#d6d6d6] hover:bg-[#f0f0f0] dark:hover:bg-[#292929]"
                   >
                     <Archive className="w-4 h-4" />
@@ -732,7 +737,7 @@ export function MailWorkspace({
                         'DELETED'
                       ).then(() => setMobilePane('LIST'))
                     }
-                    aria-label="Delete open message"
+                    aria-label={t.deleteMsg}
                     className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-[#c50f1f] hover:bg-rose-50 dark:hover:bg-rose-950/50"
                   >
                     <Trash2 className="w-4 h-4" />
@@ -742,7 +747,7 @@ export function MailWorkspace({
 
               {/* Conversation Subject Strip */}
               <div className="px-4 lg:px-6 pt-4 pb-3 border-b border-[#e0e0e0] dark:border-[#2e2e2e] bg-white dark:bg-[#1f1f1f]">
-                <h2 className="text-base lg:text-lg font-semibold text-[#242424] dark:text-white leading-snug">
+                <h2 dir="auto" className="text-base lg:text-lg font-semibold text-[#242424] dark:text-white leading-snug text-start">
                   {activeMessage.subject}
                 </h2>
                 <div className="flex flex-wrap items-center gap-2.5 text-xs text-[#616161] dark:text-[#adadad] mt-1.5">
@@ -752,14 +757,14 @@ export function MailWorkspace({
                     ) : (
                       <ShieldAlert className="w-3.5 h-3.5 text-[#c50f1f] dark:text-rose-400" />
                     )}
-                    <span>
+                    <span dir="ltr">
                       SPF: {activeMessage.spfResult} · DKIM: {activeMessage.dkimResult} · DMARC:{' '}
                       {activeMessage.dmarcResult}
                     </span>
                   </span>
                   <span aria-hidden="true">·</span>
-                  <span className="font-mono tabular-nums">
-                    Spam Score: {activeMessage.spamScore.toFixed(1)}
+                  <span className="tabular-nums">
+                    {t.spamScoreLabel}: {activeMessage.spamScore.toFixed(1)}
                   </span>
                 </div>
               </div>
@@ -781,20 +786,30 @@ export function MailWorkspace({
                           <span className="font-semibold text-[#242424] dark:text-white">
                             {activeMessage.fromName}
                           </span>
-                          <span className="text-xs font-mono text-[#616161] dark:text-[#adadad] truncate">
+                          <span dir="ltr" className="text-xs font-mono text-[#616161] dark:text-[#adadad] truncate">
                             &lt;{activeMessage.fromAddress}&gt;
                           </span>
                         </div>
                         <div className="text-xs text-[#616161] dark:text-[#adadad] truncate mt-0.5">
-                          To: {activeMessage.to.map((r) => r.address).join(', ')}
-                          {activeMessage.cc.length > 0 &&
-                            ` · Cc: ${activeMessage.cc.map((r) => r.address).join(', ')}`}
+                          {t.toLabel}:{' '}
+                          <span dir="ltr" className="font-mono">
+                            {activeMessage.to.map((r) => r.address).join(', ')}
+                          </span>
+                          {activeMessage.cc.length > 0 && (
+                            <>
+                              {' '}
+                              · {t.ccLabel}:{' '}
+                              <span dir="ltr" className="font-mono">
+                                {activeMessage.cc.map((r) => r.address).join(', ')}
+                              </span>
+                            </>
+                          )}
                         </div>
                       </div>
                     </div>
 
                     <div className="flex flex-col items-end gap-1.5 shrink-0">
-                      <span className="text-xs font-mono tabular-nums text-[#616161] dark:text-[#adadad]">
+                      <span className="text-xs tabular-nums text-[#616161] dark:text-[#adadad]">
                         {formatShortTime(activeMessage.receivedAt)}
                       </span>
                       <div className="flex items-center gap-1">
@@ -848,15 +863,16 @@ export function MailWorkspace({
                               {att.filename}
                             </span>
                           </div>
-                          <span className="text-[11px] font-mono tabular-nums text-[#616161] dark:text-[#adadad] shrink-0">
-                            {formatBytes(att.sizeBytes)} · {att.scanStatus}
+                          <span className="text-[11px] tabular-nums text-[#616161] dark:text-[#adadad] shrink-0">
+                            {formatBytes(att.sizeBytes)} ·{' '}
+                            {att.scanStatus === 'CLEAN' ? t.cleanScanStatus : t.quarantinedScanStatus}
                           </span>
                         </div>
                       ))}
                     </div>
                   )}
 
-                  <div className="text-[15px] leading-[1.6] text-[#242424] dark:text-[#e5e5e5] whitespace-pre-wrap max-w-[70ch]">
+                  <div dir="auto" className="text-[15px] leading-[1.6] text-[#242424] dark:text-[#e5e5e5] whitespace-pre-wrap max-w-[70ch] text-start">
                     {activeMessage.bodyText}
                   </div>
 
@@ -893,19 +909,19 @@ export function MailWorkspace({
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Folders and shared mailboxes"
+          aria-label={t.foldersAndMailboxes}
           className="fixed inset-0 z-50 lg:hidden flex items-end bg-black/50 backdrop-blur-xs"
         >
           <div className="w-full max-h-[82vh] rounded-t-3xl bg-white dark:bg-[#1f1f1f] border-t border-[#e0e0e0] dark:border-[#2e2e2e] flex flex-col overflow-hidden">
             <div className="w-10 h-1.5 bg-[#d1d1d1] dark:bg-[#424242] rounded-full mx-auto my-3 shrink-0" />
             <div className="flex items-center justify-between px-5 pb-3 border-b border-[#e0e0e0] dark:border-[#2e2e2e]">
               <h3 className="text-base font-semibold text-[#242424] dark:text-[#f5f5f5]">
-                Folders &amp; Mailboxes
+                {t.foldersAndMailboxes}
               </h3>
               <button
                 type="button"
                 onClick={() => setMobileFoldersOpen(false)}
-                aria-label="Close folders drawer"
+                aria-label={t.closeSettings}
                 className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-[#616161] dark:text-[#adadad] hover:bg-[#f0f0f0] dark:hover:bg-[#292929]"
               >
                 <X className="w-5 h-5" />

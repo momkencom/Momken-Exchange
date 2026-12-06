@@ -3,8 +3,10 @@
 import React, { useState } from 'react';
 import { Paperclip, Send, X } from 'lucide-react';
 import type { EmailImportance, EmailMessageView, MailboxSummary } from '@/packages/types/src/index';
+import { UI_COPY, type Locale } from '@/lib/i18n';
 
 interface ComposeModalProps {
+  locale: Locale;
   organizationId: string;
   mailboxes: MailboxSummary[];
   mode: 'new' | 'reply' | 'replyAll' | 'forward';
@@ -25,6 +27,7 @@ interface ComposeModalProps {
 }
 
 export function ComposeModal({
+  locale,
   organizationId,
   mailboxes,
   mode,
@@ -33,6 +36,7 @@ export function ComposeModal({
   onClose,
   onSend,
 }: ComposeModalProps) {
+  const t = UI_COPY[locale];
   const sendableMailboxes = mailboxes.filter((m) => m.type === 'USER' || m.type === 'SHARED');
 
   const initialTo =
@@ -55,7 +59,7 @@ export function ComposeModal({
   const initialBody =
     mode === 'new' || !sourceMessage
       ? ''
-      : `\n\n--- Original Message ---\nFrom: ${sourceMessage.fromName} <${sourceMessage.fromAddress}>\nSubject: ${sourceMessage.subject}\n\n${sourceMessage.bodyText}`;
+      : `\n\n${t.originalMessageDivider}\n${t.originalFrom}: ${sourceMessage.fromName} <${sourceMessage.fromAddress}>\n${t.originalSubject}: ${sourceMessage.subject}\n\n${sourceMessage.bodyText}`;
 
   const [fromMailboxId, setFromMailboxId] = useState(sendableMailboxes[0]?.id ?? '');
   const [toRaw, setToRaw] = useState(initialTo);
@@ -81,15 +85,15 @@ export function ComposeModal({
       .filter(Boolean);
 
     if (to.length === 0) {
-      setError('Enter at least one recipient email address.');
+      setError(t.errRecipientRequired);
       return;
     }
     if (!subject.trim()) {
-      setError('Subject is required.');
+      setError(t.errSubjectRequired);
       return;
     }
     if (!bodyText.trim()) {
-      setError('Message body cannot be empty.');
+      setError(t.errBodyRequired);
       return;
     }
 
@@ -116,7 +120,7 @@ export function ComposeModal({
       });
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to transmit message');
+      setError(err instanceof Error ? err.message : t.errSendFailed);
     } finally {
       setSubmitting(false);
     }
@@ -137,15 +141,15 @@ export function ComposeModal({
             className="text-base font-semibold text-[#242424] dark:text-[#f5f5f5]"
           >
             {mode === 'new'
-              ? 'New Message'
+              ? t.composeNewTitle
               : mode === 'forward'
-                ? 'Forward Message'
-                : 'Reply to Message'}
+                ? t.composeForwardTitle
+                : t.composeReplyTitle}
           </h2>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close compose dialog"
+            aria-label={t.closeSettings}
             className="min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 flex items-center justify-center p-2 sm:p-1.5 rounded-lg text-[#616161] dark:text-[#adadad] hover:bg-[#ededed] dark:hover:bg-[#292929]"
           >
             <X className="w-5 h-5 sm:w-4 sm:h-4" />
@@ -164,7 +168,7 @@ export function ComposeModal({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pb-2 border-b border-[#ededed] dark:border-[#292929]">
             <label className="flex flex-col gap-1 text-xs font-medium text-[#616161] dark:text-[#adadad]">
-              <span>From Mailbox</span>
+              <span>{t.fromMailbox}</span>
               <select
                 value={fromMailboxId}
                 onChange={(e) => setFromMailboxId(e.target.value)}
@@ -179,25 +183,26 @@ export function ComposeModal({
             </label>
 
             <label className="flex flex-col gap-1 text-xs font-medium text-[#616161] dark:text-[#adadad]">
-              <span>Importance</span>
+              <span>{t.importance}</span>
               <select
                 value={importance}
                 onChange={(e) => setImportance(e.target.value as EmailImportance)}
                 className="min-h-[44px] sm:min-h-[36px] px-3 py-1.5 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-sm text-[#242424] dark:text-[#f5f5f5] focus:outline-none focus:border-[#0f6cbd] dark:focus:border-[#479ef5]"
               >
-                <option value="NORMAL">Normal</option>
-                <option value="HIGH">High Priority</option>
-                <option value="LOW">Low</option>
+                <option value="NORMAL">{t.importanceNormal}</option>
+                <option value="HIGH">{t.importanceHigh}</option>
+                <option value="LOW">{t.importanceLow}</option>
               </select>
             </label>
           </div>
 
           <label className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-3 py-1 border-b border-[#ededed] dark:border-[#292929]">
             <span className="text-xs font-semibold text-[#616161] dark:text-[#adadad] sm:w-20 shrink-0">
-              To
+              {t.composeTo}
             </span>
             <input
               type="text"
+              dir="ltr"
               value={toRaw}
               onChange={(e) => setToRaw(e.target.value)}
               placeholder="elena.rostova@meridian-aero.com"
@@ -207,10 +212,11 @@ export function ComposeModal({
 
           <label className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-3 py-1 border-b border-[#ededed] dark:border-[#292929]">
             <span className="text-xs font-semibold text-[#616161] dark:text-[#adadad] sm:w-20 shrink-0">
-              Cc
+              {t.composeCc}
             </span>
             <input
               type="text"
+              dir="ltr"
               value={ccRaw}
               onChange={(e) => setCcRaw(e.target.value)}
               placeholder="security@meridian-aero.com"
@@ -220,33 +226,34 @@ export function ComposeModal({
 
           <label className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-3 py-1 border-b border-[#ededed] dark:border-[#292929]">
             <span className="text-xs font-semibold text-[#616161] dark:text-[#adadad] sm:w-20 shrink-0">
-              Subject
+              {t.composeSubject}
             </span>
             <input
               type="text"
               value={subject}
               onChange={(e) => setSubject(e.target.value)}
-              placeholder="Add a subject"
+              placeholder={t.composeSubjectPlaceholder}
               className="flex-1 min-h-[44px] sm:min-h-[36px] px-2 py-1.5 bg-transparent text-sm font-medium text-[#242424] dark:text-[#f5f5f5] placeholder:text-[#8a8886] focus:outline-none"
             />
           </label>
 
           <label className="flex flex-col gap-1 text-xs font-medium text-[#616161] dark:text-[#adadad]">
-            <span className="sr-only">Message Body</span>
+            <span className="sr-only">{t.composeBodyLabel}</span>
             <textarea
               rows={6}
               value={bodyText}
               onChange={(e) => setBodyText(e.target.value)}
-              placeholder="Type / to insert files and more..."
+              placeholder={t.composeBodyPlaceholder}
               className="px-3 py-2.5 rounded-md border border-[#e0e0e0] dark:border-[#333333] bg-[#fafafa] dark:bg-[#141414] text-sm text-[#242424] dark:text-[#f5f5f5] focus:outline-none focus:border-[#0f6cbd] dark:focus:border-[#479ef5]"
             />
           </label>
 
           <label className="flex items-center gap-2 text-xs text-[#616161] dark:text-[#adadad]">
             <Paperclip className="w-3.5 h-3.5 text-[#0f6cbd] dark:text-[#479ef5] shrink-0" />
-            <span>Attach file name:</span>
+            <span>{t.attachFileName}</span>
             <input
               type="text"
+              dir="ltr"
               value={attachmentName}
               onChange={(e) => setAttachmentName(e.target.value)}
               placeholder="architecture_brief.pdf"
@@ -260,15 +267,15 @@ export function ComposeModal({
               onClick={onClose}
               className="min-h-[44px] sm:min-h-[36px] px-4 py-2 sm:py-1.5 rounded-lg sm:rounded-md text-sm sm:text-xs font-medium text-[#424242] dark:text-[#d6d6d6] hover:bg-[#f0f0f0] dark:hover:bg-[#292929]"
             >
-              Discard
+              {t.discard}
             </button>
             <button
               type="submit"
               disabled={submitting}
               className="min-h-[48px] sm:min-h-[36px] px-5 py-2 sm:py-1.5 rounded-lg sm:rounded-md text-sm sm:text-xs font-semibold bg-[#0f6cbd] hover:bg-[#115ea3] dark:bg-[#479ef5] dark:text-[#0b141f] dark:hover:bg-[#62abf5] text-white inline-flex items-center justify-center gap-1.5 disabled:opacity-60 active:scale-[0.99] transition-transform"
             >
-              <Send className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
-              <span>{submitting ? 'Sending...' : 'Send'}</span>
+              <Send className="w-4 h-4 sm:w-3.5 sm:h-3.5 rtl:-scale-x-100" />
+              <span>{submitting ? t.sending : t.send}</span>
             </button>
           </div>
         </form>

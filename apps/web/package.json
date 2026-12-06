@@ -1,0 +1,11 @@
+{
+  "name": "@vanguard/web",
+  "version": "1.0.0",
+  "private": true,
+  "description": "End-user Outlook productivity client (Mail, Calendar, People, To Do)",
+  "scripts": {
+    "dev": "next dev -p 3000",
+    "build": "next build",
+    "start": "next start -p 3000"
+  }
+}

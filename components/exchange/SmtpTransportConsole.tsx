@@ -8,8 +8,10 @@ import type {
   MailboxSummary,
 } from '@/packages/types/src/index';
 import { formatUtcTime } from '@/lib/date-format';
+import { UI_COPY, type Locale } from '@/lib/i18n';
 
 interface SmtpTransportConsoleProps {
+  locale?: Locale;
   organizationId: string;
   primaryDomain: string;
   mailboxes: MailboxSummary[];
@@ -27,12 +29,14 @@ interface IngestResponseState {
 }
 
 export function SmtpTransportConsole({
+  locale = 'en',
   organizationId,
   primaryDomain,
   mailboxes,
   deliveries,
   onRefreshWorkspace,
 }: SmtpTransportConsoleProps) {
+  const t = UI_COPY[locale];
   const defaultRecipient = mailboxes[0]?.primaryAddress ?? `nadia.khoury@${primaryDomain}`;
 
   const [envelopeFrom, setEnvelopeFrom] = useState('telemetry@supplier-dynamics.com');
@@ -116,48 +120,49 @@ export function SmtpTransportConsole({
         <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[#e0e0e0] dark:border-[#2e2e2e] pb-3">
           <div>
             <h2 className="text-base font-semibold text-[#242424] dark:text-white flex items-center gap-2">
-              <Server className="w-4 h-4 text-[#0f6cbd] dark:text-[#479ef5]" />
-              <span>SMTP Ingestion Pipeline (apps/mail-server)</span>
+              <Server className="w-4 h-4 text-[#0f6cbd] dark:text-[#479ef5] shrink-0" />
+              <span>{t.smtpPipelineTitle}</span>
             </h2>
             <p className="text-xs text-[#616161] dark:text-[#adadad] mt-0.5">
-              Builds RFC 5322 MIME via Nodemailer, parses with mailparser, verifies tenant isolation, and signs HMAC-SHA256 for backend ingestion.
+              {t.smtpPipelineSubtitle}
             </p>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="text-xs font-medium text-[#616161] dark:text-[#adadad] me-1">
-            Scenarios:
+            {t.smtpScenariosLabel}
           </span>
           <button
             type="button"
             onClick={() => applyPreset('VALID')}
             className="min-h-[38px] lg:min-h-0 px-2.5 py-1.5 lg:py-1 rounded-md text-xs font-medium border border-[#d1d1d1] dark:border-[#3d3d3d] hover:bg-[#ebf3fc] dark:hover:bg-[#132b45] text-[#242424] dark:text-[#e0e0e0] transition-colors"
           >
-            Valid Inbound Partner
+            {t.smtpPresetValid}
           </button>
           <button
             type="button"
             onClick={() => applyPreset('QUARANTINE')}
             className="min-h-[38px] lg:min-h-0 px-2.5 py-1.5 lg:py-1 rounded-md text-xs font-medium border border-[#d1d1d1] dark:border-[#3d3d3d] hover:bg-[#ebf3fc] dark:hover:bg-[#132b45] text-[#242424] dark:text-[#e0e0e0] transition-colors"
           >
-            Malware &amp; DMARC Fail
+            {t.smtpPresetQuarantine}
           </button>
           <button
             type="button"
             onClick={() => applyPreset('CROSS_TENANT')}
             className="min-h-[38px] lg:min-h-0 px-2.5 py-1.5 lg:py-1 rounded-md text-xs font-medium border border-[#d1d1d1] dark:border-[#3d3d3d] hover:bg-[#ebf3fc] dark:hover:bg-[#132b45] text-[#242424] dark:text-[#e0e0e0] transition-colors"
           >
-            Cross-Tenant 550 Reject
+            {t.smtpPresetCrossTenant}
           </button>
         </div>
 
         <form onSubmit={handleSimulateSmtp} className="flex flex-col gap-3">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <label className="flex flex-col gap-1 text-xs font-medium text-[#424242] dark:text-[#d6d6d6]">
-              <span>MAIL FROM (Envelope Sender)</span>
+              <span>{t.smtpFromLabel}</span>
               <input
                 type="email"
+                dir="ltr"
                 required
                 value={envelopeFrom}
                 onChange={(e) => setEnvelopeFrom(e.target.value)}
@@ -165,9 +170,10 @@ export function SmtpTransportConsole({
               />
             </label>
             <label className="flex flex-col gap-1 text-xs font-medium text-[#424242] dark:text-[#d6d6d6]">
-              <span>RCPT TO (Tenant Recipient)</span>
+              <span>{t.smtpToLabel}</span>
               <input
                 type="email"
+                dir="ltr"
                 required
                 value={envelopeTo}
                 onChange={(e) => setEnvelopeTo(e.target.value)}
@@ -177,7 +183,7 @@ export function SmtpTransportConsole({
           </div>
 
           <label className="flex flex-col gap-1 text-xs font-medium text-[#424242] dark:text-[#d6d6d6]">
-            <span>Subject</span>
+            <span>{t.smtpSubjectLabel}</span>
             <input
               type="text"
               required
@@ -188,9 +194,10 @@ export function SmtpTransportConsole({
           </label>
 
           <label className="flex flex-col gap-1 text-xs font-medium text-[#424242] dark:text-[#d6d6d6]">
-            <span>Authentication-Results Header</span>
+            <span>{t.smtpAuthHeaderLabel}</span>
             <input
               type="text"
+              dir="ltr"
               value={authResultHeader}
               onChange={(e) => setAuthResultHeader(e.target.value)}
               className="min-h-[44px] lg:min-h-[36px] px-3 py-2 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-xs font-mono text-[#242424] dark:text-[#f5f5f5] focus:outline-none focus:border-[#0f6cbd] dark:focus:border-[#479ef5]"
@@ -198,9 +205,10 @@ export function SmtpTransportConsole({
           </label>
 
           <label className="flex flex-col gap-1 text-xs font-medium text-[#424242] dark:text-[#d6d6d6]">
-            <span>Simulated Attachment Filename (optional; .ps1/.exe triggers quarantine)</span>
+            <span>{t.smtpAttachmentLabel}</span>
             <input
               type="text"
+              dir="ltr"
               value={attachmentName}
               onChange={(e) => setAttachmentName(e.target.value)}
               className="min-h-[44px] lg:min-h-[36px] px-3 py-2 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-xs font-mono text-[#242424] dark:text-[#f5f5f5] focus:outline-none focus:border-[#0f6cbd] dark:focus:border-[#479ef5]"
@@ -208,7 +216,7 @@ export function SmtpTransportConsole({
           </label>
 
           <label className="flex flex-col gap-1 text-xs font-medium text-[#424242] dark:text-[#d6d6d6]">
-            <span>Body Text</span>
+            <span>{t.smtpBodyLabel}</span>
             <textarea
               rows={3}
               value={bodyText}
@@ -222,8 +230,8 @@ export function SmtpTransportConsole({
             disabled={submitting}
             className="min-h-[44px] lg:min-h-[38px] py-2 px-4 rounded-md bg-[#0f6cbd] hover:bg-[#115ea3] dark:bg-[#479ef5] dark:text-[#0b141f] dark:hover:bg-[#62abf5] text-white text-xs font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-60 transition-colors"
           >
-            <Play className="w-3.5 h-3.5" />
-            <span>{submitting ? 'Ingesting MIME Stream...' : 'Execute SMTP Ingestion'}</span>
+            <Play className="w-3.5 h-3.5 rtl:rotate-180" />
+            <span>{submitting ? t.smtpIngestingButton : t.smtpExecuteButton}</span>
           </button>
         </form>
 
@@ -244,25 +252,34 @@ export function SmtpTransportConsole({
               )}
               <span>
                 SMTP {result.smtpCode ?? (result.accepted ? 250 : 550)} —{' '}
-                {result.accepted ? 'Accepted & Routed to Tenant Mailbox' : 'Rejected at SMTP Boundary'}
+                {result.accepted ? t.smtpAcceptedTitle : t.smtpRejectedTitle}
               </span>
             </div>
 
-            {result.error && <p className="font-mono">{result.error}</p>}
+            {result.error && (
+              <p dir="ltr" className="font-mono text-start">
+                {result.error}
+              </p>
+            )}
 
             {result.envelope && (
-              <div className="font-mono text-[11px] flex flex-col gap-1 pt-1">
+              <div className="text-[11px] flex flex-col gap-1 pt-1">
                 <span>
-                  Organization: {result.envelope.organizationId} · Target Folder: {result.envelope.targetFolder}
+                  {t.smtpOrganizationLabel}: <span dir="ltr" className="font-mono">{result.envelope.organizationId}</span> ·{' '}
+                  {t.smtpTargetFolderLabel}: <span dir="ltr" className="font-mono">{result.envelope.targetFolder}</span>
+                </span>
+                <span dir="ltr" className="font-mono text-start">
+                  SPF={result.envelope.authSignals.spf} · DKIM={result.envelope.authSignals.dkim} ·
+                  DMARC={result.envelope.authSignals.dmarc} · Spam=
+                  {result.envelope.authSignals.spamScore}
                 </span>
                 <span>
-                  Auth: SPF={result.envelope.authSignals.spf} · DKIM={result.envelope.authSignals.dkim} · DMARC={result.envelope.authSignals.dmarc} · Spam={result.envelope.authSignals.spamScore}
-                </span>
-                <span>
-                  HMAC Verified: {String(result.hmacVerified)} ({result.hmacSignaturePrefix}…)
+                  {t.smtpHmacVerifiedLabel}: <span dir="ltr" className="font-mono">{String(result.hmacVerified)} ({result.hmacSignaturePrefix}…)</span>
                 </span>
                 {result.envelope.appliedTransportRules.length > 0 && (
-                  <span>Rules Applied: {result.envelope.appliedTransportRules.join(', ')}</span>
+                  <span>
+                    {t.smtpRulesAppliedLabel}: <span dir="ltr" className="font-mono">{result.envelope.appliedTransportRules.join(', ')}</span>
+                  </span>
                 )}
               </div>
             )}
@@ -274,10 +291,10 @@ export function SmtpTransportConsole({
       <div className="lg:col-span-6 border border-[#e0e0e0] dark:border-[#2e2e2e] rounded-xl lg:rounded-lg bg-white dark:bg-[#1f1f1f] p-4 md:p-5 flex flex-col gap-4 shadow-2xs">
         <div>
           <h2 className="text-base font-semibold text-[#242424] dark:text-white">
-            Mail Delivery &amp; Queue Diagnostics
+            {t.smtpDiagnosticsTitle}
           </h2>
           <p className="text-xs text-[#616161] dark:text-[#adadad]">
-            Real-time SMTP transaction log scoped exclusively to this organization
+            {t.smtpDiagnosticsSubtitle}
           </p>
         </div>
 
@@ -285,17 +302,17 @@ export function SmtpTransportConsole({
           {deliveries.map((d) => (
             <div key={d.id} className="py-3 flex flex-col gap-1">
               <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="font-mono font-semibold text-[#242424] dark:text-white">
+                <span dir="ltr" className="font-mono font-semibold text-[#242424] dark:text-white">
                   {d.direction} · {d.status} ({d.smtpStatusCode})
                 </span>
-                <span className="font-mono tabular-nums text-[#616161] dark:text-[#adadad]">
-                  {formatUtcTime(d.processedAt)}
+                <span className="tabular-nums text-[#616161] dark:text-[#adadad]">
+                  {formatUtcTime(d.processedAt, locale)}
                 </span>
               </div>
-              <p className="text-xs font-mono text-[#424242] dark:text-[#d6d6d6] truncate">
+              <p dir="ltr" className="text-xs font-mono text-[#424242] dark:text-[#d6d6d6] truncate text-start">
                 {d.senderAddress} → {d.recipientAddress}
               </p>
-              <p className="text-xs text-[#616161] dark:text-[#adadad]">{d.diagnosticText}</p>
+              <p dir="auto" className="text-xs text-[#616161] dark:text-[#adadad] text-start">{d.diagnosticText}</p>
             </div>
           ))}
         </div>

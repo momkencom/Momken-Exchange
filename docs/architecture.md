@@ -4,7 +4,8 @@
 ```
 exchange-platform/
 ├── apps/
-│   ├── web/ (and root Next.js App Router)  # Enterprise Mail, Calendar, Contacts, Tasks & Admin UI
+│   ├── web/ (route: /)                     # End-user Outlook productivity client (Mail, Calendar, People, To Do)
+│   ├── admin/ (route: /admin)              # Isolated System Administration Portal (Tenants, Mailboxes, DNS, Rules, SMTP Transport)
 │   ├── api/                                # NestJS modular REST & WebSocket backend
 │   ├── worker/                             # BullMQ background processors (indexing, outbound retries, retention)
 │   └── mail-server/                        # Dedicated SMTP ingestion (smtp-server + mailparser) & outbound relay (nodemailer)
@@ -13,7 +14,7 @@ exchange-platform/
 │   ├── mail-core/                          # Pure MIME threading, SPF/DKIM/DMARC evaluation, transport rules, tenant routing
 │   ├── types/                              # Shared TypeScript domain contracts
 │   └── validators/                         # Shared Zod validation schemas
-├── docker-compose.yml                      # PostgreSQL 16, Redis 7, MinIO S3, API, Mail Server, Worker, Web
+├── docker-compose.yml                      # PostgreSQL 16, Redis 7, MinIO S3, API, Mail Server, Worker, Web (:3000), Admin (:3001)
 └── docs/architecture.md
 ```
 

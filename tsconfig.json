@@ -25,5 +25,5 @@
     }
   },
   "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", ".next/types/**/*.ts"],
-  "exclude": ["node_modules", "apps/api", "apps/worker", "apps/web", "packages/database/prisma/seed.ts", "packages/database/src/index.ts"]
+  "exclude": ["node_modules", "apps/api", "apps/worker", "apps/web", "apps/admin", "packages/database/prisma/seed.ts", "packages/database/src/index.ts"]
 }

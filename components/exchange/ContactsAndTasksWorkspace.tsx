@@ -12,8 +12,10 @@ import {
   UserCheck,
 } from 'lucide-react';
 import type { ContactView, TaskView } from '@/packages/types/src/index';
+import { UI_COPY, type Locale } from '@/lib/i18n';
 
 interface ContactsWorkspaceProps {
+  locale: Locale;
   contacts: ContactView[];
   onComposeTo: (email: string) => void;
 }
@@ -35,7 +37,8 @@ function contactInitials(name: string): string {
     .toUpperCase();
 }
 
-export function ContactsWorkspace({ contacts, onComposeTo }: ContactsWorkspaceProps) {
+export function ContactsWorkspace({ locale, contacts, onComposeTo }: ContactsWorkspaceProps) {
+  const t = UI_COPY[locale];
   const [query, setQuery] = useState('');
   const [scope, setScope] = useState<'ALL' | 'DIRECTORY' | 'EXTERNAL'>('ALL');
   const [selectedContactId, setSelectedContactId] = useState<string | null>(
@@ -65,10 +68,10 @@ export function ContactsWorkspace({ contacts, onComposeTo }: ContactsWorkspacePr
       <div className="px-4 md:px-5 pt-4 pb-0 border-b border-[#e0e0e0] dark:border-[#2e2e2e] flex flex-col md:flex-row md:items-end justify-between gap-3">
         <div className="pb-3">
           <h2 className="text-base font-semibold text-[#242424] dark:text-white">
-            People &amp; Global Address List
+            {t.peopleTitle}
           </h2>
           <p className="text-xs text-[#616161] dark:text-[#adadad]">
-            Tenant-isolated organization directory and partner contacts
+            {t.peopleSubtitle}
           </p>
         </div>
 
@@ -79,17 +82,17 @@ export function ContactsWorkspace({ contacts, onComposeTo }: ContactsWorkspacePr
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search people..."
-              aria-label="Search directory"
+              placeholder={t.searchPeoplePlaceholder}
+              aria-label={t.searchPeoplePlaceholder}
               className="w-full sm:w-56 min-h-[44px] md:min-h-[34px] ps-9 pe-3 py-2 md:py-1 text-sm rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-[#242424] dark:text-[#f5f5f5] focus:outline-none focus:border-[#0f6cbd] dark:focus:border-[#479ef5]"
             />
           </div>
           <div className="flex items-center gap-4">
             {(
               [
-                { id: 'ALL', label: 'All' },
-                { id: 'DIRECTORY', label: 'Directory' },
-                { id: 'EXTERNAL', label: 'External' },
+                { id: 'ALL', label: t.peopleTabAll },
+                { id: 'DIRECTORY', label: t.peopleTabDirectory },
+                { id: 'EXTERNAL', label: t.peopleTabExternal },
               ] as const
             ).map((tab) => (
               <button
@@ -127,26 +130,26 @@ export function ContactsWorkspace({ contacts, onComposeTo }: ContactsWorkspacePr
                   {c.isDirectoryUser && (
                     <UserCheck
                       className="w-3.5 h-3.5 text-[#0f6cbd] dark:text-[#479ef5] shrink-0"
-                      aria-label="Verified Directory User"
+                      aria-label={t.verifiedDirectoryUser}
                     />
                   )}
                 </p>
-                <p className="text-xs font-mono text-[#616161] dark:text-[#adadad] truncate mt-0.5">
+                <p dir="ltr" className="text-xs font-mono text-[#616161] dark:text-[#adadad] truncate mt-0.5 text-start">
                   {c.email}
                 </p>
                 <p className="text-xs text-[#616161] dark:text-[#adadad] mt-0.5 truncate">
-                  {c.department} · {c.phone}
+                  {c.department} · <span dir="ltr">{c.phone}</span>
                 </p>
               </div>
             </div>
             <button
               type="button"
               onClick={() => onComposeTo(c.email)}
-              aria-label={`Email ${c.displayName}`}
+              aria-label={`${t.emailAction} ${c.displayName}`}
               className="min-h-[44px] px-3.5 py-2 rounded-lg text-xs font-semibold border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#242424] hover:bg-[#ebf3fc] dark:hover:bg-[#132b45] text-[#0f6cbd] dark:text-[#62abf5] inline-flex items-center gap-1.5 shrink-0"
             >
               <Mail className="w-3.5 h-3.5" />
-              <span>Email</span>
+              <span>{t.emailAction}</span>
             </button>
           </div>
         ))}
@@ -184,7 +187,7 @@ export function ContactsWorkspace({ contacts, onComposeTo }: ContactsWorkspacePr
                       {c.isDirectoryUser && (
                         <UserCheck
                           className="w-3.5 h-3.5 text-[#0f6cbd] dark:text-[#479ef5] shrink-0"
-                          aria-label="Verified Directory User"
+                          aria-label={t.verifiedDirectoryUser}
                         />
                       )}
                     </p>
@@ -199,7 +202,7 @@ export function ContactsWorkspace({ contacts, onComposeTo }: ContactsWorkspacePr
                   className="px-3 py-1.5 rounded-md text-xs font-semibold border border-[#d1d1d1] dark:border-[#3d3d3d] bg-white dark:bg-[#242424] hover:bg-[#ebf3fc] dark:hover:bg-[#132b45] text-[#0f6cbd] dark:text-[#62abf5] inline-flex items-center gap-1.5 shrink-0"
                 >
                   <Mail className="w-3.5 h-3.5" />
-                  <span>Email</span>
+                  <span>{t.emailAction}</span>
                 </button>
               </div>
             );
@@ -226,11 +229,15 @@ export function ContactsWorkspace({ contacts, onComposeTo }: ContactsWorkspacePr
               <div className="flex flex-col gap-2.5 text-xs pt-2 border-t border-[#ededed] dark:border-[#292929]">
                 <div className="flex items-center gap-2 text-[#424242] dark:text-[#d6d6d6]">
                   <Mail className="w-3.5 h-3.5 text-[#0f6cbd] dark:text-[#479ef5] shrink-0" />
-                  <span className="font-mono">{activeContact.email}</span>
+                  <span dir="ltr" className="font-mono">
+                    {activeContact.email}
+                  </span>
                 </div>
                 <div className="flex items-center gap-2 text-[#424242] dark:text-[#d6d6d6]">
                   <Phone className="w-3.5 h-3.5 text-[#0f6cbd] dark:text-[#479ef5] shrink-0" />
-                  <span className="font-mono">{activeContact.phone}</span>
+                  <span dir="ltr" className="font-mono">
+                    {activeContact.phone}
+                  </span>
                 </div>
                 <div className="flex items-center gap-2 text-[#424242] dark:text-[#d6d6d6]">
                   <Building2 className="w-3.5 h-3.5 text-[#0f6cbd] dark:text-[#479ef5] shrink-0" />
@@ -246,12 +253,14 @@ export function ContactsWorkspace({ contacts, onComposeTo }: ContactsWorkspacePr
                 className="w-full py-2 px-4 rounded-md bg-[#0f6cbd] hover:bg-[#115ea3] dark:bg-[#479ef5] dark:text-[#0b141f] dark:hover:bg-[#62abf5] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
               >
                 <Mail className="w-3.5 h-3.5" />
-                <span>Send mail to {activeContact.displayName.split(' ')[0]}</span>
+                <span>
+                  {t.sendMailToPrefix} {activeContact.displayName.split(' ')[0]}
+                </span>
               </button>
             </div>
           ) : (
             <p className="text-xs text-[#616161] dark:text-[#adadad]">
-              Select a contact to inspect organization profile details.
+              {t.selectContactPrompt}
             </p>
           )}
         </div>
@@ -261,6 +270,7 @@ export function ContactsWorkspace({ contacts, onComposeTo }: ContactsWorkspacePr
 }
 
 interface TasksWorkspaceProps {
+  locale: Locale;
   organizationId: string;
   tasks: TaskView[];
   onCreateTask: (payload: {
@@ -273,17 +283,26 @@ interface TasksWorkspaceProps {
 }
 
 export function TasksWorkspace({
+  locale,
   organizationId,
   tasks,
   onCreateTask,
   onToggleTask,
 }: TasksWorkspaceProps) {
+  const t = UI_COPY[locale];
   const [title, setTitle] = useState('');
   const [priority, setPriority] = useState<TaskView['priority']>('MEDIUM');
   const [dueDate, setDueDate] = useState('2026-12-10');
 
-  const activeTasks = tasks.filter((t) => t.status !== 'COMPLETED');
-  const completedTasks = tasks.filter((t) => t.status === 'COMPLETED');
+  const activeTasks = tasks.filter((item) => item.status !== 'COMPLETED');
+  const completedTasks = tasks.filter((item) => item.status === 'COMPLETED');
+
+  const translatePriority = (p: TaskView['priority']) => {
+    if (p === 'LOW') return t.priorityLow;
+    if (p === 'MEDIUM') return t.priorityMedium;
+    if (p === 'HIGH') return t.priorityHigh;
+    return t.priorityUrgent;
+  };
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -296,10 +315,10 @@ export function TasksWorkspace({
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
       <div className="lg:col-span-8 border border-[#e0e0e0] dark:border-[#2e2e2e] rounded-xl lg:rounded-lg bg-white dark:bg-[#1f1f1f] p-4 md:p-5 shadow-2xs">
         <h2 className="text-base font-semibold text-[#242424] dark:text-white mb-1">
-          To Do &amp; Follow-Ups
+          {t.tasksTitle}
         </h2>
         <p className="text-xs text-[#616161] dark:text-[#adadad] mb-4">
-          Assigned action items and compliance reminders scoped to your tenant
+          {t.tasksSubtitle}
         </p>
 
         <div className="divide-y divide-[#ededed] dark:divide-[#292929]">
@@ -315,8 +334,9 @@ export function TasksWorkspace({
                   <p className="text-sm font-medium text-[#242424] dark:text-white">
                     {task.title}
                   </p>
-                  <p className="text-xs text-[#616161] dark:text-[#adadad] mt-0.5 font-mono tabular-nums">
-                    {task.listName} · Priority: {task.priority} · Due {task.dueDate}
+                  <p className="text-xs text-[#616161] dark:text-[#adadad] mt-0.5 tabular-nums">
+                    {task.listName} · {t.priorityLabel}: {translatePriority(task.priority)} ·{' '}
+                    {t.dueLabel} {task.dueDate}
                   </p>
                 </div>
               </button>
@@ -327,7 +347,7 @@ export function TasksWorkspace({
         {completedTasks.length > 0 && (
           <div className="mt-5 pt-4 border-t border-[#e0e0e0] dark:border-[#2e2e2e]">
             <p className="text-xs font-semibold text-[#616161] dark:text-[#adadad] mb-2">
-              Completed ({completedTasks.length})
+              {t.completedSection} ({completedTasks.length})
             </p>
             <div className="divide-y divide-[#ededed] dark:divide-[#292929]">
               {completedTasks.map((task) => (
@@ -342,8 +362,8 @@ export function TasksWorkspace({
                       <p className="text-sm font-medium line-through text-[#8a8886] dark:text-[#707070]">
                         {task.title}
                       </p>
-                      <p className="text-xs text-[#8a8886] dark:text-[#707070] mt-0.5 font-mono tabular-nums">
-                        {task.listName} · Due {task.dueDate}
+                      <p className="text-xs text-[#8a8886] dark:text-[#707070] mt-0.5 tabular-nums">
+                        {task.listName} · {t.dueLabel} {task.dueDate}
                       </p>
                     </div>
                   </button>
@@ -356,37 +376,38 @@ export function TasksWorkspace({
 
       <div className="lg:col-span-4 border border-[#e0e0e0] dark:border-[#2e2e2e] rounded-xl lg:rounded-lg bg-white dark:bg-[#1f1f1f] p-4 md:p-5 h-fit shadow-2xs">
         <h3 className="text-sm font-semibold text-[#242424] dark:text-white mb-3">
-          Add a task
+          {t.addTaskHeading}
         </h3>
         <form onSubmit={handleAdd} className="flex flex-col gap-3">
           <label className="flex flex-col gap-1 text-xs font-medium text-[#424242] dark:text-[#d6d6d6]">
-            <span>Task Title</span>
+            <span>{t.taskTitleLabel}</span>
             <input
               type="text"
               required
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="Verify inbound MX failover"
+              placeholder={t.taskTitlePlaceholder}
               className="min-h-[44px] lg:min-h-[38px] px-3 py-2 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-sm text-[#242424] dark:text-[#f5f5f5] focus:outline-none focus:border-[#0f6cbd] dark:focus:border-[#479ef5]"
             />
           </label>
           <label className="flex flex-col gap-1 text-xs font-medium text-[#424242] dark:text-[#d6d6d6]">
-            <span>Priority</span>
+            <span>{t.priorityLabel}</span>
             <select
               value={priority}
               onChange={(e) => setPriority(e.target.value as TaskView['priority'])}
               className="min-h-[44px] lg:min-h-[38px] px-3 py-2 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-sm text-[#242424] dark:text-[#f5f5f5]"
             >
-              <option value="LOW">Low</option>
-              <option value="MEDIUM">Medium</option>
-              <option value="HIGH">High</option>
-              <option value="URGENT">Urgent</option>
+              <option value="LOW">{t.priorityLow}</option>
+              <option value="MEDIUM">{t.priorityMedium}</option>
+              <option value="HIGH">{t.priorityHigh}</option>
+              <option value="URGENT">{t.priorityUrgent}</option>
             </select>
           </label>
           <label className="flex flex-col gap-1 text-xs font-medium text-[#424242] dark:text-[#d6d6d6]">
-            <span>Due Date</span>
+            <span>{t.dueDateLabel}</span>
             <input
               type="date"
+              dir="ltr"
               value={dueDate}
               onChange={(e) => setDueDate(e.target.value)}
               className="min-h-[44px] lg:min-h-[38px] px-3 py-2 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-sm font-mono text-[#242424] dark:text-[#f5f5f5]"
@@ -397,7 +418,7 @@ export function TasksWorkspace({
             className="min-h-[44px] lg:min-h-[36px] py-2 px-4 rounded-md bg-[#0f6cbd] hover:bg-[#115ea3] dark:bg-[#479ef5] dark:text-[#0b141f] dark:hover:bg-[#62abf5] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>Add Task</span>
+            <span>{t.addTaskButton}</span>
           </button>
         </form>
       </div>

@@ -3,19 +3,21 @@ export type DateLocale = 'en' | 'ar';
 const MONTHS_EN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
 const MONTHS_AR = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'] as const;
 const WEEKDAYS_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
+const WEEKDAYS_AR = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'] as const;
 
 function pad2(n: number): string {
   return n < 10 ? `0${n}` : String(n);
 }
 
-export function formatUtcTime(iso: string): string {
+export function formatUtcTime(iso: string, locale: DateLocale = 'en'): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
   const hours24 = d.getUTCHours();
   const minutes = pad2(d.getUTCMinutes());
-  const period = hours24 >= 12 ? 'PM' : 'AM';
+  const period = locale === 'ar' ? (hours24 >= 12 ? 'م' : 'ص') : hours24 >= 12 ? 'PM' : 'AM';
   const hours12 = hours24 % 12 === 0 ? 12 : hours24 % 12;
-  return `${pad2(hours12)}:${minutes} ${period} UTC`;
+  const tzSuffix = locale === 'ar' ? 'ت.ع' : 'UTC';
+  return `${pad2(hours12)}:${minutes} ${period} ${tzSuffix}`;
 }
 
 export function formatUtcShortDateTime(iso: string, locale: DateLocale = 'en'): string {
@@ -30,16 +32,19 @@ export function formatUtcShortDateTime(iso: string, locale: DateLocale = 'en'): 
   return `${month} ${day}, ${pad2(hours12)}:${minutes} ${period}`;
 }
 
-export function formatUtcFullDateTime(iso: string): string {
+export function formatUtcFullDateTime(iso: string, locale: DateLocale = 'en'): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
-  const month = MONTHS_EN[d.getUTCMonth()];
+  const month = locale === 'ar' ? MONTHS_AR[d.getUTCMonth()] : MONTHS_EN[d.getUTCMonth()];
   const day = d.getUTCDate();
   const year = d.getUTCFullYear();
-  return `${month} ${day}, ${year} · ${formatUtcTime(iso)}`;
+  return `${month} ${day}, ${year} · ${formatUtcTime(iso, locale)}`;
 }
 
-export function buildUtcWorkWeek(anchorIso?: string): Array<{
+export function buildUtcWorkWeek(
+  anchorIso?: string,
+  locale: DateLocale = 'en'
+): Array<{
   isoDate: string;
   label: string;
   dayNum: number;
@@ -59,9 +64,9 @@ export function buildUtcWorkWeek(anchorIso?: string): Array<{
     const d = new Date(startUtcMs + idx * 86_400_000);
     return {
       isoDate: d.toISOString().slice(0, 10),
-      label: WEEKDAYS_EN[d.getUTCDay()],
+      label: locale === 'ar' ? WEEKDAYS_AR[d.getUTCDay()] : WEEKDAYS_EN[d.getUTCDay()],
       dayNum: d.getUTCDate(),
-      monthLabel: MONTHS_EN[d.getUTCMonth()],
+      monthLabel: locale === 'ar' ? MONTHS_AR[d.getUTCMonth()] : MONTHS_EN[d.getUTCMonth()],
     };
   });
 }

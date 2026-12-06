@@ -4,8 +4,10 @@ import React, { useMemo, useState } from 'react';
 import { Calendar as CalendarIcon, Clock, MapPin, Plus, Users } from 'lucide-react';
 import type { CalendarEventView, MailboxSummary } from '@/packages/types/src/index';
 import { buildUtcWorkWeek, formatUtcFullDateTime, formatUtcTime } from '@/lib/date-format';
+import { UI_COPY, type Locale } from '@/lib/i18n';
 
 interface CalendarWorkspaceProps {
+  locale: Locale;
   organizationId: string;
   events: CalendarEventView[];
   mailboxes: MailboxSummary[];
@@ -26,15 +28,17 @@ interface CalendarWorkspaceProps {
 }
 
 export function CalendarWorkspace({
+  locale,
   organizationId,
   events,
   mailboxes,
   onCreateEvent,
   onRespondEvent,
 }: CalendarWorkspaceProps) {
+  const t = UI_COPY[locale];
   const [viewMode, setViewMode] = useState<'WEEK' | 'AGENDA' | 'ROOMS'>('WEEK');
   const [title, setTitle] = useState('');
-  const [location, setLocation] = useState('Executive Conference Bridge');
+  const [location, setLocation] = useState(t.defaultEventLocation);
   const [roomAddress, setRoomAddress] = useState('');
   const [startDate, setStartDate] = useState('2026-12-08T10:00');
   const [endDate, setEndDate] = useState('2026-12-08T11:00');
@@ -45,11 +49,18 @@ export function CalendarWorkspace({
   const primaryUserEmail = mailboxes[0]?.primaryAddress ?? '';
 
   const weekDays = useMemo(() => {
-    return buildUtcWorkWeek(events[0]?.startAt).map((day) => ({
+    return buildUtcWorkWeek(events[0]?.startAt, locale).map((day) => ({
       ...day,
       events: events.filter((evt) => evt.startAt.slice(0, 10) === day.isoDate),
     }));
-  }, [events]);
+  }, [events, locale]);
+
+  const translateAttendeeStatus = (status: string) => {
+    if (status === 'ACCEPTED') return t.rsvpStatusAccepted;
+    if (status === 'TENTATIVE') return t.rsvpStatusTentative;
+    if (status === 'DECLINED') return t.rsvpStatusDeclined;
+    return t.rsvpStatusPending;
+  };
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -59,7 +70,7 @@ export function CalendarWorkspace({
       await onCreateEvent({
         organizationId,
         title: title.trim(),
-        location: location.trim() || 'Online Meeting',
+        location: location.trim() || t.defaultEventLocation,
         roomAddress: roomAddress || undefined,
         startAt: new Date(startDate).toISOString(),
         endAt: new Date(endDate).toISOString(),
@@ -81,18 +92,18 @@ export function CalendarWorkspace({
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e0e0e0] dark:border-[#2e2e2e] pb-2">
           <div>
             <h2 className="text-base font-semibold text-[#242424] dark:text-white">
-              Outlook Calendar &amp; Resource Scheduling
+              {t.calendarTitle}
             </h2>
             <p className="text-xs text-[#616161] dark:text-[#adadad]">
-              Work week grid, free/busy availability, and room reservations
+              {t.calendarSubtitle}
             </p>
           </div>
           <div className="flex items-center gap-4">
             {(
               [
-                { id: 'WEEK', label: 'Work week' },
-                { id: 'AGENDA', label: `Agenda (${events.length})` },
-                { id: 'ROOMS', label: `Rooms (${rooms.length})` },
+                { id: 'WEEK', label: t.workWeekTab },
+                { id: 'AGENDA', label: `${t.agendaTab} (${events.length})` },
+                { id: 'ROOMS', label: `${t.roomsTab} (${rooms.length})` },
               ] as const
             ).map((tab) => (
               <button
@@ -122,14 +133,14 @@ export function CalendarWorkspace({
                   <span className="text-xs font-semibold text-[#616161] dark:text-[#adadad]">
                     {day.label}
                   </span>
-                  <span className="text-sm font-semibold font-mono tabular-nums text-[#242424] dark:text-white">
+                  <span className="text-sm font-semibold tabular-nums text-[#242424] dark:text-white">
                     {day.monthLabel} {day.dayNum}
                   </span>
                 </div>
 
                 {day.events.length === 0 ? (
                   <p className="text-[11px] text-[#8a8886] dark:text-[#707070] pt-1">
-                    No meetings
+                    {t.noMeetings}
                   </p>
                 ) : (
                   <div className="flex flex-col gap-2">
@@ -138,13 +149,13 @@ export function CalendarWorkspace({
                         key={evt.id}
                         className="rounded-md bg-[#ebf3fc] dark:bg-[#132b45] border border-[#cfe4fa] dark:border-[#1f446b] p-2 flex flex-col gap-1"
                       >
-                        <p className="text-xs font-semibold text-[#0c3b5e] dark:text-[#82c0fa] leading-snug">
+                        <p dir="auto" className="text-xs font-semibold text-[#0c3b5e] dark:text-[#82c0fa] leading-snug text-start">
                           {evt.title}
                         </p>
-                        <p className="text-[11px] font-mono tabular-nums text-[#0f6cbd] dark:text-[#62abf5]">
-                          {formatUtcTime(evt.startAt)}
+                        <p className="text-[11px] tabular-nums text-[#0f6cbd] dark:text-[#62abf5]">
+                          {formatUtcTime(evt.startAt, locale)}
                         </p>
-                        <p className="text-[11px] text-[#424242] dark:text-[#d6d6d6] truncate">
+                        <p dir="auto" className="text-[11px] text-[#424242] dark:text-[#d6d6d6] truncate text-start">
                           {evt.location}
                         </p>
                       </div>
@@ -168,9 +179,9 @@ export function CalendarWorkspace({
                         {evt.title}
                       </h3>
                       <div className="flex flex-wrap items-center gap-3 text-xs text-[#616161] dark:text-[#adadad] mt-1">
-                        <span className="inline-flex items-center gap-1 font-mono tabular-nums">
+                        <span className="inline-flex items-center gap-1 tabular-nums">
                           <Clock className="w-3.5 h-3.5 text-[#0f6cbd] dark:text-[#479ef5]" />
-                          {formatUtcFullDateTime(evt.startAt)} – {formatUtcTime(evt.endAt)}
+                          {formatUtcFullDateTime(evt.startAt, locale)} – {formatUtcTime(evt.endAt, locale)}
                         </span>
                         <span aria-hidden="true">·</span>
                         <span className="inline-flex items-center gap-1">
@@ -194,10 +205,10 @@ export function CalendarWorkspace({
                             }`}
                           >
                             {status === 'ACCEPTED'
-                              ? 'Accept'
+                              ? t.rsvpAccept
                               : status === 'TENTATIVE'
-                                ? 'Tentative'
-                                : 'Decline'}
+                                ? t.rsvpTentative
+                                : t.rsvpDecline}
                           </button>
                         ))}
                       </div>
@@ -212,7 +223,7 @@ export function CalendarWorkspace({
                     <Users className="w-3.5 h-3.5" />
                     <span>
                       {evt.attendees
-                        .map((a) => `${a.displayName} (${a.responseStatus})`)
+                        .map((a) => `${a.displayName} (${translateAttendeeStatus(a.responseStatus)})`)
                         .join(' · ')}
                     </span>
                   </div>
@@ -224,7 +235,7 @@ export function CalendarWorkspace({
           <div className="divide-y divide-[#ededed] dark:divide-[#2e2e2e]">
             {rooms.length === 0 ? (
               <p className="py-6 text-sm text-[#616161] dark:text-[#adadad]">
-                No room or equipment mailboxes provisioned in this organization yet.
+                {t.noRoomsProvisioned}
               </p>
             ) : (
               rooms.map((r) => (
@@ -233,12 +244,12 @@ export function CalendarWorkspace({
                     <p className="text-sm font-medium text-[#242424] dark:text-white">
                       {r.displayName}
                     </p>
-                    <p className="text-xs font-mono text-[#616161] dark:text-[#adadad]">
+                    <p dir="ltr" className="text-xs font-mono text-[#616161] dark:text-[#adadad]">
                       {r.primaryAddress} · {r.title}
                     </p>
                   </div>
                   <span className="text-xs font-semibold text-[#107c10] dark:text-emerald-400">
-                    Auto-Accept Policy Active
+                    {t.autoAcceptActive}
                   </span>
                 </div>
               ))
@@ -251,22 +262,22 @@ export function CalendarWorkspace({
       <div className="lg:col-span-4 border border-[#e0e0e0] dark:border-[#2e2e2e] rounded-xl lg:rounded-lg bg-white dark:bg-[#1f1f1f] p-4 md:p-5 h-fit shadow-2xs">
         <h3 className="text-sm font-semibold text-[#242424] dark:text-white mb-3 flex items-center gap-2">
           <CalendarIcon className="w-4 h-4 text-[#0f6cbd] dark:text-[#479ef5]" />
-          <span>New Event &amp; Room Booking</span>
+          <span>{t.newEventTitle}</span>
         </h3>
         <form onSubmit={handleCreate} className="flex flex-col gap-3">
           <label className="flex flex-col gap-1 text-xs font-medium text-[#424242] dark:text-[#d6d6d6]">
-            <span>Title</span>
+            <span>{t.eventTitleLabel}</span>
             <input
               type="text"
               required
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="Transport Security Architecture Sync"
+              placeholder={t.eventTitlePlaceholder}
               className="min-h-[44px] lg:min-h-[38px] px-3 py-2 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-sm text-[#242424] dark:text-[#f5f5f5] focus:outline-none focus:border-[#0f6cbd] dark:focus:border-[#479ef5]"
             />
           </label>
           <label className="flex flex-col gap-1 text-xs font-medium text-[#424242] dark:text-[#d6d6d6]">
-            <span>Location</span>
+            <span>{t.eventLocationLabel}</span>
             <input
               type="text"
               value={location}
@@ -276,13 +287,13 @@ export function CalendarWorkspace({
           </label>
           {rooms.length > 0 && (
             <label className="flex flex-col gap-1 text-xs font-medium text-[#424242] dark:text-[#d6d6d6]">
-              <span>Book Room Mailbox (optional)</span>
+              <span>{t.bookRoomLabel}</span>
               <select
                 value={roomAddress}
                 onChange={(e) => setRoomAddress(e.target.value)}
                 className="min-h-[44px] lg:min-h-[38px] px-3 py-2 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-sm text-[#242424] dark:text-[#f5f5f5]"
               >
-                <option value="">None</option>
+                <option value="">{t.noneOption}</option>
                 {rooms.map((rm) => (
                   <option key={rm.id} value={rm.primaryAddress}>
                     {rm.displayName}
@@ -293,18 +304,20 @@ export function CalendarWorkspace({
           )}
           <div className="grid grid-cols-1 gap-2">
             <label className="flex flex-col gap-1 text-xs font-medium text-[#424242] dark:text-[#d6d6d6]">
-              <span>Start</span>
+              <span>{t.startLabel}</span>
               <input
                 type="datetime-local"
+                dir="ltr"
                 value={startDate}
                 onChange={(e) => setStartDate(e.target.value)}
                 className="min-h-[44px] lg:min-h-[36px] px-3 py-1.5 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-xs font-mono text-[#242424] dark:text-[#f5f5f5]"
               />
             </label>
             <label className="flex flex-col gap-1 text-xs font-medium text-[#424242] dark:text-[#d6d6d6]">
-              <span>End</span>
+              <span>{t.endLabel}</span>
               <input
                 type="datetime-local"
+                dir="ltr"
                 value={endDate}
                 onChange={(e) => setEndDate(e.target.value)}
                 className="min-h-[44px] lg:min-h-[36px] px-3 py-1.5 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-xs font-mono text-[#242424] dark:text-[#f5f5f5]"
@@ -312,9 +325,10 @@ export function CalendarWorkspace({
             </label>
           </div>
           <label className="flex flex-col gap-1 text-xs font-medium text-[#424242] dark:text-[#d6d6d6]">
-            <span>Invite attendees</span>
+            <span>{t.inviteAttendeesLabel}</span>
             <input
               type="text"
+              dir="ltr"
               value={attendeesRaw}
               onChange={(e) => setAttendeesRaw(e.target.value)}
               placeholder="elena.rostova@meridian-aero.com"
@@ -327,7 +341,7 @@ export function CalendarWorkspace({
             className="mt-1 min-h-[44px] lg:min-h-[36px] py-2 px-4 rounded-md bg-[#0f6cbd] hover:bg-[#115ea3] dark:bg-[#479ef5] dark:text-[#0b141f] dark:hover:bg-[#62abf5] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>{submitting ? 'Scheduling...' : 'Save & Send Invite'}</span>
+            <span>{submitting ? t.schedulingEvent : t.saveAndSendInvite}</span>
           </button>
         </form>
       </div>

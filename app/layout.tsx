@@ -1,5 +1,7 @@
 import type { Metadata } from 'next';
-import { Plus_Jakarta_Sans, DM_Sans, JetBrains_Mono } from 'next/font/google';
+import { cookies } from 'next/headers';
+import { Plus_Jakarta_Sans, DM_Sans, JetBrains_Mono, IBM_Plex_Sans_Arabic } from 'next/font/google';
+import { LOCALE_STORAGE_KEY, THEME_STORAGE_KEY, type Locale } from '@/lib/i18n';
 import './globals.css';
 
 const plusJakarta = Plus_Jakarta_Sans({
@@ -12,6 +14,12 @@ const dmSans = DM_Sans({
   subsets: ['latin'],
   weight: ['400', '500', '600', '700'],
   variable: '--font-dm-sans',
+});
+
+const ibmPlexArabic = IBM_Plex_Sans_Arabic({
+  subsets: ['arabic', 'latin'],
+  weight: ['400', '500', '600', '700'],
+  variable: '--font-arabic',
 });
 
 const jetbrainsMono = JetBrains_Mono({
@@ -38,11 +46,18 @@ export const metadata: Metadata = {
   },
 };
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  const cookieStore = await cookies();
+  const localeCookie = cookieStore.get(LOCALE_STORAGE_KEY)?.value;
+  const themeCookie = cookieStore.get(THEME_STORAGE_KEY)?.value;
+  const initialLocale: Locale = localeCookie === 'ar' ? 'ar' : 'en';
+  const isDark = themeCookie === 'dark';
+
   return (
     <html
-      lang="en"
-      className={`${plusJakarta.variable} ${dmSans.variable} ${jetbrainsMono.variable}`}
+      lang={initialLocale}
+      dir={initialLocale === 'ar' ? 'rtl' : 'ltr'}
+      className={`${isDark ? 'dark ' : ''}${plusJakarta.variable} ${dmSans.variable} ${ibmPlexArabic.variable} ${jetbrainsMono.variable}`}
       suppressHydrationWarning
     >
       <body

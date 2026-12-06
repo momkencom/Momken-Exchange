@@ -112,9 +112,25 @@ services:
       - api
     environment:
       NEXT_PUBLIC_API_URL: http://localhost:4000/api/v1
+      NEXT_PUBLIC_ADMIN_URL: http://localhost:3001
       PORT: 3000
     ports:
       - "3000:3000"
+
+  admin:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/admin.Dockerfile
+    container_name: vanguard-admin
+    depends_on:
+      - api
+      - mail-server
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:4000/api/v1
+      NEXT_PUBLIC_WEB_URL: http://localhost:3000
+      PORT: 3001
+    ports:
+      - "3001:3001"
 
 volumes:
   postgres_data:
