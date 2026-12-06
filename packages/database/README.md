@@ -16,7 +16,7 @@ pnpm --filter @vanguard/database db:setup:dev
 pnpm --filter @vanguard/database db:seed
 ```
 
-This validates the SQLite schema, generates its Prisma Client, and synchronizes the local database. The default URL is `file:./dev.db`, resolved beside `schema.sqlite.prisma` at `packages/database/prisma/dev.db`.
+This validates the SQLite schema, generates its Prisma Client, and synchronizes the local database. The combined validation and generation commands select a provider-appropriate temporary URL, so they work even when the development shell exports the SQLite URL. The default URL is `file:./dev.db`, resolved beside `schema.sqlite.prisma` at `packages/database/prisma/dev.db`.
 
 The API and all database consumers select SQLite automatically in development. Do not start the PostgreSQL service in `docker-compose.yml` for local application development; that Compose file is the PostgreSQL production topology. Redis and S3-compatible object storage remain separate infrastructure services and are not relational databases.
 
