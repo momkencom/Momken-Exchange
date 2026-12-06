@@ -125,17 +125,12 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ message: draftMsg, draftSaved: true });
     }
 
-    // A draft may only be sent by the mailbox that owns it.
-    if (input.draftMessageId) {
-      const sourceDraft = findMailboxOwnedDraft(
-        dataset.messages,
-        input.draftMessageId,
-        senderMailbox.id
-      );
-      if (!sourceDraft) {
-        return NextResponse.json({ error: 'Draft not found in this mailbox' }, { status: 404 });
-      }
-      dataset.messages = dataset.messages.filter((message) => message !== sourceDraft);
+    // Validate draft ownership up front, but retain the draft until scheduling or relay succeeds.
+    const sourceDraftToRemove = input.draftMessageId
+      ? findMailboxOwnedDraft(dataset.messages, input.draftMessageId, senderMailbox.id)
+      : undefined;
+    if (input.draftMessageId && !sourceDraftToRemove) {
+      return NextResponse.json({ error: 'Draft not found in this mailbox' }, { status: 404 });
     }
 
     // Expand Distribution Lists in To / Cc / Bcc
@@ -211,6 +206,9 @@ export async function POST(req: NextRequest) {
           processedAt: nowIso,
         });
       }
+      if (sourceDraftToRemove) {
+        dataset.messages = dataset.messages.filter((message) => message !== sourceDraftToRemove);
+      }
       return NextResponse.json({ message: outboxMsg, scheduled: true });
     }
 
@@ -280,6 +278,9 @@ export async function POST(req: NextRequest) {
       receivedAt: nowIso,
     };
 
+    if (sourceDraftToRemove) {
+      dataset.messages = dataset.messages.filter((message) => message !== sourceDraftToRemove);
+    }
     dataset.messages.unshift(sentMessage);
 
     const tenantDomains = new Set(dataset.domains.map((d) => d.domainName.toLowerCase()));
