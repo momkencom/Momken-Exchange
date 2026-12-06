@@ -36,7 +36,7 @@ export interface AuthRequestMetadata {
   userAgent?: string;
 }
 
-interface PublicUser {
+export interface PublicUser {
   id: string;
   organizationId: string;
   email: string;
@@ -45,7 +45,7 @@ interface PublicUser {
   permissions: string[];
 }
 
-interface IssuedTokens {
+export interface IssuedTokens {
   accessToken: string;
   refreshToken: string;
   expiresIn: number;
