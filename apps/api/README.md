@@ -44,11 +44,11 @@ The authentication controller is mounted at `/auth`:
 ### Security behavior
 
 - Password hashes use Argon2id. Demo seed passwords are never hard-coded.
-- Five consecutive invalid password attempts trigger a 15-minute account lock and revoke active sessions.
+- Five consecutive failed password or MFA verification attempts trigger a 15-minute account lock and revoke active sessions.
 - Access tokens are HS256, tenant/session-bound, and expire after 15 minutes.
 - Refresh tokens contain a random 256-bit secret; only their SHA-256 hashes are stored. Refresh rotates the token on every use. Reuse of an old token revokes the session.
 - Browser refresh tokens are sent only in an HttpOnly, Secure-in-production, SameSite=Strict cookie scoped to `/auth`. Refresh also validates the request Origin against `WEB_ORIGIN`.
-- MFA uses TOTP (RFC 6238), AES-256-GCM encrypted secrets, one-time TOTP time-step enforcement, and ten 128-bit recovery codes stored as hashes.
+- MFA uses TOTP (RFC 6238), AES-256-GCM encrypted secrets, one-time TOTP time-step enforcement to prevent code replay, and ten 128-bit recovery codes stored as hashes.
 - When a tenant enforces MFA, users without MFA receive a restricted setup token that can access only the MFA enrollment and verification endpoints.
 - MFA cannot be disabled while the organization enforces it. Disabling MFA revokes all of the user's active sessions.
 - Authentication and security events are written to the tenant-scoped audit log.
