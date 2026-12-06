@@ -20,6 +20,7 @@ import {
   hashRecoveryCode,
   hashRefreshToken,
   parseRefreshToken,
+  secureHashEquals,
   verifyTotpCode,
 } from './auth-crypto';
 import { signAccessToken } from './access-token';
@@ -115,23 +116,26 @@ export class AuthService {
   }
 
   private async recordFailedLogin(
-    user: { id: string; organizationId: string; failedLoginAttempts: number },
+    user: { id: string; organizationId: string },
     request: AuthRequestMetadata
   ): Promise<void> {
-    const nextAttempts = user.failedLoginAttempts + 1;
-    const lockedUntil =
-      nextAttempts >= MAX_FAILED_LOGIN_ATTEMPTS
-        ? new Date(Date.now() + ACCOUNT_LOCK_MINUTES * 60_000)
-        : null;
-
     await prisma.$transaction(async (tx) => {
-      await tx.user.update({
+      const updatedUser = await tx.user.update({
         where: { id: user.id },
-        data: {
-          failedLoginAttempts: { increment: 1 },
-          ...(lockedUntil ? { lockedUntil } : {}),
-        },
+        data: { failedLoginAttempts: { increment: 1 } },
       });
+      const lockedUntil =
+        updatedUser.failedLoginAttempts >= MAX_FAILED_LOGIN_ATTEMPTS
+          ? new Date(Date.now() + ACCOUNT_LOCK_MINUTES * 60_000)
+          : null;
+
+      if (lockedUntil) {
+        await tx.user.update({
+          where: { id: user.id },
+          data: { lockedUntil },
+        });
+      }
+
       await tx.auditLog.create({
         data: {
           organizationId: user.organizationId,
@@ -141,7 +145,7 @@ export class AuthService {
           targetId: user.id,
           ipAddress: request.ipAddress,
           metadataJson: {
-            failedAttempts: nextAttempts,
+            failedAttempts: updatedUser.failedLoginAttempts,
             lockedUntil: lockedUntil?.toISOString() ?? null,
           } as Prisma.InputJsonValue,
         },
@@ -390,7 +394,7 @@ export class AuthService {
 
     const now = new Date();
     const suppliedHash = hashRefreshToken(refreshToken);
-    if (session.refreshTokenHash !== suppliedHash) {
+    if (!secureHashEquals(session.refreshTokenHash, suppliedHash)) {
       if (!session.revokedAt) {
         await prisma.session.updateMany({
           where: { id: session.id, revokedAt: null },
@@ -519,7 +523,7 @@ export class AuthService {
     return this.getPublicUser(user);
   }
 
-  async beginMfaEnrollment(principal: AuthenticatedPrincipal): Promise<{
+  async beginMfaEnrollment(principal: AuthenticatedPrincipal, request: AuthRequestMetadata = {}): Promise<{
     secret: string;
     otpauthUrl: string;
   }> {
@@ -543,7 +547,7 @@ export class AuthService {
       'MFA_ENROLLMENT_STARTED',
       user.id,
       {},
-      {},
+      request,
       user.id
     );
 
@@ -556,7 +560,8 @@ export class AuthService {
 
   async verifyMfaEnrollment(
     principal: AuthenticatedPrincipal,
-    code: string
+    code: string,
+    request: AuthRequestMetadata = {}
   ): Promise<{ recoveryCodes: string[]; accessToken: string }> {
     const user = await prisma.user.findFirst({
       where: {
@@ -596,6 +601,7 @@ export class AuthService {
           action: 'MFA_ENROLLMENT_COMPLETED',
           targetType: 'USER',
           targetId: user.id,
+          ipAddress: request.ipAddress,
           metadataJson: { recoveryCodesIssued: recoveryCodes.length },
         },
       });

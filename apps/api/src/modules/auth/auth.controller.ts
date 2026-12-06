@@ -156,18 +156,22 @@ export class AuthController {
 
   @Post('mfa/enroll')
   @UseGuards(AccessTokenGuard)
-  beginMfaEnrollment(@CurrentPrincipal() principal: AuthenticatedPrincipal) {
-    return this.authService.beginMfaEnrollment(principal);
+  beginMfaEnrollment(
+    @CurrentPrincipal() principal: AuthenticatedPrincipal,
+    @Req() request: AuthHttpRequest
+  ) {
+    return this.authService.beginMfaEnrollment(principal, requestMetadata(request));
   }
 
   @Post('mfa/verify-enrollment')
   @UseGuards(AccessTokenGuard)
   async verifyMfaEnrollment(
     @CurrentPrincipal() principal: AuthenticatedPrincipal,
-    @Body() body: unknown
+    @Body() body: unknown,
+    @Req() request: AuthHttpRequest
   ) {
     const input = parseBody(MfaCodeSchema, body);
-    return this.authService.verifyMfaEnrollment(principal, input.code);
+    return this.authService.verifyMfaEnrollment(principal, input.code, requestMetadata(request));
   }
 
   @Post('mfa/disable')
