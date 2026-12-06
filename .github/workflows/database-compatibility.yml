@@ -33,16 +33,16 @@ jobs:
           node-version: 22
 
       - name: Install workspace dependencies
-        run: pnpm install --filter @vanguard/database --no-frozen-lockfile
+        run: npm install --prefix packages/database --no-audit --no-fund
 
       - name: Validate PostgreSQL and SQLite schemas
-        run: pnpm --filter @vanguard/database db:validate:all
+        run: npm run --prefix packages/database db:validate:all
 
       - name: Generate both Prisma clients
-        run: pnpm --filter @vanguard/database db:generate:all
+        run: npm run --prefix packages/database db:generate:all
 
       - name: Create development SQLite database
-        run: pnpm --filter @vanguard/database db:push:dev
+        run: npm run --prefix packages/database db:push:dev
 
       - name: Run database tests
-        run: pnpm --filter @vanguard/database test
+        run: npm run --prefix packages/database test
