@@ -14,7 +14,7 @@ async function seedOrganization(params: {
 }) {
   const org = await prisma.organization.upsert({
     where: { slug: params.slug },
-    update: {},
+    update: { enforceMfa: false },
     create: {
       id: params.id,
       name: params.name,
@@ -49,7 +49,13 @@ async function seedOrganization(params: {
     const lastName = rest.join(' ') || 'User';
     const user = await prisma.user.upsert({
       where: { organizationId_email: { organizationId: org.id, email: u.email } },
-      update: {},
+      update: {
+        passwordHash: params.passwordHash,
+        mfaEnabled: false,
+        mfaSecretEnc: null,
+        failedLoginAttempts: 0,
+        lockedUntil: null,
+      },
       create: {
         organizationId: org.id,
         email: u.email,
