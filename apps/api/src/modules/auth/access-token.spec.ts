@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { createHmac } from 'node:crypto';
 import {
   signAccessToken,
   verifyAccessToken,
@@ -40,8 +41,12 @@ describe('access token security', () => {
     expect(() => verifyAccessToken(token, secret, claims.exp)).toThrow();
   });
 
-  it('rejects wrong issuer and audience', () => {
-    const token = signAccessToken({ ...claims, iss: 'other', aud: 'other' }, secret);
+  it('rejects wrong issuer and audience even when the token signature is valid', () => {
+    const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
+    const payload = Buffer.from(JSON.stringify({ ...claims, iss: 'other', aud: 'other' })).toString('base64url');
+    const unsigned = `${header}.${payload}`;
+    const signature = createHmac('sha256', secret).update(unsigned).digest('base64url');
+    const token = `${unsigned}.${signature}`;
     expect(() => verifyAccessToken(token, secret, 1_800_000_100)).toThrow();
   });
 
