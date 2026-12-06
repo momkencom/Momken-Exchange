@@ -38,7 +38,7 @@ describe('authentication cryptography', () => {
     const codes = generateRecoveryCodes(10);
     expect(codes).toHaveLength(10);
     expect(new Set(codes).size).toBe(10);
-    expect(codes.every((code) => /^[A-F0-9]{4}-[A-F0-9]{8}$/.test(code))).toBe(true);
+    expect(codes.every((code) => /^[A-F0-9]{4}(?:-[A-F0-9]{4}){7}$/.test(code))).toBe(true);
     expect(hashRecoveryCode(codes[0].toLowerCase())).toBe(hashRecoveryCode(codes[0]));
   });
 

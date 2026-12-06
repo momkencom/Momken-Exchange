@@ -197,7 +197,7 @@ export const AuthLoginSchema = z.object({
   email: EmailAddressSchema,
   password: z.string().min(1).max(1024),
   totpCode: z.string().regex(/^\d{6}$/).optional(),
-  recoveryCode: z.string().regex(/^[A-Fa-f0-9]{4}-?[A-Fa-f0-9]{8}$/).optional(),
+  recoveryCode: z.string().regex(/^[A-Fa-f0-9]{4}(?:-[A-Fa-f0-9]{4}){7}$/).optional(),
 }).refine((data) => !(data.totpCode && data.recoveryCode), {
   message: 'Provide a TOTP code or a recovery code, not both.',
   path: ['totpCode'],
