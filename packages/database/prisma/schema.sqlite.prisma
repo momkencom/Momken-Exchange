@@ -12,24 +12,6 @@ datasource db {
 // 1. MULTI-TENANCY, ORGANIZATIONS & DOMAINS
 // ============================================================================
 
-enum TenantPlan {
-  STANDARD
-  ENTERPRISE
-  SOVEREIGN
-}
-
-enum TenantStatus {
-  ACTIVE
-  SUSPENDED
-  PENDING_DELETION
-}
-
-enum DomainStatus {
-  PENDING_VERIFICATION
-  VERIFIED
-  SUSPENDED
-}
-
 model Organization {
   id                     String       @id @default(cuid())
   name                   String
@@ -125,13 +107,6 @@ model DomainVerification {
 // ============================================================================
 // 2. IDENTITY, RBAC & SESSIONS (TENANT-SCOPED)
 // ============================================================================
-
-enum UserStatus {
-  ACTIVE
-  INVITED
-  SUSPENDED
-  LOCKED
-}
 
 model User {
   id                  String     @id @default(cuid())
@@ -257,38 +232,6 @@ model Session {
 // 3. MAILBOXES, ALIASES, PERMISSIONS & FOLDERS
 // ============================================================================
 
-enum MailboxType {
-  USER
-  SHARED
-  ROOM
-  EQUIPMENT
-}
-
-enum MailboxStatus {
-  ACTIVE
-  ARCHIVED
-  LITIGATION_HOLD
-  SUSPENDED
-}
-
-enum MailboxAccessLevel {
-  FULL_ACCESS
-  SEND_AS
-  SEND_ON_BEHALF
-  READ_ONLY
-}
-
-enum SystemFolderType {
-  INBOX
-  SENT
-  DRAFTS
-  DELETED
-  JUNK
-  ARCHIVE
-  OUTBOX
-  CUSTOM
-}
-
 model Mailbox {
   id                  String        @id @default(cuid())
   organizationId      String
@@ -386,24 +329,6 @@ model Folder {
 // ============================================================================
 // 4. EMAIL THREADS, MESSAGES, RECIPIENTS, ATTACHMENTS & RULES
 // ============================================================================
-
-enum EmailImportance {
-  LOW
-  NORMAL
-  HIGH
-}
-
-enum RecipientType {
-  TO
-  CC
-  BCC
-}
-
-enum DeliveryDirection {
-  INBOUND
-  OUTBOUND
-  INTERNAL
-}
 
 model EmailThread {
   id              String         @id @default(cuid())
