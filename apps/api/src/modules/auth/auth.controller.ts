@@ -7,6 +7,7 @@ import {
   Req,
   Res,
   UnauthorizedException,
+  ForbiddenException,
   UseGuards,
 } from '@nestjs/common';
 import {
@@ -27,6 +28,7 @@ interface AuthHttpRequest {
     cookie?: string;
     'user-agent'?: string;
     authorization?: string;
+    origin?: string;
   };
   ip?: string;
   url?: string;
@@ -39,7 +41,7 @@ interface AuthHttpResponse {
     options: {
       httpOnly: boolean;
       secure: boolean;
-      sameSite: 'lax';
+      sameSite: 'strict';
       path: string;
       maxAge: number;
     }
@@ -55,6 +57,14 @@ function requestMetadata(request: AuthHttpRequest): AuthRequestMetadata {
     ipAddress: request.ip,
     userAgent: request.headers['user-agent']?.slice(0, 512),
   };
+}
+
+function assertTrustedRefreshOrigin(request: AuthHttpRequest): void {
+  const origin = request.headers.origin;
+  const allowedOrigin = process.env.WEB_ORIGIN ?? 'http://localhost:3000';
+  if (!origin || origin !== allowedOrigin) {
+    throw new ForbiddenException('Refresh requests must originate from the configured web application.');
+  }
 }
 
 function readRefreshCookie(request: AuthHttpRequest): string | undefined {
@@ -91,7 +101,7 @@ export class AuthController {
     response.cookie(REFRESH_COOKIE, refreshToken, {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
+      sameSite: 'strict',
       path: '/auth',
       maxAge: REFRESH_COOKIE_MAX_AGE,
     });
@@ -124,6 +134,7 @@ export class AuthController {
     @Req() request: AuthHttpRequest,
     @Res({ passthrough: true }) response: AuthHttpResponse
   ) {
+    assertTrustedRefreshOrigin(request);
     const refreshToken = readRefreshCookie(request);
     if (!refreshToken) throw new UnauthorizedException('A refresh session is required.');
 
