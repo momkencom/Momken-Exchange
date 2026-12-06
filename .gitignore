@@ -5,3 +5,8 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Local development database and generated provider clients
+packages/database/prisma/*.db
+packages/database/prisma/*.db-*
+packages/database/generated/
