@@ -196,7 +196,7 @@ export const AuthLoginSchema = z.object({
   organizationSlug: z.string().trim().min(2).max(100).regex(/^[a-z0-9-]+$/i),
   email: EmailAddressSchema,
   password: z.string().min(1).max(1024),
-  totpCode: z.string().regex(/^\\d{6}$/).optional(),
+  totpCode: z.string().regex(/^\d{6}$/).optional(),
   recoveryCode: z.string().regex(/^[A-Fa-f0-9]{4}-?[A-Fa-f0-9]{8}$/).optional(),
 }).refine((data) => !(data.totpCode && data.recoveryCode), {
   message: 'Provide a TOTP code or a recovery code, not both.',
@@ -204,12 +204,12 @@ export const AuthLoginSchema = z.object({
 });
 
 export const MfaCodeSchema = z.object({
-  code: z.string().regex(/^\\d{6}$/),
+  code: z.string().regex(/^\d{6}$/),
 });
 
 export const DisableMfaSchema = z.object({
   password: z.string().min(1).max(1024),
-  totpCode: z.string().regex(/^\\d{6}$/).optional(),
+  totpCode: z.string().regex(/^\d{6}$/).optional(),
   recoveryCode: z.string().regex(/^[A-Fa-f0-9]{4}-?[A-Fa-f0-9]{8}$/).optional(),
 }).refine((data) => Boolean(data.totpCode) !== Boolean(data.recoveryCode), {
   message: 'Provide exactly one MFA verification code.',
