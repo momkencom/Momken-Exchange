@@ -1,10 +1,22 @@
 import crypto from 'node:crypto';
 import type {
   AuthEvalResult,
+  DistributionGroupView,
   EmailAddressInfo,
+  EmailRuleView,
   SmtpAuthSignals,
   SystemFolderType,
 } from '../../types/src/index';
+import { normalizeEmailAddress } from './client';
+
+export {
+  checkCalendarFreeBusyConflicts,
+  filterMessagesAdvanced,
+  generateIcsEvent,
+  normalizeEmailAddress,
+  type AdvancedMailFilter,
+  type FreeBusyConflict,
+} from './client';
 
 const DANGEROUS_EXTENSIONS = new Set([
   '.exe',
@@ -57,10 +69,6 @@ export interface RejectedRecipientTarget {
   address: string;
   smtpCode: number;
   reason: string;
-}
-
-export function normalizeEmailAddress(raw: string): string {
-  return raw.trim().toLowerCase();
 }
 
 export function extractDomain(address: string): string {
@@ -343,4 +351,93 @@ export function buildSnippet(bodyText: string, maxLength = 160): string {
 
 export function formatEmailAddress(info: EmailAddressInfo): string {
   return info.name ? `${info.name} <${info.address}>` : info.address;
+}
+
+export function expandDistributionGroups(params: {
+  recipients: string[];
+  groups: DistributionGroupView[];
+}): {
+  expandedAddresses: string[];
+  matchedGroups: string[];
+} {
+  const resultSet = new Set<string>();
+  const matchedGroups: string[] = [];
+
+  for (const raw of params.recipients) {
+    const addr = normalizeEmailAddress(raw);
+    if (!addr) continue;
+    const group = params.groups.find((g) => g.emailAddress.toLowerCase() === addr);
+    if (group) {
+      matchedGroups.push(group.displayName);
+      for (const member of group.members) {
+        const normMember = normalizeEmailAddress(member);
+        if (normMember) resultSet.add(normMember);
+      }
+    } else {
+      resultSet.add(addr);
+    }
+  }
+
+  return {
+    expandedAddresses: Array.from(resultSet),
+    matchedGroups,
+  };
+}
+
+export function evaluateMailboxInboxRules(params: {
+  mailboxId: string;
+  senderAddress: string;
+  subject: string;
+  currentFolder: SystemFolderType;
+  rules: EmailRuleView[];
+}): {
+  targetFolder: SystemFolderType;
+  customFolderName?: string;
+  categoriesToAdd: string[];
+  markAsRead: boolean;
+  matchedRuleNames: string[];
+} {
+  let targetFolder: SystemFolderType = params.currentFolder;
+  let customFolderName: string | undefined;
+  const categoriesToAdd: string[] = [];
+  let markAsRead = false;
+  const matchedRuleNames: string[] = [];
+
+  // Do not override security quarantine routing to JUNK
+  if (params.currentFolder === 'JUNK') {
+    return { targetFolder, categoriesToAdd, markAsRead, matchedRuleNames };
+  }
+
+  const fromLower = params.senderAddress.toLowerCase();
+  const subjectLower = params.subject.toLowerCase();
+
+  for (const rule of params.rules) {
+    if (!rule.isEnabled || rule.mailboxId !== params.mailboxId) continue;
+
+    let matches = true;
+    if (rule.matchFromContains && rule.matchFromContains.trim()) {
+      matches = matches && fromLower.includes(rule.matchFromContains.trim().toLowerCase());
+    }
+    if (rule.matchSubjectContains && rule.matchSubjectContains.trim()) {
+      matches = matches && subjectLower.includes(rule.matchSubjectContains.trim().toLowerCase());
+    }
+    if (!matches) continue;
+
+    matchedRuleNames.push(rule.name);
+    if (rule.moveToCustomFolder) {
+      targetFolder = 'CUSTOM';
+      customFolderName = rule.moveToCustomFolder;
+    } else if (rule.moveToFolder) {
+      targetFolder = rule.moveToFolder;
+      customFolderName = undefined;
+    }
+    if (rule.addCategory && !categoriesToAdd.includes(rule.addCategory)) {
+      categoriesToAdd.push(rule.addCategory);
+    }
+    if (rule.markAsRead) {
+      markAsRead = true;
+    }
+  }
+
+  return { targetFolder, customFolderName, categoriesToAdd, markAsRead, matchedRuleNames };
 }

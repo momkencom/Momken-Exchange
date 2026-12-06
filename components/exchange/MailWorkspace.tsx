@@ -7,11 +7,16 @@ import {
   CheckSquare,
   ChevronDown,
   ChevronRight,
+  Clock,
   FileText,
   Flag,
+  Folder,
   FolderOpen,
+  FolderPlus,
   Forward,
   Inbox,
+  Layers,
+  ListFilter,
   MailOpen,
   Paperclip,
   PenSquare,
@@ -21,30 +26,53 @@ import {
   Send,
   ShieldAlert,
   ShieldCheck,
+  SlidersHorizontal,
+  Tag,
   Trash2,
   X,
 } from 'lucide-react';
-import type { EmailMessageView, MailboxSummary, SystemFolderType } from '@/packages/types/src/index';
+import type {
+  CustomFolderView,
+  EmailImportance,
+  EmailMessageView,
+  MailboxSummary,
+  SystemFolderType,
+} from '@/packages/types/src/index';
 import type { Locale } from '@/lib/i18n';
 import { UI_COPY } from '@/lib/i18n';
 import { formatUtcShortDateTime } from '@/lib/date-format';
+import { filterMessagesAdvanced } from '@/packages/mail-core/src/client';
 
 interface MailWorkspaceProps {
   locale: Locale;
   mailboxes: MailboxSummary[];
+  customFolders: CustomFolderView[];
   messages: EmailMessageView[];
   selectedFolder: SystemFolderType;
+  selectedCustomFolder?: string;
   selectedMailboxFilter: string | 'ALL';
-  onSelectFolder: (folder: SystemFolderType) => void;
+  onSelectFolder: (folder: SystemFolderType, customFolderName?: string) => void;
   onSelectMailboxFilter: (mailboxId: string | 'ALL') => void;
   onOpenCompose: (preset?: {
-    mode: 'new' | 'reply' | 'replyAll' | 'forward';
+    mode: 'new' | 'reply' | 'replyAll' | 'forward' | 'draft';
     sourceMessage?: EmailMessageView;
   }) => void;
+  onOpenMailboxSettings: () => void;
+  onCreateCustomFolder: (name: string) => Promise<void>;
+  onDeleteCustomFolder: (folderId: string) => Promise<void>;
+  onCreateTaskFromEmail: (msg: EmailMessageView) => Promise<void>;
   onMutateMessages: (
     messageIds: string[],
-    action: 'MARK_READ' | 'MARK_UNREAD' | 'TOGGLE_FLAG' | 'MOVE_FOLDER' | 'DELETE_PERMANENT',
-    targetFolder?: SystemFolderType
+    action:
+      | 'MARK_READ'
+      | 'MARK_UNREAD'
+      | 'TOGGLE_FLAG'
+      | 'MOVE_FOLDER'
+      | 'MOVE_CUSTOM_FOLDER'
+      | 'ADD_CATEGORY'
+      | 'REMOVE_CATEGORY'
+      | 'DELETE_PERMANENT',
+    extra?: { targetFolder?: SystemFolderType; customFolderName?: string; category?: string }
   ) => Promise<void>;
 }
 
@@ -55,6 +83,8 @@ const AVATAR_TONES = [
   'bg-[#ca5010] text-white',
   'bg-[#4f6bed] text-white',
 ];
+
+const PRESET_CATEGORIES = ['Infrastructure', 'Compliance', 'Security', 'Urgent'];
 
 function getInitials(name: string): string {
   return name
@@ -77,17 +107,29 @@ function getAvatarTone(seed: string): string {
 export function MailWorkspace({
   locale,
   mailboxes,
+  customFolders,
   messages,
   selectedFolder,
+  selectedCustomFolder,
   selectedMailboxFilter,
   onSelectFolder,
   onSelectMailboxFilter,
   onOpenCompose,
+  onOpenMailboxSettings,
+  onCreateCustomFolder,
+  onDeleteCustomFolder,
+  onCreateTaskFromEmail,
   onMutateMessages,
 }: MailWorkspaceProps) {
   const t = UI_COPY[locale];
   const [searchQuery, setSearchQuery] = useState('');
   const [listFilter, setListFilter] = useState<'ALL' | 'UNREAD' | 'FLAGGED'>('ALL');
+  const [showFilters, setShowFilters] = useState(false);
+  const [hasAttachmentsOnly, setHasAttachmentsOnly] = useState(false);
+  const [importanceFilter, setImportanceFilter] = useState<EmailImportance | 'ALL'>('ALL');
+  const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
+  const [conversationView, setConversationView] = useState(true);
+
   const [selectedMessageId, setSelectedMessageId] = useState<string | null>(
     messages.find((m) => m.folder === 'INBOX')?.id ?? messages[0]?.id ?? null
   );
@@ -95,7 +137,10 @@ export function MailWorkspace({
   const [mobilePane, setMobilePane] = useState<'LIST' | 'DETAIL'>('LIST');
   const [mobileFoldersOpen, setMobileFoldersOpen] = useState(false);
   const [foldersExpanded, setFoldersExpanded] = useState(true);
+  const [customFoldersExpanded, setCustomFoldersExpanded] = useState(true);
   const [sharedExpanded, setSharedExpanded] = useState(true);
+  const [newFolderName, setNewFolderName] = useState('');
+  const [categoryInput, setCategoryInput] = useState('');
 
   const folderItems: Array<{
     key: SystemFolderType;
@@ -105,51 +150,110 @@ export function MailWorkspace({
     { key: 'INBOX', label: t.inbox, icon: Inbox },
     { key: 'SENT', label: t.sent, icon: Send },
     { key: 'DRAFTS', label: t.drafts, icon: FileText },
+    { key: 'OUTBOX', label: t.outbox, icon: Clock },
     { key: 'ARCHIVE', label: t.archive, icon: Archive },
     { key: 'JUNK', label: t.junk, icon: ShieldAlert },
     { key: 'DELETED', label: t.deleted, icon: Trash2 },
   ];
+
+  const allCategories = useMemo(() => {
+    const set = new Set<string>(PRESET_CATEGORIES);
+    for (const m of messages) {
+      for (const c of m.categories) set.add(c);
+    }
+    return Array.from(set);
+  }, [messages]);
 
   const folderCounts = useMemo(() => {
     const counts: Record<string, { total: number; unread: number }> = {
       INBOX: { total: 0, unread: 0 },
       SENT: { total: 0, unread: 0 },
       DRAFTS: { total: 0, unread: 0 },
+      OUTBOX: { total: 0, unread: 0 },
       ARCHIVE: { total: 0, unread: 0 },
       JUNK: { total: 0, unread: 0 },
       DELETED: { total: 0, unread: 0 },
     };
+    const customCounts: Record<string, number> = {};
+
     for (const msg of messages) {
       if (selectedMailboxFilter !== 'ALL' && msg.mailboxId !== selectedMailboxFilter) continue;
-      if (!counts[msg.folder]) counts[msg.folder] = { total: 0, unread: 0 };
-      counts[msg.folder].total += 1;
-      if (!msg.isRead) counts[msg.folder].unread += 1;
+      if (msg.folder === 'CUSTOM' && msg.customFolderName) {
+        customCounts[msg.customFolderName] = (customCounts[msg.customFolderName] ?? 0) + 1;
+      } else {
+        if (!counts[msg.folder]) counts[msg.folder] = { total: 0, unread: 0 };
+        counts[msg.folder].total += 1;
+        if (!msg.isRead) counts[msg.folder].unread += 1;
+      }
     }
-    return counts;
+    return { system: counts, custom: customCounts };
   }, [messages, selectedMailboxFilter]);
 
   const filteredMessages = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return messages.filter((msg) => {
-      if (msg.folder !== selectedFolder) return false;
-      if (selectedMailboxFilter !== 'ALL' && msg.mailboxId !== selectedMailboxFilter) return false;
-      if (listFilter === 'UNREAD' && msg.isRead) return false;
-      if (listFilter === 'FLAGGED' && !msg.isFlagged) return false;
-      if (q) {
-        const hay = `${msg.subject} ${msg.fromName} ${msg.fromAddress} ${msg.snippet} ${msg.internetMessageId}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
+    return filterMessagesAdvanced(messages, {
+      folder: selectedFolder,
+      customFolderName: selectedCustomFolder,
+      mailboxId: selectedMailboxFilter,
+      listFilter,
+      searchQuery,
+      hasAttachmentsOnly,
+      importance: importanceFilter,
+      category: categoryFilter,
     });
-  }, [messages, selectedFolder, selectedMailboxFilter, listFilter, searchQuery]);
+  }, [
+    messages,
+    selectedFolder,
+    selectedCustomFolder,
+    selectedMailboxFilter,
+    listFilter,
+    searchQuery,
+    hasAttachmentsOnly,
+    importanceFilter,
+    categoryFilter,
+  ]);
+
+  // Group messages by threadId when Conversation View is active
+  const displayRows = useMemo(() => {
+    if (!conversationView) {
+      return filteredMessages.map((msg) => ({
+        lead: msg,
+        threadMessages: [msg],
+      }));
+    }
+    const grouped = new Map<string, EmailMessageView[]>();
+    for (const msg of filteredMessages) {
+      const list = grouped.get(msg.threadId) ?? [];
+      list.push(msg);
+      grouped.set(msg.threadId, list);
+    }
+    return Array.from(grouped.values()).map((items) => {
+      const sorted = [...items].sort((a, b) => Date.parse(b.receivedAt) - Date.parse(a.receivedAt));
+      return {
+        lead: sorted[0],
+        threadMessages: sorted.reverse(),
+      };
+    });
+  }, [filteredMessages, conversationView]);
 
   const activeMessage = useMemo(() => {
     const found = filteredMessages.find((m) => m.id === selectedMessageId);
-    return found ?? filteredMessages[0] ?? null;
-  }, [filteredMessages, selectedMessageId]);
+    return found ?? displayRows[0]?.lead ?? null;
+  }, [filteredMessages, selectedMessageId, displayRows]);
 
-  const activeFolderLabel =
-    folderItems.find((f) => f.key === selectedFolder)?.label ?? t.inbox;
+  const activeThreadMessages = useMemo(() => {
+    if (!activeMessage) return [];
+    if (!conversationView) return [activeMessage];
+    const items = messages.filter(
+      (m) =>
+        m.threadId === activeMessage.threadId &&
+        (selectedMailboxFilter === 'ALL' || m.mailboxId === selectedMailboxFilter)
+    );
+    return items.sort((a, b) => Date.parse(a.receivedAt) - Date.parse(b.receivedAt));
+  }, [activeMessage, conversationView, messages, selectedMailboxFilter]);
+
+  const activeFolderLabel = selectedCustomFolder
+    ? selectedCustomFolder
+    : (folderItems.find((f) => f.key === selectedFolder)?.label ?? t.inbox);
 
   const ribbonTargetIds =
     checkedIds.length > 0 ? checkedIds : activeMessage ? [activeMessage.id] : [];
@@ -174,6 +278,13 @@ export function MailWorkspace({
     return `${(bytes / (1024 * 1024)).toFixed(1)} ${t.unitMb}`;
   };
 
+  const handleAddCustomFolder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newFolderName.trim()) return;
+    await onCreateCustomFolder(newFolderName.trim());
+    setNewFolderName('');
+  };
+
   const renderFolderListContent = (onPicked?: () => void) => (
     <div className="flex flex-col gap-3">
       <div>
@@ -194,20 +305,23 @@ export function MailWorkspace({
           <nav aria-label="Mail folders" className="flex flex-col gap-0.5 mt-1">
             {folderItems.map((item) => {
               const Icon = item.icon;
-              const active = selectedFolder === item.key;
-              const unread = folderCounts[item.key]?.unread ?? 0;
+              const active = !selectedCustomFolder && selectedFolder === item.key;
+              const unread = folderCounts.system[item.key]?.unread ?? 0;
+              const total = folderCounts.system[item.key]?.total ?? 0;
+              const badgeCount =
+                item.key === 'DRAFTS' || item.key === 'OUTBOX' ? total : unread;
               return (
                 <button
                   key={item.key}
                   type="button"
                   onClick={() => {
-                    onSelectFolder(item.key);
+                    onSelectFolder(item.key, undefined);
                     setCheckedIds([]);
                     setMobilePane('LIST');
                     onPicked?.();
                   }}
                   aria-current={active ? 'page' : undefined}
-                  className={`w-full min-h-[42px] lg:min-h-[34px] flex items-center justify-between px-3 py-1.5 rounded-md text-[13px] transition-colors ${
+                  className={`w-full min-h-[40px] lg:min-h-[32px] flex items-center justify-between px-3 py-1.5 rounded-md text-[13px] transition-colors ${
                     active
                       ? 'bg-[#cfe4fa] dark:bg-[#132b45] text-[#0f6cbd] dark:text-[#62abf5] font-semibold'
                       : 'text-[#424242] dark:text-[#d6d6d6] hover:bg-[#e6e6e6]/70 dark:hover:bg-[#292929]'
@@ -217,9 +331,9 @@ export function MailWorkspace({
                     <Icon className="w-4 h-4 shrink-0" />
                     <span className="truncate">{item.label}</span>
                   </span>
-                  {unread > 0 && (
+                  {badgeCount > 0 && (
                     <span className="text-xs font-mono tabular-nums text-[#0f6cbd] dark:text-[#62abf5] font-semibold">
-                      {unread}
+                      {badgeCount}
                     </span>
                   )}
                 </button>
@@ -229,6 +343,84 @@ export function MailWorkspace({
         )}
       </div>
 
+      {/* Custom Folders Section */}
+      <div className="border-t border-[#e0e0e0] dark:border-[#2e2e2e] pt-2.5">
+        <button
+          type="button"
+          onClick={() => setCustomFoldersExpanded((prev) => !prev)}
+          className="w-full flex items-center gap-1.5 px-2 py-1.5 text-xs font-semibold text-[#424242] dark:text-[#d6d6d6] hover:text-[#242424] dark:hover:text-white"
+        >
+          {customFoldersExpanded ? (
+            <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+          ) : (
+            <ChevronRight className="w-3.5 h-3.5 shrink-0 rtl:rotate-180" />
+          )}
+          <span className="truncate">{t.customFoldersHeading}</span>
+        </button>
+
+        {customFoldersExpanded && (
+          <div className="flex flex-col gap-1 mt-1">
+            {customFolders.map((cf) => {
+              const active = selectedFolder === 'CUSTOM' && selectedCustomFolder === cf.name;
+              const count = folderCounts.custom[cf.name] ?? 0;
+              return (
+                <div key={cf.id} className="flex items-center gap-1 group">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSelectFolder('CUSTOM', cf.name);
+                      setCheckedIds([]);
+                      setMobilePane('LIST');
+                      onPicked?.();
+                    }}
+                    className={`flex-1 min-w-0 min-h-[36px] lg:min-h-[30px] flex items-center justify-between px-3 py-1 rounded-md text-xs transition-colors ${
+                      active
+                        ? 'bg-[#cfe4fa] dark:bg-[#132b45] text-[#0f6cbd] dark:text-[#62abf5] font-semibold'
+                        : 'text-[#424242] dark:text-[#d6d6d6] hover:bg-[#e6e6e6]/70 dark:hover:bg-[#292929]'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 truncate">
+                      <Folder className="w-3.5 h-3.5 shrink-0" />
+                      <span dir="auto" className="truncate">
+                        {cf.name}
+                      </span>
+                    </span>
+                    {count > 0 && <span className="text-[11px] tabular-nums">{count}</span>}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onDeleteCustomFolder(cf.id)}
+                    aria-label={`${t.deleteAction} ${cf.name}`}
+                    className="p-1.5 rounded text-[#8a8886] hover:text-[#c50f1f] opacity-80 lg:opacity-0 lg:group-hover:opacity-100 focus:opacity-100 transition-opacity"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              );
+            })}
+
+            <form onSubmit={handleAddCustomFolder} className="flex items-center gap-1 px-1 pt-1">
+              <input
+                type="text"
+                value={newFolderName}
+                onChange={(e) => setNewFolderName(e.target.value)}
+                placeholder={t.newFolderPlaceholder}
+                aria-label={t.newFolderPlaceholder}
+                className="flex-1 min-w-0 min-h-[32px] px-2 py-1 rounded border border-[#d1d1d1] dark:border-[#3d3d3d] bg-white dark:bg-[#141414] text-xs"
+              />
+              <button
+                type="submit"
+                aria-label={t.createFolderBtn}
+                className="min-h-[32px] px-2 rounded bg-[#0f6cbd] text-white text-xs font-semibold hover:bg-[#115ea3] inline-flex items-center justify-center shrink-0"
+              >
+                <FolderPlus className="w-3.5 h-3.5" />
+              </button>
+            </form>
+          </div>
+        )}
+      </div>
+
+      {/* Shared Mailboxes Filter */}
       <div className="border-t border-[#e0e0e0] dark:border-[#2e2e2e] pt-2.5">
         <button
           type="button"
@@ -251,7 +443,7 @@ export function MailWorkspace({
                 onSelectMailboxFilter('ALL');
                 onPicked?.();
               }}
-              className={`min-h-[40px] lg:min-h-[32px] text-start px-3 py-1.5 rounded-md text-xs transition-colors truncate ${
+              className={`min-h-[36px] lg:min-h-[30px] text-start px-3 py-1 rounded-md text-xs transition-colors truncate ${
                 selectedMailboxFilter === 'ALL'
                   ? 'bg-[#e6e6e6] dark:bg-[#292929] text-[#242424] dark:text-white font-semibold'
                   : 'text-[#616161] dark:text-[#adadad] hover:bg-[#e6e6e6]/60 dark:hover:bg-[#292929]'
@@ -269,7 +461,7 @@ export function MailWorkspace({
                     onSelectMailboxFilter(mbx.id);
                     onPicked?.();
                   }}
-                  className={`min-h-[40px] lg:min-h-[32px] text-start px-3 py-1.5 rounded-md text-xs transition-colors truncate ${
+                  className={`min-h-[36px] lg:min-h-[30px] text-start px-3 py-1 rounded-md text-xs transition-colors truncate ${
                     selectedMailboxFilter === mbx.id
                       ? 'bg-[#e6e6e6] dark:bg-[#292929] text-[#242424] dark:text-white font-semibold'
                       : 'text-[#616161] dark:text-[#adadad] hover:bg-[#e6e6e6]/60 dark:hover:bg-[#292929]'
@@ -290,13 +482,13 @@ export function MailWorkspace({
       <div
         role="toolbar"
         aria-label="Outlook mail command ribbon"
-        className="hidden lg:flex items-center justify-between gap-3 px-3 py-2 border-b border-[#e0e0e0] dark:border-[#2e2e2e] bg-white dark:bg-[#1f1f1f]"
+        className="hidden lg:flex items-center justify-between gap-2 px-3 py-2 border-b border-[#e0e0e0] dark:border-[#2e2e2e] bg-white dark:bg-[#1f1f1f]"
       >
-        <div className="flex items-center gap-1.5 flex-wrap">
+        <div className="flex items-center gap-1 flex-wrap">
           <button
             type="button"
             onClick={() => onOpenCompose({ mode: 'new' })}
-            className="px-3.5 py-1.5 rounded-md bg-[#0f6cbd] hover:bg-[#115ea3] dark:bg-[#479ef5] dark:hover:bg-[#62abf5] text-white dark:text-[#0b141f] text-xs font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+            className="px-3 py-1.5 rounded-md bg-[#0f6cbd] hover:bg-[#115ea3] dark:bg-[#479ef5] dark:hover:bg-[#62abf5] text-white dark:text-[#0b141f] text-xs font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
           >
             <PenSquare className="w-3.5 h-3.5 shrink-0" />
             <span>{t.newMessage}</span>
@@ -312,11 +504,11 @@ export function MailWorkspace({
               await onMutateMessages(
                 ribbonTargetIds,
                 selectedFolder === 'DELETED' ? 'DELETE_PERMANENT' : 'MOVE_FOLDER',
-                'DELETED'
+                { targetFolder: 'DELETED' }
               );
               setCheckedIds([]);
             }}
-            className="px-2.5 py-1.5 rounded-md text-xs font-medium text-[#242424] dark:text-[#e0e0e0] hover:bg-[#f0f0f0] dark:hover:bg-[#292929] hover:text-[#c50f1f] dark:hover:text-[#f87171] disabled:opacity-40 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+            className="px-2 py-1.5 rounded-md text-xs font-medium text-[#242424] dark:text-[#e0e0e0] hover:bg-[#f0f0f0] dark:hover:bg-[#292929] hover:text-[#c50f1f] disabled:opacity-40 inline-flex items-center gap-1 whitespace-nowrap transition-colors"
           >
             <Trash2 className="w-3.5 h-3.5" />
             <span>{t.deleteMsg}</span>
@@ -327,10 +519,10 @@ export function MailWorkspace({
             disabled={ribbonTargetIds.length === 0}
             onClick={async () => {
               if (ribbonTargetIds.length === 0) return;
-              await onMutateMessages(ribbonTargetIds, 'MOVE_FOLDER', 'ARCHIVE');
+              await onMutateMessages(ribbonTargetIds, 'MOVE_FOLDER', { targetFolder: 'ARCHIVE' });
               setCheckedIds([]);
             }}
-            className="px-2.5 py-1.5 rounded-md text-xs font-medium text-[#242424] dark:text-[#e0e0e0] hover:bg-[#f0f0f0] dark:hover:bg-[#292929] disabled:opacity-40 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+            className="px-2 py-1.5 rounded-md text-xs font-medium text-[#242424] dark:text-[#e0e0e0] hover:bg-[#f0f0f0] dark:hover:bg-[#292929] disabled:opacity-40 inline-flex items-center gap-1 whitespace-nowrap transition-colors"
           >
             <Archive className="w-3.5 h-3.5 text-[#107c10] dark:text-emerald-400" />
             <span>{t.moveToArchive}</span>
@@ -341,10 +533,10 @@ export function MailWorkspace({
             disabled={ribbonTargetIds.length === 0}
             onClick={async () => {
               if (ribbonTargetIds.length === 0) return;
-              await onMutateMessages(ribbonTargetIds, 'MOVE_FOLDER', 'JUNK');
+              await onMutateMessages(ribbonTargetIds, 'MOVE_FOLDER', { targetFolder: 'JUNK' });
               setCheckedIds([]);
             }}
-            className="px-2.5 py-1.5 rounded-md text-xs font-medium text-[#242424] dark:text-[#e0e0e0] hover:bg-[#f0f0f0] dark:hover:bg-[#292929] disabled:opacity-40 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+            className="px-2 py-1.5 rounded-md text-xs font-medium text-[#242424] dark:text-[#e0e0e0] hover:bg-[#f0f0f0] dark:hover:bg-[#292929] disabled:opacity-40 inline-flex items-center gap-1 whitespace-nowrap transition-colors"
           >
             <ShieldAlert className="w-3.5 h-3.5 text-[#ca5010] dark:text-amber-400" />
             <span>{t.moveToJunk}</span>
@@ -361,7 +553,7 @@ export function MailWorkspace({
                   : 'MARK_UNREAD';
               await onMutateMessages(ribbonTargetIds, markAction);
             }}
-            className="px-2.5 py-1.5 rounded-md text-xs font-medium text-[#242424] dark:text-[#e0e0e0] hover:bg-[#f0f0f0] dark:hover:bg-[#292929] disabled:opacity-40 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+            className="px-2 py-1.5 rounded-md text-xs font-medium text-[#242424] dark:text-[#e0e0e0] hover:bg-[#f0f0f0] dark:hover:bg-[#292929] disabled:opacity-40 inline-flex items-center gap-1 whitespace-nowrap transition-colors"
           >
             <MailOpen className="w-3.5 h-3.5 text-[#0f6cbd] dark:text-[#479ef5]" />
             <span>
@@ -378,41 +570,58 @@ export function MailWorkspace({
               if (ribbonTargetIds.length === 0) return;
               await onMutateMessages(ribbonTargetIds, 'TOGGLE_FLAG');
             }}
-            className="px-2.5 py-1.5 rounded-md text-xs font-medium text-[#242424] dark:text-[#e0e0e0] hover:bg-[#f0f0f0] dark:hover:bg-[#292929] disabled:opacity-40 inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+            className="px-2 py-1.5 rounded-md text-xs font-medium text-[#242424] dark:text-[#e0e0e0] hover:bg-[#f0f0f0] dark:hover:bg-[#292929] disabled:opacity-40 inline-flex items-center gap-1 whitespace-nowrap transition-colors"
           >
             <Flag className="w-3.5 h-3.5 text-[#ca5010] dark:text-amber-400" />
             <span>{activeMessage?.isFlagged ? t.unflagMsg : t.flagMsg}</span>
           </button>
 
-          {activeMessage && (
-            <>
-              <span aria-hidden="true" className="h-5 w-px bg-[#e0e0e0] dark:bg-[#2e2e2e] mx-1" />
-              <button
-                type="button"
-                onClick={() => onOpenCompose({ mode: 'reply', sourceMessage: activeMessage })}
-                className="px-2.5 py-1.5 rounded-md text-xs font-medium text-[#242424] dark:text-[#e0e0e0] hover:bg-[#f0f0f0] dark:hover:bg-[#292929] inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
-              >
-                <Reply className="w-3.5 h-3.5 text-[#0f6cbd] dark:text-[#479ef5]" />
-                <span>{t.reply}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onOpenCompose({ mode: 'replyAll', sourceMessage: activeMessage })}
-                className="px-2.5 py-1.5 rounded-md text-xs font-medium text-[#242424] dark:text-[#e0e0e0] hover:bg-[#f0f0f0] dark:hover:bg-[#292929] inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
-              >
-                <ReplyAll className="w-3.5 h-3.5 text-[#0f6cbd] dark:text-[#479ef5]" />
-                <span>{t.replyAll}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onOpenCompose({ mode: 'forward', sourceMessage: activeMessage })}
-                className="px-2.5 py-1.5 rounded-md text-xs font-medium text-[#242424] dark:text-[#e0e0e0] hover:bg-[#f0f0f0] dark:hover:bg-[#292929] inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
-              >
-                <Forward className="w-3.5 h-3.5 text-[#0f6cbd] dark:text-[#479ef5]" />
-                <span>{t.forward}</span>
-              </button>
-            </>
+          {customFolders.length > 0 && ribbonTargetIds.length > 0 && (
+            <select
+              aria-label={t.moveToCustomFolder}
+              value=""
+              onChange={async (e) => {
+                if (!e.target.value) return;
+                await onMutateMessages(ribbonTargetIds, 'MOVE_CUSTOM_FOLDER', {
+                  customFolderName: e.target.value,
+                });
+                setCheckedIds([]);
+              }}
+              className="px-2 py-1 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#242424] text-xs font-medium"
+            >
+              <option value="">{t.moveToCustomFolder}...</option>
+              {customFolders.map((cf) => (
+                <option key={cf.id} value={cf.name}>
+                  {cf.name}
+                </option>
+              ))}
+            </select>
           )}
+
+          <span aria-hidden="true" className="h-5 w-px bg-[#e0e0e0] dark:bg-[#2e2e2e] mx-1" />
+
+          <button
+            type="button"
+            onClick={() => setConversationView((prev) => !prev)}
+            aria-pressed={conversationView}
+            className={`px-2.5 py-1.5 rounded-md text-xs font-medium border inline-flex items-center gap-1 whitespace-nowrap transition-colors ${
+              conversationView
+                ? 'border-[#0f6cbd]/40 bg-[#ebf3fc] dark:bg-[#132b45] text-[#0f6cbd] dark:text-[#62abf5]'
+                : 'border-transparent text-[#424242] dark:text-[#d6d6d6] hover:bg-[#f0f0f0] dark:hover:bg-[#292929]'
+            }`}
+          >
+            <Layers className="w-3.5 h-3.5" />
+            <span>{t.conversationThreadsToggle}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenMailboxSettings}
+            className="px-2.5 py-1.5 rounded-md text-xs font-medium text-[#424242] dark:text-[#d6d6d6] hover:bg-[#f0f0f0] dark:hover:bg-[#292929] inline-flex items-center gap-1 whitespace-nowrap transition-colors"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5 text-[#0f6cbd] dark:text-[#479ef5]" />
+            <span>{t.mailboxSettingsBtn}</span>
+          </button>
         </div>
 
         <div className="flex items-center gap-2 text-xs tabular-nums text-[#616161] dark:text-[#adadad] shrink-0">
@@ -431,7 +640,7 @@ export function MailWorkspace({
             </>
           ) : (
             <span>
-              {activeFolderLabel} · {filteredMessages.length}
+              {activeFolderLabel} · {displayRows.length}
             </span>
           )}
         </div>
@@ -442,7 +651,7 @@ export function MailWorkspace({
         {/* Pane 1: Desktop Folders & Mailboxes Column */}
         <aside
           aria-label={t.folders}
-          className="hidden lg:flex lg:col-span-3 xl:col-span-2 border-e border-[#e0e0e0] dark:border-[#2e2e2e] bg-[#f3f2f1] dark:bg-[#1b1b1b] p-2.5 flex-col gap-3"
+          className="hidden lg:flex lg:col-span-3 xl:col-span-2 border-e border-[#e0e0e0] dark:border-[#2e2e2e] bg-[#f3f2f1] dark:bg-[#1b1b1b] p-2.5 flex-col gap-3 overflow-y-auto"
         >
           {renderFolderListContent()}
         </aside>
@@ -454,51 +663,108 @@ export function MailWorkspace({
             mobilePane === 'LIST' ? 'flex' : 'hidden lg:flex'
           } lg:col-span-4 xl:col-span-4 lg:border-e border-[#e0e0e0] dark:border-[#2e2e2e] bg-white dark:bg-[#1f1f1f] flex-col`}
         >
-          <div className="px-3.5 pt-3 pb-0 border-b border-[#e0e0e0] dark:border-[#2e2e2e] flex flex-col gap-2.5">
-            {/* Mobile Folder Selector Row */}
+          <div className="px-3.5 pt-3 pb-0 border-b border-[#e0e0e0] dark:border-[#2e2e2e] flex flex-col gap-2">
+            {/* Mobile Folder & Settings Row */}
             <div className="flex lg:hidden items-center justify-between gap-2">
               <button
                 type="button"
                 onClick={() => setMobileFoldersOpen(true)}
                 aria-label={t.chooseFolder}
-                className="min-h-[44px] px-3 py-2 rounded-lg border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-sm font-semibold text-[#242424] dark:text-white inline-flex items-center gap-2"
+                className="min-h-[44px] px-3 py-2 rounded-lg border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-sm font-semibold text-[#242424] dark:text-white inline-flex items-center gap-2 min-w-0"
               >
-                <FolderOpen className="w-4 h-4 text-[#0f6cbd] dark:text-[#479ef5]" />
-                <span>{activeFolderLabel}</span>
-                {(folderCounts[selectedFolder]?.unread ?? 0) > 0 && (
-                  <span className="text-xs font-mono tabular-nums text-[#0f6cbd] dark:text-[#62abf5]">
-                    ({folderCounts[selectedFolder].unread})
-                  </span>
-                )}
+                <FolderOpen className="w-4 h-4 text-[#0f6cbd] dark:text-[#479ef5] shrink-0" />
+                <span className="truncate">{activeFolderLabel}</span>
               </button>
 
-              <span className="text-xs tabular-nums text-[#616161] dark:text-[#adadad]">
-                {filteredMessages.length} {t.msgsCountSuffix}
-              </span>
+              <button
+                type="button"
+                onClick={onOpenMailboxSettings}
+                aria-label={t.mailboxSettingsBtn}
+                className="min-h-[44px] px-3 py-2 rounded-lg border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-xs font-medium text-[#242424] dark:text-white inline-flex items-center gap-1.5 shrink-0"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5 text-[#0f6cbd]" />
+                <span>{t.mailboxSettingsBtn}</span>
+              </button>
             </div>
 
             <div className="hidden lg:flex items-center justify-between pt-0.5">
-              <h2 className="text-sm font-semibold text-[#242424] dark:text-white">
+              <h2 className="text-sm font-semibold text-[#242424] dark:text-white truncate">
                 {activeFolderLabel}
               </h2>
-              {(folderCounts[selectedFolder]?.unread ?? 0) > 0 && (
+              {(folderCounts.system[selectedFolder]?.unread ?? 0) > 0 && !selectedCustomFolder && (
                 <span className="text-xs tabular-nums text-[#0f6cbd] dark:text-[#62abf5] font-semibold">
-                  {folderCounts[selectedFolder].unread} {t.unreadCountSuffix}
+                  {folderCounts.system[selectedFolder].unread} {t.unreadCountSuffix}
                 </span>
               )}
             </div>
 
-            <div className="relative">
-              <Search className="w-4 h-4 text-[#616161] dark:text-[#adadad] absolute top-3 lg:top-2.5 start-3 pointer-events-none" />
-              <input
-                type="search"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={t.searchPlaceholder}
-                aria-label={t.searchPlaceholder}
-                className="w-full min-h-[44px] lg:min-h-[36px] ps-9 pe-3 py-2 lg:py-1.5 text-sm rounded-lg lg:rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-[#242424] dark:text-[#f5f5f5] placeholder:text-[#707070] focus:outline-none focus:border-[#0f6cbd] dark:focus:border-[#479ef5] focus:ring-1 focus:ring-[#0f6cbd] dark:focus:ring-[#479ef5]"
-              />
+            <div className="flex items-center gap-1.5">
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-[#616161] dark:text-[#adadad] absolute top-3 lg:top-2.5 start-3 pointer-events-none" />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder={t.searchPlaceholder}
+                  aria-label={t.searchPlaceholder}
+                  className="w-full min-h-[44px] lg:min-h-[34px] ps-9 pe-3 py-2 lg:py-1 text-sm rounded-lg lg:rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-[#242424] dark:text-[#f5f5f5] placeholder:text-[#707070] focus:outline-none focus:border-[#0f6cbd] dark:focus:border-[#479ef5]"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowFilters((prev) => !prev)}
+                aria-expanded={showFilters}
+                aria-label={t.filtersToggle}
+                className={`min-h-[44px] lg:min-h-[34px] px-2.5 rounded-lg lg:rounded-md border text-xs font-medium inline-flex items-center gap-1 shrink-0 ${
+                  showFilters || hasAttachmentsOnly || importanceFilter !== 'ALL' || categoryFilter !== 'ALL'
+                    ? 'border-[#0f6cbd] bg-[#ebf3fc] dark:bg-[#132b45] text-[#0f6cbd] dark:text-[#62abf5]'
+                    : 'border-[#d1d1d1] dark:border-[#3d3d3d] text-[#616161] dark:text-[#adadad]'
+                }`}
+              >
+                <ListFilter className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">{t.filtersToggle}</span>
+              </button>
             </div>
+
+            {showFilters && (
+              <div className="grid grid-cols-3 gap-1.5 pb-1 text-xs">
+                <label className="flex items-center gap-1.5 px-2 py-1 rounded border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] cursor-pointer truncate">
+                  <input
+                    type="checkbox"
+                    checked={hasAttachmentsOnly}
+                    onChange={(e) => setHasAttachmentsOnly(e.target.checked)}
+                    className="w-3.5 h-3.5 accent-[#0f6cbd]"
+                  />
+                  <span className="truncate">{t.hasAttachmentsFilter}</span>
+                </label>
+
+                <select
+                  aria-label={t.importance}
+                  value={importanceFilter}
+                  onChange={(e) => setImportanceFilter(e.target.value as EmailImportance | 'ALL')}
+                  className="px-2 py-1 rounded border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-xs"
+                >
+                  <option value="ALL">{t.allPrioritiesOption}</option>
+                  <option value="HIGH">{t.importanceHigh}</option>
+                  <option value="NORMAL">{t.importanceNormal}</option>
+                  <option value="LOW">{t.importanceLow}</option>
+                </select>
+
+                <select
+                  aria-label={t.addCategoryAction}
+                  value={categoryFilter}
+                  onChange={(e) => setCategoryFilter(e.target.value)}
+                  className="px-2 py-1 rounded border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-xs"
+                >
+                  <option value="ALL">{t.allCategoriesOption}</option>
+                  {allCategories.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             {/* Outlook Underline Segmented Filter Tabs */}
             <div className="flex items-center justify-between gap-2">
@@ -514,7 +780,7 @@ export function MailWorkspace({
                     key={tab.id}
                     type="button"
                     onClick={() => setListFilter(tab.id)}
-                    className={`min-h-[38px] lg:min-h-[32px] pb-1.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap ${
+                    className={`min-h-[36px] lg:min-h-[30px] pb-1.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap ${
                       listFilter === tab.id
                         ? 'border-[#0f6cbd] dark:border-[#479ef5] text-[#0f6cbd] dark:text-[#62abf5]'
                         : 'border-transparent text-[#616161] dark:text-[#adadad] hover:text-[#242424] dark:hover:text-white'
@@ -530,7 +796,7 @@ export function MailWorkspace({
                   <button
                     type="button"
                     onClick={async () => {
-                      await onMutateMessages(checkedIds, 'MOVE_FOLDER', 'ARCHIVE');
+                      await onMutateMessages(checkedIds, 'MOVE_FOLDER', { targetFolder: 'ARCHIVE' });
                       setCheckedIds([]);
                     }}
                     aria-label="Archive selected messages"
@@ -541,7 +807,7 @@ export function MailWorkspace({
                   <button
                     type="button"
                     onClick={async () => {
-                      await onMutateMessages(checkedIds, 'MOVE_FOLDER', 'DELETED');
+                      await onMutateMessages(checkedIds, 'MOVE_FOLDER', { targetFolder: 'DELETED' });
                       setCheckedIds([]);
                     }}
                     aria-label="Delete selected messages"
@@ -555,7 +821,7 @@ export function MailWorkspace({
           </div>
 
           <div className="flex-1 overflow-y-auto divide-y divide-[#ededed] dark:divide-[#292929]">
-            {filteredMessages.length === 0 ? (
+            {displayRows.length === 0 ? (
               <div className="p-8 text-center flex flex-col items-center gap-2">
                 <MailOpen className="w-8 h-8 text-[#bdbdbd] dark:text-[#525252]" />
                 <p className="text-sm font-semibold text-[#242424] dark:text-[#e0e0e0]">
@@ -566,9 +832,10 @@ export function MailWorkspace({
                 </p>
               </div>
             ) : (
-              filteredMessages.map((msg) => {
-                const isSelected = activeMessage?.id === msg.id;
+              displayRows.map(({ lead: msg, threadMessages }) => {
+                const isSelected = activeMessage?.id === msg.id || activeMessage?.threadId === msg.threadId;
                 const isChecked = checkedIds.includes(msg.id);
+                const threadCount = threadMessages.length;
                 return (
                   <div
                     key={msg.id}
@@ -640,35 +907,36 @@ export function MailWorkspace({
                         {msg.snippet}
                       </p>
 
-                      <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#616161] dark:text-[#adadad] pt-1">
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#616161] dark:text-[#adadad] pt-1">
                         {!msg.isRead && (
-                          <>
-                            <span className="text-[#0f6cbd] dark:text-[#62abf5] font-semibold">
-                              {t.unreadBadge}
-                            </span>
-                            <span aria-hidden="true">·</span>
-                          </>
+                          <span className="text-[#0f6cbd] dark:text-[#62abf5] font-semibold">
+                            {t.unreadBadge}
+                          </span>
+                        )}
+                        {conversationView && threadCount > 1 && (
+                          <span className="px-1.5 py-0.5 rounded bg-[#ededed] dark:bg-[#2d2d2d] text-[10px] font-semibold tabular-nums">
+                            {threadCount} {t.threadRepliesCountSuffix}
+                          </span>
                         )}
                         {msg.hasAttachments && (
-                          <>
-                            <span className="inline-flex items-center gap-1">
-                              <Paperclip className="w-3 h-3" />
-                              {msg.attachments.length}
-                            </span>
-                            <span aria-hidden="true">·</span>
-                          </>
+                          <span className="inline-flex items-center gap-0.5">
+                            <Paperclip className="w-3 h-3" />
+                            {msg.attachments.length}
+                          </span>
                         )}
                         {msg.importance === 'HIGH' && (
-                          <>
-                            <span className="text-[#c50f1f] dark:text-rose-400 font-semibold">
-                              {t.highImportance}
-                            </span>
-                            <span aria-hidden="true">·</span>
-                          </>
+                          <span className="text-[#c50f1f] dark:text-rose-400 font-semibold">
+                            {t.highImportance}
+                          </span>
                         )}
-                        <span dir="ltr" className="font-mono">
-                          DMARC:{msg.dmarcResult}
-                        </span>
+                        {msg.categories.slice(0, 2).map((cat) => (
+                          <span
+                            key={cat}
+                            className="px-1.5 py-0.5 rounded bg-[#ebf3fc] dark:bg-[#132b45] text-[#0f6cbd] dark:text-[#62abf5] text-[10px] font-medium"
+                          >
+                            {cat}
+                          </span>
+                        ))}
                       </div>
                     </button>
 
@@ -722,7 +990,11 @@ export function MailWorkspace({
                 <div className="flex items-center gap-1">
                   <button
                     type="button"
-                    onClick={() => onMutateMessages([activeMessage.id], 'MOVE_FOLDER', 'ARCHIVE').then(() => setMobilePane('LIST'))}
+                    onClick={() =>
+                      onMutateMessages([activeMessage.id], 'MOVE_FOLDER', {
+                        targetFolder: 'ARCHIVE',
+                      }).then(() => setMobilePane('LIST'))
+                    }
                     aria-label={t.moveToArchive}
                     className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-[#424242] dark:text-[#d6d6d6] hover:bg-[#f0f0f0] dark:hover:bg-[#292929]"
                   >
@@ -734,7 +1006,7 @@ export function MailWorkspace({
                       onMutateMessages(
                         [activeMessage.id],
                         activeMessage.folder === 'DELETED' ? 'DELETE_PERMANENT' : 'MOVE_FOLDER',
-                        'DELETED'
+                        { targetFolder: 'DELETED' }
                       ).then(() => setMobilePane('LIST'))
                     }
                     aria-label={t.deleteMsg}
@@ -747,9 +1019,34 @@ export function MailWorkspace({
 
               {/* Conversation Subject Strip */}
               <div className="px-4 lg:px-6 pt-4 pb-3 border-b border-[#e0e0e0] dark:border-[#2e2e2e] bg-white dark:bg-[#1f1f1f]">
-                <h2 dir="auto" className="text-base lg:text-lg font-semibold text-[#242424] dark:text-white leading-snug text-start">
-                  {activeMessage.subject}
-                </h2>
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <h2 dir="auto" className="text-base lg:text-lg font-semibold text-[#242424] dark:text-white leading-snug text-start">
+                    {activeMessage.subject}
+                  </h2>
+
+                  <div className="flex items-center gap-1.5">
+                    {activeMessage.folder === 'DRAFTS' && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenCompose({ mode: 'draft', sourceMessage: activeMessage })}
+                        className="px-2.5 py-1 rounded-md bg-[#0f6cbd] text-white text-xs font-semibold hover:bg-[#115ea3] inline-flex items-center gap-1"
+                      >
+                        <PenSquare className="w-3.5 h-3.5" />
+                        <span>{t.resumeDraft}</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => onCreateTaskFromEmail(activeMessage)}
+                      className="px-2.5 py-1 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] text-xs font-medium text-[#424242] dark:text-[#d6d6d6] hover:bg-[#f0f0f0] dark:hover:bg-[#292929] inline-flex items-center gap-1"
+                    >
+                      <CheckSquare className="w-3.5 h-3.5 text-[#0f6cbd] dark:text-[#479ef5]" />
+                      <span>{t.createTaskFromEmail}</span>
+                    </button>
+                  </div>
+                </div>
+
                 <div className="flex flex-wrap items-center gap-2.5 text-xs text-[#616161] dark:text-[#adadad] mt-1.5">
                   <span className="inline-flex items-center gap-1 font-medium">
                     {activeMessage.dmarcResult === 'pass' ? (
@@ -766,145 +1063,207 @@ export function MailWorkspace({
                   <span className="tabular-nums">
                     {t.spamScoreLabel}: {activeMessage.spamScore.toFixed(1)}
                   </span>
+                  {activeMessage.scheduledAt && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="text-[#0f6cbd] dark:text-[#62abf5] font-medium">
+                        {t.scheduledLabel}: {formatShortTime(activeMessage.scheduledAt)}
+                      </span>
+                    </>
+                  )}
+                  {activeMessage.readReceiptRequested && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="text-emerald-700 dark:text-emerald-400 font-medium">
+                        {t.readReceiptBadge}
+                      </span>
+                    </>
+                  )}
+                </div>
+
+                {/* Categories Management Row */}
+                <div className="flex flex-wrap items-center gap-1.5 mt-2.5">
+                  {activeMessage.categories.map((cat) => (
+                    <span
+                      key={cat}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#ebf3fc] dark:bg-[#132b45] text-[#0f6cbd] dark:text-[#62abf5] text-[11px] font-medium"
+                    >
+                      <span>{cat}</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onMutateMessages([activeMessage.id], 'REMOVE_CATEGORY', { category: cat })
+                        }
+                        aria-label={`${t.deleteAction} ${cat}`}
+                        className="hover:text-[#c50f1f]"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  ))}
+
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (!categoryInput.trim()) return;
+                      await onMutateMessages([activeMessage.id], 'ADD_CATEGORY', {
+                        category: categoryInput.trim(),
+                      });
+                      setCategoryInput('');
+                    }}
+                    className="inline-flex items-center gap-1"
+                  >
+                    <Tag className="w-3 h-3 text-[#616161]" />
+                    <input
+                      type="text"
+                      value={categoryInput}
+                      onChange={(e) => setCategoryInput(e.target.value)}
+                      placeholder={`+ ${t.addCategoryAction}`}
+                      aria-label={t.addCategoryAction}
+                      className="w-24 px-1.5 py-0.5 rounded border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-[11px]"
+                    />
+                  </form>
                 </div>
               </div>
 
-              {/* Outlook Elevated Message Card Surface */}
-              <div className="flex-1 overflow-y-auto p-3 lg:p-5">
-                <article className="rounded-lg border border-[#e6e6e6] dark:border-[#2e2e2e] bg-white dark:bg-[#1f1f1f] shadow-2xs p-4 lg:p-6 flex flex-col gap-5">
-                  <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-[#ededed] dark:border-[#292929]">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div
-                        className={`w-9 h-9 rounded-full flex items-center justify-center text-xs font-semibold shrink-0 ${getAvatarTone(
-                          activeMessage.fromAddress
-                        )}`}
-                      >
-                        {getInitials(activeMessage.fromName)}
-                      </div>
-                      <div className="flex flex-col min-w-0">
-                        <div className="flex flex-wrap items-center gap-1.5 text-sm">
-                          <span className="font-semibold text-[#242424] dark:text-white">
-                            {activeMessage.fromName}
-                          </span>
-                          <span dir="ltr" className="text-xs font-mono text-[#616161] dark:text-[#adadad] truncate">
-                            &lt;{activeMessage.fromAddress}&gt;
-                          </span>
-                        </div>
-                        <div className="text-xs text-[#616161] dark:text-[#adadad] truncate mt-0.5">
-                          {t.toLabel}:{' '}
-                          <span dir="ltr" className="font-mono">
-                            {activeMessage.to.map((r) => r.address).join(', ')}
-                          </span>
-                          {activeMessage.cc.length > 0 && (
-                            <>
-                              {' '}
-                              · {t.ccLabel}:{' '}
-                              <span dir="ltr" className="font-mono">
-                                {activeMessage.cc.map((r) => r.address).join(', ')}
+              {/* Conversation Thread Cards Stack */}
+              <div className="flex-1 overflow-y-auto p-3 lg:p-5 flex flex-col gap-3">
+                {activeThreadMessages.map((threadMsg, idx) => {
+                  const isLast = idx === activeThreadMessages.length - 1;
+                  return (
+                    <article
+                      key={threadMsg.id}
+                      className="rounded-lg border border-[#e6e6e6] dark:border-[#2e2e2e] bg-white dark:bg-[#1f1f1f] shadow-2xs p-4 lg:p-6 flex flex-col gap-4"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-[#ededed] dark:border-[#292929]">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div
+                            className={`w-9 h-9 rounded-full flex items-center justify-center text-xs font-semibold shrink-0 ${getAvatarTone(
+                              threadMsg.fromAddress
+                            )}`}
+                          >
+                            {getInitials(threadMsg.fromName)}
+                          </div>
+                          <div className="flex flex-col min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5 text-sm">
+                              <span className="font-semibold text-[#242424] dark:text-white">
+                                {threadMsg.fromName}
                               </span>
-                            </>
+                              <span dir="ltr" className="text-xs font-mono text-[#616161] dark:text-[#adadad] truncate">
+                                &lt;{threadMsg.fromAddress}&gt;
+                              </span>
+                            </div>
+                            <div className="text-xs text-[#616161] dark:text-[#adadad] truncate mt-0.5">
+                              {t.toLabel}:{' '}
+                              <span dir="ltr" className="font-mono">
+                                {threadMsg.to.map((r) => r.address).join(', ')}
+                              </span>
+                              {threadMsg.cc.length > 0 && (
+                                <>
+                                  {' '}
+                                  · {t.ccLabel}:{' '}
+                                  <span dir="ltr" className="font-mono">
+                                    {threadMsg.cc.map((r) => r.address).join(', ')}
+                                  </span>
+                                </>
+                              )}
+                              {threadMsg.bcc && threadMsg.bcc.length > 0 && (
+                                <>
+                                  {' '}
+                                  · {t.bccLabel}:{' '}
+                                  <span dir="ltr" className="font-mono">
+                                    {threadMsg.bcc.map((r) => r.address).join(', ')}
+                                  </span>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-col items-end gap-1.5 shrink-0">
+                          <span className="text-xs tabular-nums text-[#616161] dark:text-[#adadad]">
+                            {formatShortTime(threadMsg.receivedAt)}
+                          </span>
+                          {isLast && (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onOpenCompose({ mode: 'reply', sourceMessage: threadMsg })
+                                }
+                                aria-label={t.reply}
+                                className="min-h-[34px] lg:min-h-0 px-2.5 py-1 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] text-xs font-medium text-[#242424] dark:text-[#e0e0e0] hover:bg-[#f5f5f5] dark:hover:bg-[#292929] inline-flex items-center gap-1 whitespace-nowrap"
+                              >
+                                <Reply className="w-3.5 h-3.5 text-[#0f6cbd] dark:text-[#479ef5]" />
+                                <span>{t.reply}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onOpenCompose({ mode: 'replyAll', sourceMessage: threadMsg })
+                                }
+                                aria-label={t.replyAll}
+                                className="min-h-[34px] lg:min-h-0 px-2.5 py-1 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] text-xs font-medium text-[#242424] dark:text-[#e0e0e0] hover:bg-[#f5f5f5] dark:hover:bg-[#292929] inline-flex items-center gap-1 whitespace-nowrap"
+                              >
+                                <ReplyAll className="w-3.5 h-3.5 text-[#0f6cbd] dark:text-[#479ef5]" />
+                                <span>{t.replyAll}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onOpenCompose({ mode: 'forward', sourceMessage: threadMsg })
+                                }
+                                aria-label={t.forward}
+                                className="min-h-[34px] lg:min-h-0 px-2.5 py-1 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] text-xs font-medium text-[#242424] dark:text-[#e0e0e0] hover:bg-[#f5f5f5] dark:hover:bg-[#292929] inline-flex items-center gap-1 whitespace-nowrap"
+                              >
+                                <Forward className="w-3.5 h-3.5 text-[#0f6cbd] dark:text-[#479ef5]" />
+                                <span>{t.forward}</span>
+                              </button>
+                            </div>
                           )}
                         </div>
                       </div>
-                    </div>
 
-                    <div className="flex flex-col items-end gap-1.5 shrink-0">
-                      <span className="text-xs tabular-nums text-[#616161] dark:text-[#adadad]">
-                        {formatShortTime(activeMessage.receivedAt)}
-                      </span>
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onOpenCompose({ mode: 'reply', sourceMessage: activeMessage })
-                          }
-                          aria-label={t.reply}
-                          className="min-h-[36px] lg:min-h-0 px-2.5 py-1 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] text-xs font-medium text-[#242424] dark:text-[#e0e0e0] hover:bg-[#f5f5f5] dark:hover:bg-[#292929] inline-flex items-center gap-1 whitespace-nowrap"
-                        >
-                          <Reply className="w-3.5 h-3.5 text-[#0f6cbd] dark:text-[#479ef5]" />
-                          <span>{t.reply}</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onOpenCompose({ mode: 'replyAll', sourceMessage: activeMessage })
-                          }
-                          aria-label={t.replyAll}
-                          className="min-h-[36px] lg:min-h-0 px-2.5 py-1 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] text-xs font-medium text-[#242424] dark:text-[#e0e0e0] hover:bg-[#f5f5f5] dark:hover:bg-[#292929] inline-flex items-center gap-1 whitespace-nowrap"
-                        >
-                          <ReplyAll className="w-3.5 h-3.5 text-[#0f6cbd] dark:text-[#479ef5]" />
-                          <span>{t.replyAll}</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onOpenCompose({ mode: 'forward', sourceMessage: activeMessage })
-                          }
-                          aria-label={t.forward}
-                          className="min-h-[36px] lg:min-h-0 px-2.5 py-1 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] text-xs font-medium text-[#242424] dark:text-[#e0e0e0] hover:bg-[#f5f5f5] dark:hover:bg-[#292929] inline-flex items-center gap-1 whitespace-nowrap"
-                        >
-                          <Forward className="w-3.5 h-3.5 text-[#0f6cbd] dark:text-[#479ef5]" />
-                          <span>{t.forward}</span>
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-
-                  {activeMessage.attachments.length > 0 && (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      {activeMessage.attachments.map((att) => (
-                        <div
-                          key={att.id}
-                          className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-md border border-[#e0e0e0] dark:border-[#333333] bg-[#fafafa] dark:bg-[#262626]"
-                        >
-                          <div className="flex items-center gap-2 min-w-0">
-                            <Paperclip className="w-3.5 h-3.5 text-[#0f6cbd] dark:text-[#479ef5] shrink-0" />
-                            <span className="text-xs font-medium text-[#242424] dark:text-[#f5f5f5] truncate">
-                              {att.filename}
-                            </span>
-                          </div>
-                          <span className="text-[11px] tabular-nums text-[#616161] dark:text-[#adadad] shrink-0">
-                            {formatBytes(att.sizeBytes)} ·{' '}
-                            {att.scanStatus === 'CLEAN' ? t.cleanScanStatus : t.quarantinedScanStatus}
-                          </span>
+                      {threadMsg.attachments.length > 0 && (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {threadMsg.attachments.map((att) => (
+                            <div
+                              key={att.id}
+                              className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-md border border-[#e0e0e0] dark:border-[#333333] bg-[#fafafa] dark:bg-[#262626]"
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <Paperclip className="w-3.5 h-3.5 text-[#0f6cbd] dark:text-[#479ef5] shrink-0" />
+                                <span className="text-xs font-medium text-[#242424] dark:text-[#f5f5f5] truncate">
+                                  {att.filename}
+                                </span>
+                              </div>
+                              <span className="text-[11px] tabular-nums text-[#616161] dark:text-[#adadad] shrink-0">
+                                {formatBytes(att.sizeBytes)} ·{' '}
+                                {att.scanStatus === 'CLEAN'
+                                  ? t.cleanScanStatus
+                                  : t.quarantinedScanStatus}
+                              </span>
+                            </div>
+                          ))}
                         </div>
-                      ))}
-                    </div>
-                  )}
+                      )}
 
-                  <div dir="auto" className="text-[15px] leading-[1.6] text-[#242424] dark:text-[#e5e5e5] whitespace-pre-wrap max-w-[70ch] text-start">
-                    {activeMessage.bodyText}
-                  </div>
-
-                  {/* Quick Reply Footer Strip */}
-                  <div className="pt-4 border-t border-[#ededed] dark:border-[#292929] flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => onOpenCompose({ mode: 'reply', sourceMessage: activeMessage })}
-                      className="min-h-[40px] lg:min-h-[34px] px-3.5 py-1.5 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#242424] hover:bg-[#ebf3fc] dark:hover:bg-[#132b45] text-xs font-semibold text-[#0f6cbd] dark:text-[#62abf5] inline-flex items-center gap-1.5 transition-colors"
-                    >
-                      <Reply className="w-3.5 h-3.5" />
-                      <span>{t.reply}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onOpenCompose({ mode: 'forward', sourceMessage: activeMessage })
-                      }
-                      className="min-h-[40px] lg:min-h-[34px] px-3.5 py-1.5 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#242424] hover:bg-[#f0f0f0] dark:hover:bg-[#292929] text-xs font-medium text-[#424242] dark:text-[#d6d6d6] inline-flex items-center gap-1.5 transition-colors"
-                    >
-                      <Forward className="w-3.5 h-3.5" />
-                      <span>{t.forward}</span>
-                    </button>
-                  </div>
-                </article>
+                      <div
+                        dir="auto"
+                        className="text-[15px] leading-[1.6] text-[#242424] dark:text-[#e5e5e5] whitespace-pre-wrap max-w-[70ch] text-start"
+                      >
+                        {threadMsg.bodyText}
+                      </div>
+                    </article>
+                  );
+                })}
               </div>
             </div>
           )}
         </section>
       </div>
 
-      {/* Mobile Folders & Shared Mailboxes Bottom Sheet */}
+      {/* Mobile Folders & Custom Folders Bottom Sheet */}
       {mobileFoldersOpen && (
         <div
           role="dialog"
@@ -933,7 +1292,6 @@ export function MailWorkspace({
           </div>
         </div>
       )}
-
     </div>
   );
 }

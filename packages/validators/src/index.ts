@@ -7,27 +7,58 @@ export const EmailAddressSchema = z
   .max(320)
   .email('Invalid email address format');
 
-export const ComposeEmailSchema = z.object({
-  organizationId: z.string().min(1),
-  fromMailboxId: z.string().min(1),
-  to: z.array(EmailAddressSchema).min(1, 'At least one To recipient is required'),
-  cc: z.array(EmailAddressSchema).default([]),
-  bcc: z.array(EmailAddressSchema).default([]),
-  subject: z.string().trim().min(1, 'Subject is required').max(998),
-  bodyText: z.string().min(1, 'Message body cannot be empty'),
-  bodyHtml: z.string().optional(),
-  importance: z.enum(['LOW', 'NORMAL', 'HIGH']).default('NORMAL'),
-  inReplyTo: z.string().optional(),
-  attachments: z
-    .array(
-      z.object({
-        filename: z.string().min(1).max(255),
-        contentType: z.string().min(1),
-        sizeBytes: z.number().int().nonnegative().max(25 * 1024 * 1024),
-      })
-    )
-    .default([]),
-});
+export const ComposeEmailSchema = z
+  .object({
+    organizationId: z.string().min(1),
+    fromMailboxId: z.string().min(1),
+    actionMode: z.enum(['SEND', 'DRAFT', 'SCHEDULED']).default('SEND'),
+    draftMessageId: z.string().optional(),
+    to: z.array(EmailAddressSchema).default([]),
+    cc: z.array(EmailAddressSchema).default([]),
+    bcc: z.array(EmailAddressSchema).default([]),
+    subject: z.string().trim().max(998).default(''),
+    bodyText: z.string().default(''),
+    bodyHtml: z.string().optional(),
+    importance: z.enum(['LOW', 'NORMAL', 'HIGH']).default('NORMAL'),
+    inReplyTo: z.string().optional(),
+    scheduledAt: z.string().optional(),
+    readReceiptRequested: z.boolean().default(false),
+    appendSignature: z.boolean().default(true),
+    attachments: z
+      .array(
+        z.object({
+          filename: z.string().min(1).max(255),
+          contentType: z.string().min(1),
+          sizeBytes: z.number().int().nonnegative().max(25 * 1024 * 1024),
+        })
+      )
+      .default([]),
+  })
+  .superRefine((data, ctx) => {
+    if (data.actionMode !== 'DRAFT') {
+      if (data.to.length === 0) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'At least one To recipient is required',
+          path: ['to'],
+        });
+      }
+      if (!data.subject.trim()) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'Subject is required',
+          path: ['subject'],
+        });
+      }
+      if (!data.bodyText.trim()) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'Message body cannot be empty',
+          path: ['bodyText'],
+        });
+      }
+    }
+  });
 
 export const SmtpIngestRequestSchema = z.object({
   organizationId: z.string().min(1),
@@ -60,15 +91,35 @@ export const CreateCalendarEventSchema = z.object({
   startAt: z.string().min(10),
   endAt: z.string().min(10),
   description: z.string().max(2000).optional(),
+  showAs: z.enum(['FREE', 'TENTATIVE', 'BUSY', 'OOF']).default('BUSY'),
+  recurrence: z.enum(['NONE', 'DAILY', 'WEEKLY', 'MONTHLY']).default('NONE'),
   attendeeEmails: z.array(EmailAddressSchema).default([]),
 });
 
 export const CreateTaskSchema = z.object({
   organizationId: z.string().min(1),
   title: z.string().trim().min(2).max(240),
+  description: z.string().max(1000).optional(),
   priority: z.enum(['LOW', 'MEDIUM', 'HIGH', 'URGENT']).default('MEDIUM'),
   dueDate: z.string().min(8),
   listName: z.string().trim().min(1).default('Work'),
+});
+
+export const CreateNoteSchema = z.object({
+  organizationId: z.string().min(1),
+  title: z.string().trim().min(1).max(120),
+  content: z.string().trim().min(1).max(2000),
+  color: z.enum(['YELLOW', 'BLUE', 'GREEN', 'PINK']).default('YELLOW'),
+});
+
+export const CreateContactSchema = z.object({
+  organizationId: z.string().min(1),
+  displayName: z.string().trim().min(2).max(120),
+  email: EmailAddressSchema,
+  phone: z.string().trim().max(60).default(''),
+  department: z.string().trim().max(80).default('External'),
+  jobTitle: z.string().trim().max(80).default('Contact'),
+  company: z.string().trim().max(120).default(''),
 });
 
 export const CreateTransportRuleSchema = z.object({
@@ -78,6 +129,59 @@ export const CreateTransportRuleSchema = z.object({
   priority: z.number().int().min(1).max(1000).default(10),
   conditionSummary: z.string().trim().min(3),
   actionSummary: z.string().trim().min(3),
+});
+
+export const CreateCustomFolderSchema = z.object({
+  organizationId: z.string().min(1),
+  mailboxId: z.string().min(1),
+  name: z.string().trim().min(2).max(60),
+  parentFolderId: z.string().optional(),
+});
+
+export const CreatePersonalRuleSchema = z.object({
+  organizationId: z.string().min(1),
+  mailboxId: z.string().min(1),
+  name: z.string().trim().min(2).max(100),
+  matchFromContains: z.string().trim().optional(),
+  matchSubjectContains: z.string().trim().optional(),
+  moveToFolder: z.enum(['INBOX', 'ARCHIVE', 'JUNK', 'DELETED', 'CUSTOM']).optional(),
+  moveToCustomFolder: z.string().trim().optional(),
+  addCategory: z.string().trim().optional(),
+  markAsRead: z.boolean().default(false),
+});
+
+export const UpdateMailboxPrefsSchema = z.object({
+  organizationId: z.string().min(1),
+  mailboxId: z.string().min(1),
+  signatureText: z.string().max(1500),
+  autoAppendSignature: z.boolean(),
+  oofEnabled: z.boolean(),
+  oofSubject: z.string().max(200),
+  oofMessage: z.string().max(2000),
+});
+
+export const CreateDistributionGroupSchema = z.object({
+  organizationId: z.string().min(1),
+  displayName: z.string().trim().min(2).max(120),
+  localPart: z
+    .string()
+    .trim()
+    .min(2)
+    .max(64)
+    .regex(/^[a-z0-9._-]+$/i),
+  domainName: z.string().trim().min(3),
+  description: z.string().trim().max(240).optional(),
+  members: z.array(EmailAddressSchema).min(1, 'At least one group member is required'),
+  allowExternalSenders: z.boolean().default(false),
+});
+
+export const AddDomainSchema = z.object({
+  organizationId: z.string().min(1),
+  domainName: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(/^[a-z0-9.-]+\.[a-z]{2,}$/i, 'Invalid domain name format'),
 });
 
 export type ComposeEmailInput = z.infer<typeof ComposeEmailSchema>;

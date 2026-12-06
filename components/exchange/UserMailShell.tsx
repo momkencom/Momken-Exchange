@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import {
+  Bell,
   Building2,
   Calendar,
   CheckSquare,
@@ -18,8 +19,11 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import type {
+  CalendarEventView,
   EmailImportance,
   EmailMessageView,
+  NoteView,
+  RecurrenceFrequency,
   SystemFolderType,
   TaskView,
 } from '@/packages/types/src/index';
@@ -32,6 +36,7 @@ import {
 } from '@/lib/i18n';
 import { MailWorkspace } from './MailWorkspace';
 import { ComposeModal } from './ComposeModal';
+import { MailboxSettingsModal } from './MailboxSettingsModal';
 import { CalendarWorkspace } from './CalendarWorkspace';
 import { ContactsWorkspace, TasksWorkspace } from './ContactsAndTasksWorkspace';
 
@@ -62,13 +67,16 @@ export function UserMailShell({
   const [dataset, setDataset] = useState<ExchangeTenantDataset>(initialDataset);
   const [section, setSection] = useState<UserWorkspaceSection>('MAIL');
   const [selectedFolder, setSelectedFolder] = useState<SystemFolderType>('INBOX');
+  const [selectedCustomFolder, setSelectedCustomFolder] = useState<string | undefined>(undefined);
   const [selectedMailboxFilter, setSelectedMailboxFilter] = useState<string | 'ALL'>('ALL');
   const [locale, setLocale] = useState<Locale>(initialLocale);
   const [darkMode, setDarkMode] = useState(initialDarkMode);
   const [mobilePrefsOpen, setMobilePrefsOpen] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [mailboxSettingsOpen, setMailboxSettingsOpen] = useState(false);
   const [composeState, setComposeState] = useState<{
     open: boolean;
-    mode: 'new' | 'reply' | 'replyAll' | 'forward';
+    mode: 'new' | 'reply' | 'replyAll' | 'forward' | 'draft';
     sourceMessage?: EmailMessageView;
     presetTo?: string;
   }>({ open: false, mode: 'new' });
@@ -95,9 +103,7 @@ export function UserMailShell({
     async (orgId = activeOrgId) => {
       const res = await fetch(
         `/api/exchange/workspace?organizationId=${encodeURIComponent(orgId)}`,
-        {
-          cache: 'no-store',
-        }
+        { cache: 'no-store' }
       );
       if (res.ok) {
         const data = (await res.json()) as { dataset: ExchangeTenantDataset };
@@ -111,18 +117,25 @@ export function UserMailShell({
     setActiveOrgId(newOrgId);
     setSelectedMailboxFilter('ALL');
     setSelectedFolder('INBOX');
+    setSelectedCustomFolder(undefined);
     await refreshWorkspace(newOrgId);
   };
 
   const handleSendEmail = async (payload: {
     organizationId: string;
     fromMailboxId: string;
+    actionMode: 'SEND' | 'DRAFT' | 'SCHEDULED';
+    draftMessageId?: string;
     to: string[];
     cc: string[];
+    bcc: string[];
     subject: string;
     bodyText: string;
     importance: EmailImportance;
     inReplyTo?: string;
+    scheduledAt?: string;
+    readReceiptRequested: boolean;
+    appendSignature: boolean;
     attachments: Array<{ filename: string; contentType: string; sizeBytes: number }>;
   }) => {
     const res = await fetch('/api/exchange/emails', {
@@ -139,8 +152,16 @@ export function UserMailShell({
 
   const handleMutateMessages = async (
     messageIds: string[],
-    action: 'MARK_READ' | 'MARK_UNREAD' | 'TOGGLE_FLAG' | 'MOVE_FOLDER' | 'DELETE_PERMANENT',
-    targetFolder?: SystemFolderType
+    action:
+      | 'MARK_READ'
+      | 'MARK_UNREAD'
+      | 'TOGGLE_FLAG'
+      | 'MOVE_FOLDER'
+      | 'MOVE_CUSTOM_FOLDER'
+      | 'ADD_CATEGORY'
+      | 'REMOVE_CATEGORY'
+      | 'DELETE_PERMANENT',
+    extra?: { targetFolder?: SystemFolderType; customFolderName?: string; category?: string }
   ) => {
     await fetch('/api/exchange/emails', {
       method: 'PATCH',
@@ -149,10 +170,62 @@ export function UserMailShell({
         organizationId: activeOrgId,
         messageIds,
         action,
-        targetFolder,
+        targetFolder: extra?.targetFolder,
+        customFolderName: extra?.customFolderName,
+        category: extra?.category,
       }),
     });
     await refreshWorkspace();
+  };
+
+  const primaryMailbox = dataset.mailboxes[0];
+
+  const handleCreateCustomFolder = async (name: string) => {
+    if (!primaryMailbox) return;
+    await fetch('/api/exchange/mailbox-prefs', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        kind: 'CUSTOM_FOLDER',
+        organizationId: activeOrgId,
+        mailboxId: primaryMailbox.id,
+        name,
+      }),
+    });
+    await refreshWorkspace();
+  };
+
+  const handleDeleteCustomFolder = async (folderId: string) => {
+    await fetch('/api/exchange/mailbox-prefs', {
+      method: 'DELETE',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        organizationId: activeOrgId,
+        kind: 'CUSTOM_FOLDER',
+        targetId: folderId,
+      }),
+    });
+    if (selectedFolder === 'CUSTOM') {
+      setSelectedFolder('INBOX');
+      setSelectedCustomFolder(undefined);
+    }
+    await refreshWorkspace();
+  };
+
+  const handleCreateTaskFromEmail = async (msg: EmailMessageView) => {
+    await fetch('/api/exchange/tasks', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        organizationId: activeOrgId,
+        title: `Follow up: ${msg.subject}`,
+        priority: msg.importance === 'HIGH' ? 'HIGH' : 'MEDIUM',
+        dueDate: '2026-12-09',
+        listName: 'Mail Follow-Ups',
+      }),
+    });
+    await refreshWorkspace();
+    setSection('TASKS');
   };
 
   const handleCreateEvent = async (payload: {
@@ -162,6 +235,8 @@ export function UserMailShell({
     roomAddress?: string;
     startAt: string;
     endAt: string;
+    showAs: CalendarEventView['showAs'];
+    recurrence: RecurrenceFrequency;
     attendeeEmails: string[];
   }) => {
     await fetch('/api/exchange/calendar', {
@@ -185,6 +260,48 @@ export function UserMailShell({
         eventId,
         attendeeEmail,
         responseStatus,
+      }),
+    });
+    await refreshWorkspace();
+  };
+
+  const handleCancelEvent = async (eventId: string) => {
+    await fetch('/api/exchange/calendar', {
+      method: 'DELETE',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        organizationId: activeOrgId,
+        eventId,
+      }),
+    });
+    await refreshWorkspace();
+  };
+
+  const handleCreateContact = async (payload: {
+    organizationId: string;
+    displayName: string;
+    email: string;
+    phone: string;
+    company: string;
+    jobTitle: string;
+  }) => {
+    const res = await fetch('/api/exchange/contacts', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error ?? 'Failed to add contact');
+    await refreshWorkspace();
+  };
+
+  const handleDeleteContact = async (contactId: string) => {
+    await fetch('/api/exchange/contacts', {
+      method: 'DELETE',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        organizationId: activeOrgId,
+        contactId,
       }),
     });
     await refreshWorkspace();
@@ -217,6 +334,64 @@ export function UserMailShell({
     await refreshWorkspace();
   };
 
+  const handleDeleteTask = async (taskId: string) => {
+    await fetch('/api/exchange/tasks', {
+      method: 'DELETE',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        organizationId: activeOrgId,
+        kind: 'TASK',
+        targetId: taskId,
+      }),
+    });
+    await refreshWorkspace();
+  };
+
+  const handleCreateNote = async (payload: {
+    organizationId: string;
+    title: string;
+    content: string;
+    color: NoteView['color'];
+  }) => {
+    await fetch('/api/exchange/tasks', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...payload, kind: 'NOTE' }),
+    });
+    await refreshWorkspace();
+  };
+
+  const handleDeleteNote = async (noteId: string) => {
+    await fetch('/api/exchange/tasks', {
+      method: 'DELETE',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        organizationId: activeOrgId,
+        kind: 'NOTE',
+        targetId: noteId,
+      }),
+    });
+    await refreshWorkspace();
+  };
+
+  const userNotifications = dataset.notifications.filter(
+    (n) => n.audience === 'USER' || n.audience === 'ALL'
+  );
+  const unreadNotifCount = userNotifications.filter((n) => !n.isRead).length;
+
+  const handleMarkNotificationsRead = async () => {
+    await fetch('/api/exchange/mailbox-prefs', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        organizationId: activeOrgId,
+        kind: 'MARK_NOTIFICATIONS_READ',
+        audience: 'USER',
+      }),
+    });
+    await refreshWorkspace();
+  };
+
   const navItems: Array<{
     key: UserWorkspaceSection;
     label: string;
@@ -230,7 +405,7 @@ export function UserMailShell({
 
   return (
     <div className="min-h-screen flex flex-col bg-[#f5f5f5] dark:bg-[#141414] text-[#242424] dark:text-[#f5f5f5]">
-      {/* End-User Outlook Suite Header (Pure User Client: Mail, Calendar, People, To Do) */}
+      {/* End-User Outlook Suite Header */}
       <header className="sticky top-0 z-30 h-[52px] md:h-12 bg-[#0f6cbd] dark:bg-[#0b3a63] text-white px-3 md:px-6 flex items-center justify-between gap-2 md:gap-8 shrink-0 shadow-xs">
         <div className="flex items-center gap-2 min-w-0">
           <span className="font-display text-sm md:text-[15px] font-semibold tracking-tight text-white whitespace-nowrap shrink-0">
@@ -259,12 +434,26 @@ export function UserMailShell({
           })}
         </nav>
 
-        <div className="flex items-center gap-1.5 md:gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 md:gap-2 shrink-0 relative">
+          <button
+            type="button"
+            onClick={() => setNotificationsOpen((prev) => !prev)}
+            aria-label={t.notificationsTitle}
+            className="min-h-[40px] md:min-h-0 p-2 md:px-2.5 md:py-1.5 rounded-lg md:rounded-md border border-white/25 bg-white/10 text-white inline-flex items-center gap-1.5 relative"
+          >
+            <Bell className="w-4 h-4 md:w-3.5 md:h-3.5" />
+            {unreadNotifCount > 0 && (
+              <span className="text-[11px] font-semibold tabular-nums">
+                {unreadNotifCount}
+              </span>
+            )}
+          </button>
+
           <button
             type="button"
             onClick={() => setMobilePrefsOpen(true)}
             aria-label={t.accountSettingsTitle}
-            className="md:hidden min-h-[40px] px-2.5 py-1.5 rounded-lg border border-white/25 bg-white/10 text-xs font-medium text-white inline-flex items-center gap-1.5 max-w-[144px]"
+            className="md:hidden min-h-[40px] px-2.5 py-1.5 rounded-lg border border-white/25 bg-white/10 text-xs font-medium text-white inline-flex items-center gap-1.5 max-w-[120px]"
           >
             <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
             <span dir="ltr" className="truncate font-mono">
@@ -281,6 +470,45 @@ export function UserMailShell({
             <span className="sm:hidden">{t.composeShort}</span>
             <span className="hidden sm:inline">{t.newMessage}</span>
           </button>
+
+          {notificationsOpen && (
+            <div
+              role="dialog"
+              aria-label={t.notificationsTitle}
+              className="absolute top-12 end-0 w-72 sm:w-80 rounded-xl border border-[#e0e0e0] dark:border-[#2e2e2e] bg-white dark:bg-[#1f1f1f] text-[#242424] dark:text-[#f5f5f5] shadow-xl p-3 z-50"
+            >
+              <div className="flex items-center justify-between pb-2 border-b border-[#ededed] dark:border-[#292929]">
+                <span className="text-xs font-semibold">{t.notificationsTitle}</span>
+                {unreadNotifCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleMarkNotificationsRead}
+                    className="text-[11px] font-semibold text-[#0f6cbd] dark:text-[#62abf5] hover:underline"
+                  >
+                    {t.markAllReadBtn}
+                  </button>
+                )}
+              </div>
+              <div className="divide-y divide-[#ededed] dark:divide-[#292929] max-h-64 overflow-y-auto">
+                {userNotifications.length === 0 ? (
+                  <p className="py-4 text-xs text-center text-[#616161] dark:text-[#adadad]">
+                    {t.noNotifications}
+                  </p>
+                ) : (
+                  userNotifications.slice(0, 6).map((n) => (
+                    <div key={n.id} className="py-2 text-xs">
+                      <p dir="auto" className={`font-semibold ${n.isRead ? 'text-[#616161] dark:text-[#adadad]' : 'text-[#242424] dark:text-white'}`}>
+                        {n.title}
+                      </p>
+                      <p dir="auto" className="text-[11px] text-[#616161] dark:text-[#adadad] mt-0.5">
+                        {n.body}
+                      </p>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
         </div>
       </header>
 
@@ -295,7 +523,7 @@ export function UserMailShell({
               aria-label={t.tenantLabel}
               value={activeOrgId}
               onChange={(e) => handleSwitchTenant(e.target.value)}
-              className="px-2.5 py-1 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-white dark:bg-[#242424] text-xs font-medium text-[#242424] dark:text-[#f5f5f5] focus:outline-none focus:border-[#0f6cbd] dark:focus:border-[#479ef5]"
+              className="px-2.5 py-1 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-white dark:bg-[#242424] text-xs font-medium text-[#242424] dark:text-[#f5f5f5]"
             >
               {organizations.map((org) => (
                 <option key={org.id} value={org.id}>
@@ -361,10 +589,15 @@ export function UserMailShell({
               <MailWorkspace
                 locale={locale}
                 mailboxes={dataset.mailboxes}
+                customFolders={dataset.customFolders}
                 messages={dataset.messages}
                 selectedFolder={selectedFolder}
+                selectedCustomFolder={selectedCustomFolder}
                 selectedMailboxFilter={selectedMailboxFilter}
-                onSelectFolder={setSelectedFolder}
+                onSelectFolder={(folder, customName) => {
+                  setSelectedFolder(folder);
+                  setSelectedCustomFolder(customName);
+                }}
                 onSelectMailboxFilter={setSelectedMailboxFilter}
                 onOpenCompose={(preset) =>
                   setComposeState({
@@ -373,6 +606,10 @@ export function UserMailShell({
                     sourceMessage: preset?.sourceMessage,
                   })
                 }
+                onOpenMailboxSettings={() => setMailboxSettingsOpen(true)}
+                onCreateCustomFolder={handleCreateCustomFolder}
+                onDeleteCustomFolder={handleDeleteCustomFolder}
+                onCreateTaskFromEmail={handleCreateTaskFromEmail}
                 onMutateMessages={handleMutateMessages}
               />
             )}
@@ -385,13 +622,16 @@ export function UserMailShell({
                 mailboxes={dataset.mailboxes}
                 onCreateEvent={handleCreateEvent}
                 onRespondEvent={handleRespondEvent}
+                onCancelEvent={handleCancelEvent}
               />
             )}
 
             {section === 'CONTACTS' && (
               <ContactsWorkspace
                 locale={locale}
+                organizationId={activeOrgId}
                 contacts={dataset.contacts}
+                distributionGroups={dataset.distributionGroups}
                 onComposeTo={(email) =>
                   setComposeState({
                     open: true,
@@ -399,6 +639,8 @@ export function UserMailShell({
                     presetTo: email,
                   })
                 }
+                onCreateContact={handleCreateContact}
+                onDeleteContact={handleDeleteContact}
               />
             )}
 
@@ -407,15 +649,19 @@ export function UserMailShell({
                 locale={locale}
                 organizationId={activeOrgId}
                 tasks={dataset.tasks}
+                notes={dataset.notes}
                 onCreateTask={handleCreateTask}
                 onToggleTask={handleToggleTask}
+                onDeleteTask={handleDeleteTask}
+                onCreateNote={handleCreateNote}
+                onDeleteNote={handleDeleteNote}
               />
             )}
           </motion.div>
         </AnimatePresence>
       </main>
 
-      {/* Mobile Bottom Navigation (Clean 4-Tab User Client) */}
+      {/* Mobile Bottom Navigation */}
       <nav
         aria-label={t.brand}
         className="md:hidden fixed bottom-0 inset-x-0 z-40 h-[60px] bg-white/95 dark:bg-[#1f1f1f]/95 backdrop-blur-md border-t border-[#e0e0e0] dark:border-[#2e2e2e] grid grid-cols-4 items-center px-2"
@@ -443,7 +689,7 @@ export function UserMailShell({
         })}
       </nav>
 
-      {/* Mobile User Preferences & Admin App Switcher Sheet */}
+      {/* Mobile Preferences Sheet */}
       {mobilePrefsOpen && (
         <div
           role="dialog"
@@ -461,7 +707,7 @@ export function UserMailShell({
                 type="button"
                 onClick={() => setMobilePrefsOpen(false)}
                 aria-label={t.closeSettings}
-                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-[#616161] dark:text-[#adadad] hover:bg-[#f0f0f0] dark:hover:bg-[#292929]"
+                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-[#616161] dark:text-[#adadad]"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -477,7 +723,7 @@ export function UserMailShell({
                   await handleSwitchTenant(e.target.value);
                   setMobilePrefsOpen(false);
                 }}
-                className="min-h-[44px] px-3 py-2 rounded-xl border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-sm text-[#242424] dark:text-[#f5f5f5]"
+                className="min-h-[44px] px-3 py-2 rounded-xl border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-sm"
               >
                 {organizations.map((org) => (
                   <option key={org.id} value={org.id}>
@@ -487,18 +733,11 @@ export function UserMailShell({
               </select>
             </label>
 
-            <div className="text-xs text-[#616161] dark:text-[#adadad] flex flex-wrap items-center gap-1.5">
-              <span>{t.primaryMailboxLabel}:</span>
-              <span dir="ltr" className="font-mono">
-                {dataset.mailboxes[0]?.primaryAddress}
-              </span>
-            </div>
-
             <div className="grid grid-cols-2 gap-2.5 pt-1">
               <button
                 type="button"
                 onClick={() => setLocale((prev) => (prev === 'en' ? 'ar' : 'en'))}
-                className="min-h-[44px] px-3 py-2 rounded-xl border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#242424] text-xs font-medium text-[#242424] dark:text-[#f5f5f5] inline-flex items-center justify-center gap-2"
+                className="min-h-[44px] px-3 py-2 rounded-xl border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#242424] text-xs font-medium inline-flex items-center justify-center gap-2"
               >
                 <Globe className="w-4 h-4 text-[#0f6cbd] dark:text-[#479ef5]" />
                 <span>{t.switchLanguage}</span>
@@ -507,7 +746,7 @@ export function UserMailShell({
               <button
                 type="button"
                 onClick={() => setDarkMode((prev) => !prev)}
-                className="min-h-[44px] px-3 py-2 rounded-xl border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#242424] text-xs font-medium text-[#242424] dark:text-[#f5f5f5] inline-flex items-center justify-center gap-2"
+                className="min-h-[44px] px-3 py-2 rounded-xl border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#242424] text-xs font-medium inline-flex items-center justify-center gap-2"
               >
                 {darkMode ? (
                   <Sun className="w-4 h-4 text-amber-400" />
@@ -535,11 +774,26 @@ export function UserMailShell({
           locale={locale}
           organizationId={activeOrgId}
           mailboxes={dataset.mailboxes}
+          distributionGroups={dataset.distributionGroups}
+          mailboxPreferences={dataset.mailboxPreferences}
           mode={composeState.mode}
           sourceMessage={composeState.sourceMessage}
           presetTo={composeState.presetTo}
           onClose={() => setComposeState({ open: false, mode: 'new' })}
           onSend={handleSendEmail}
+        />
+      )}
+
+      {mailboxSettingsOpen && primaryMailbox && (
+        <MailboxSettingsModal
+          locale={locale}
+          organizationId={activeOrgId}
+          mailbox={primaryMailbox}
+          preferences={dataset.mailboxPreferences.find((p) => p.mailboxId === primaryMailbox.id)}
+          rules={dataset.mailboxRules}
+          customFolders={dataset.customFolders}
+          onClose={() => setMailboxSettingsOpen(false)}
+          onRefreshWorkspace={() => refreshWorkspace(activeOrgId)}
         />
       )}
     </div>

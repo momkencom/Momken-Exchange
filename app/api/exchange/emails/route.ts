@@ -2,10 +2,16 @@ import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { ComposeEmailSchema } from '@/packages/validators/src/index';
 import { assertSameTenant, CrossTenantAccessError } from '@/packages/database/src/tenant-guard';
-import { buildSnippet, extractDomain } from '@/packages/mail-core/src/index';
+import {
+  buildSnippet,
+  computeThreadKey,
+  evaluateMailboxInboxRules,
+  expandDistributionGroups,
+  extractDomain,
+} from '@/packages/mail-core/src/index';
 import { OutboundRelayService } from '@/apps/mail-server/src/outbound-relay.service';
 import { getTenantDataset } from '@/lib/exchange-store';
-import type { EmailMessageView } from '@/packages/types/src/index';
+import type { EmailMessageView, SystemFolderType } from '@/packages/types/src/index';
 
 export async function POST(req: NextRequest) {
   try {
@@ -35,28 +41,203 @@ export async function POST(req: NextRequest) {
       'Mailbox'
     );
 
+    const nowIso = new Date().toISOString();
+    const prefs = dataset.mailboxPreferences.find((p) => p.mailboxId === senderMailbox.id);
+
+    let effectiveBodyText = input.bodyText;
+    if (
+      input.actionMode !== 'DRAFT' &&
+      input.appendSignature &&
+      prefs?.autoAppendSignature &&
+      prefs.signatureText.trim() &&
+      !effectiveBodyText.includes(prefs.signatureText.trim())
+    ) {
+      effectiveBodyText = `${effectiveBodyText.trimEnd()}\n\n--\n${prefs.signatureText.trim()}`;
+    }
+
+    const safeHtml =
+      input.bodyHtml ??
+      `<p>${effectiveBodyText.replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br/>')}</p>`;
+
+    // Handle Saving/Updating Drafts directly without transmitting over SMTP
+    if (input.actionMode === 'DRAFT') {
+      if (input.draftMessageId) {
+        const existingDraft = dataset.messages.find(
+          (m) => m.id === input.draftMessageId && m.folder === 'DRAFTS'
+        );
+        if (existingDraft) {
+          existingDraft.to = input.to.map((addr) => ({ address: addr }));
+          existingDraft.cc = input.cc.map((addr) => ({ address: addr }));
+          existingDraft.bcc = input.bcc.map((addr) => ({ address: addr }));
+          existingDraft.subject = input.subject.trim() || '(Draft)';
+          existingDraft.bodyText = effectiveBodyText;
+          existingDraft.bodyHtml = safeHtml;
+          existingDraft.snippet = buildSnippet(effectiveBodyText || '(Empty draft)');
+          existingDraft.importance = input.importance;
+          existingDraft.readReceiptRequested = input.readReceiptRequested;
+          existingDraft.receivedAt = nowIso;
+          return NextResponse.json({ message: existingDraft, draftSaved: true });
+        }
+      }
+
+      const draftMsg: EmailMessageView = {
+        id: `msg_${crypto.randomUUID().slice(0, 8)}`,
+        organizationId: input.organizationId,
+        mailboxId: senderMailbox.id,
+        folder: 'DRAFTS',
+        threadId: `thr_${crypto.randomUUID().slice(0, 8)}`,
+        internetMessageId: `<draft-${crypto.randomUUID().slice(0, 8)}@${dataset.organization.primaryDomain}>`,
+        inReplyTo: input.inReplyTo,
+        direction: 'OUTBOUND',
+        fromAddress: senderMailbox.primaryAddress,
+        fromName: senderMailbox.displayName,
+        to: input.to.map((addr) => ({ address: addr })),
+        cc: input.cc.map((addr) => ({ address: addr })),
+        bcc: input.bcc.map((addr) => ({ address: addr })),
+        subject: input.subject.trim() || '(Draft)',
+        snippet: buildSnippet(effectiveBodyText || '(Empty draft)'),
+        bodyText: effectiveBodyText,
+        bodyHtml: safeHtml,
+        importance: input.importance,
+        isRead: true,
+        isFlagged: false,
+        categories: ['Draft'],
+        readReceiptRequested: input.readReceiptRequested,
+        hasAttachments: input.attachments.length > 0,
+        attachments: input.attachments.map((a, idx) => ({
+          id: `att_${crypto.randomUUID().slice(0, 6)}_${idx}`,
+          filename: a.filename,
+          contentType: a.contentType,
+          sizeBytes: a.sizeBytes,
+          scanStatus: 'CLEAN',
+        })),
+        spfResult: 'pass',
+        dkimResult: 'pass',
+        dmarcResult: 'pass',
+        spamScore: 0,
+        receivedAt: nowIso,
+      };
+      dataset.messages.unshift(draftMsg);
+      return NextResponse.json({ message: draftMsg, draftSaved: true });
+    }
+
+    // Remove source draft if user sent an existing draft
+    if (input.draftMessageId) {
+      dataset.messages = dataset.messages.filter(
+        (m) => !(m.id === input.draftMessageId && m.folder === 'DRAFTS')
+      );
+    }
+
+    // Expand Distribution Lists in To / Cc / Bcc
+    const expandedTo = expandDistributionGroups({
+      recipients: input.to,
+      groups: dataset.distributionGroups,
+    });
+    const expandedCc = expandDistributionGroups({
+      recipients: input.cc,
+      groups: dataset.distributionGroups,
+    });
+    const expandedBcc = expandDistributionGroups({
+      recipients: input.bcc,
+      groups: dataset.distributionGroups,
+    });
+
+    // Scheduled Send goes to OUTBOX + QUEUED delivery status
+    if (input.actionMode === 'SCHEDULED' && input.scheduledAt) {
+      const queuedId = `<queued-${crypto.randomUUID().slice(0, 8)}@${dataset.organization.primaryDomain}>`;
+      const outboxMsg: EmailMessageView = {
+        id: `msg_${crypto.randomUUID().slice(0, 8)}`,
+        organizationId: input.organizationId,
+        mailboxId: senderMailbox.id,
+        folder: 'OUTBOX',
+        threadId: input.inReplyTo
+          ? (dataset.messages.find((m) => m.internetMessageId === input.inReplyTo)?.threadId ??
+            `thr_${computeThreadKey(input.subject, input.inReplyTo)}`)
+          : `thr_${computeThreadKey(input.subject)}`,
+        internetMessageId: queuedId,
+        inReplyTo: input.inReplyTo,
+        direction: 'OUTBOUND',
+        fromAddress: senderMailbox.primaryAddress,
+        fromName: senderMailbox.displayName,
+        to: input.to.map((addr) => ({ address: addr })),
+        cc: input.cc.map((addr) => ({ address: addr })),
+        bcc: input.bcc.map((addr) => ({ address: addr })),
+        subject: input.subject,
+        snippet: buildSnippet(effectiveBodyText),
+        bodyText: effectiveBodyText,
+        bodyHtml: safeHtml,
+        importance: input.importance,
+        isRead: true,
+        isFlagged: false,
+        categories: ['Scheduled'],
+        scheduledAt: input.scheduledAt,
+        readReceiptRequested: input.readReceiptRequested,
+        hasAttachments: input.attachments.length > 0,
+        attachments: input.attachments.map((a, idx) => ({
+          id: `att_${crypto.randomUUID().slice(0, 6)}_${idx}`,
+          filename: a.filename,
+          contentType: a.contentType,
+          sizeBytes: a.sizeBytes,
+          scanStatus: 'CLEAN',
+        })),
+        spfResult: 'pass',
+        dkimResult: 'pass',
+        dmarcResult: 'pass',
+        spamScore: 0,
+        receivedAt: nowIso,
+      };
+      dataset.messages.unshift(outboxMsg);
+      for (const rcpt of [...expandedTo.expandedAddresses, ...expandedCc.expandedAddresses, ...expandedBcc.expandedAddresses]) {
+        dataset.deliveries.unshift({
+          id: `del_${crypto.randomUUID().slice(0, 8)}`,
+          organizationId: input.organizationId,
+          internetMessageId: queuedId,
+          direction: 'OUTBOUND',
+          senderAddress: senderMailbox.primaryAddress,
+          recipientAddress: rcpt,
+          smtpStatusCode: 250,
+          status: 'QUEUED',
+          diagnosticText: `250 2.0.0 QUEUED — Scheduled delivery at ${input.scheduledAt}`,
+          processedAt: nowIso,
+        });
+      }
+      return NextResponse.json({ message: outboxMsg, scheduled: true });
+    }
+
+    const allRecipients = Array.from(
+      new Set([
+        ...expandedTo.expandedAddresses,
+        ...expandedCc.expandedAddresses,
+        ...expandedBcc.expandedAddresses,
+      ])
+    );
+
     const relay = new OutboundRelayService({ captureStreamOnly: true });
     const relayResult = await relay.sendMail({
       organizationId: input.organizationId,
       from: senderMailbox.primaryAddress,
       fromName: senderMailbox.displayName,
-      to: input.to,
-      cc: input.cc,
-      bcc: input.bcc,
+      to: expandedTo.expandedAddresses,
+      cc: expandedCc.expandedAddresses,
+      bcc: expandedBcc.expandedAddresses,
       subject: input.subject,
-      text: input.bodyText,
-      html: input.bodyHtml,
+      text: effectiveBodyText,
+      html: safeHtml,
       inReplyTo: input.inReplyTo,
       importance: input.importance,
     });
 
-    const nowIso = new Date().toISOString();
+    const parentThread = input.inReplyTo
+      ? dataset.messages.find((m) => m.internetMessageId === input.inReplyTo)?.threadId
+      : undefined;
+    const threadId = parentThread ?? `thr_${computeThreadKey(input.subject, input.inReplyTo)}`;
+
     const sentMessage: EmailMessageView = {
       id: `msg_${crypto.randomUUID().slice(0, 8)}`,
       organizationId: input.organizationId,
       mailboxId: senderMailbox.id,
       folder: 'SENT',
-      threadId: `thr_${crypto.randomUUID().slice(0, 8)}`,
+      threadId,
       internetMessageId: relayResult.messageId,
       inReplyTo: input.inReplyTo,
       direction: 'OUTBOUND',
@@ -64,16 +245,16 @@ export async function POST(req: NextRequest) {
       fromName: senderMailbox.displayName,
       to: input.to.map((addr) => ({ address: addr })),
       cc: input.cc.map((addr) => ({ address: addr })),
+      bcc: input.bcc.map((addr) => ({ address: addr })),
       subject: input.subject,
-      snippet: buildSnippet(input.bodyText),
-      bodyText: input.bodyText,
-      bodyHtml:
-        input.bodyHtml ??
-        `<p>${input.bodyText.replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br/>')}</p>`,
+      snippet: buildSnippet(effectiveBodyText),
+      bodyText: effectiveBodyText,
+      bodyHtml: safeHtml,
       importance: input.importance,
       isRead: true,
       isFlagged: false,
       categories: [],
+      readReceiptRequested: input.readReceiptRequested,
       hasAttachments: input.attachments.length > 0,
       attachments: input.attachments.map((a, idx) => ({
         id: `att_${crypto.randomUUID().slice(0, 6)}_${idx}`,
@@ -91,9 +272,9 @@ export async function POST(req: NextRequest) {
 
     dataset.messages.unshift(sentMessage);
 
-    // Deliver internal copies if any recipient belongs to the same organization
     const tenantDomains = new Set(dataset.domains.map((d) => d.domainName.toLowerCase()));
-    const allRecipients = [...input.to, ...input.cc, ...input.bcc];
+    const deliveredMailboxIds = new Set<string>();
+
     for (const rcpt of allRecipients) {
       const domain = extractDomain(rcpt);
       const isInternal = tenantDomains.has(domain);
@@ -119,21 +300,87 @@ export async function POST(req: NextRequest) {
             m.primaryAddress.toLowerCase() === rcpt.toLowerCase() ||
             m.aliases.some((al) => al.toLowerCase() === rcpt.toLowerCase())
         );
-        if (targetMbx) {
+        if (targetMbx && !deliveredMailboxIds.has(targetMbx.id)) {
+          deliveredMailboxIds.add(targetMbx.id);
+          const ruleResult = evaluateMailboxInboxRules({
+            mailboxId: targetMbx.id,
+            senderAddress: senderMailbox.primaryAddress,
+            subject: input.subject,
+            currentFolder: 'INBOX',
+            rules: dataset.mailboxRules,
+          });
+
+          // Internal copy masks BCC headers unless target is the sender
           dataset.messages.unshift({
             ...sentMessage,
             id: `msg_${crypto.randomUUID().slice(0, 8)}`,
             mailboxId: targetMbx.id,
-            folder: 'INBOX',
+            bcc: undefined,
+            folder: ruleResult.targetFolder,
+            customFolderName: ruleResult.customFolderName,
+            categories: ruleResult.categoriesToAdd,
             direction: 'INTERNAL',
-            isRead: false,
+            isRead: ruleResult.markAsRead,
           });
+
+          // Trigger Automatic Reply (Out-of-Office) back to sender if enabled
+          const rcptPrefs = dataset.mailboxPreferences.find((p) => p.mailboxId === targetMbx.id);
+          if (rcptPrefs?.oofEnabled && targetMbx.id !== senderMailbox.id) {
+            dataset.messages.unshift({
+              id: `msg_${crypto.randomUUID().slice(0, 8)}`,
+              organizationId: input.organizationId,
+              mailboxId: senderMailbox.id,
+              folder: 'INBOX',
+              threadId,
+              internetMessageId: `<oof-${crypto.randomUUID().slice(0, 8)}@${domain}>`,
+              inReplyTo: relayResult.messageId,
+              direction: 'INTERNAL',
+              fromAddress: targetMbx.primaryAddress,
+              fromName: targetMbx.displayName,
+              to: [{ address: senderMailbox.primaryAddress, name: senderMailbox.displayName }],
+              cc: [],
+              subject: `${rcptPrefs.oofSubject}: ${input.subject}`,
+              snippet: buildSnippet(rcptPrefs.oofMessage),
+              bodyText: rcptPrefs.oofMessage,
+              bodyHtml: `<p>${rcptPrefs.oofMessage}</p>`,
+              importance: 'NORMAL',
+              isRead: false,
+              isFlagged: false,
+              categories: ['Auto-Reply'],
+              hasAttachments: false,
+              attachments: [],
+              spfResult: 'pass',
+              dkimResult: 'pass',
+              dmarcResult: 'pass',
+              spamScore: 0,
+              receivedAt: nowIso,
+            });
+          }
         }
       }
     }
 
+    if (deliveredMailboxIds.size > 0) {
+      dataset.notifications.unshift({
+        id: `ntf_${crypto.randomUUID().slice(0, 8)}`,
+        organizationId: input.organizationId,
+        audience: 'USER',
+        category: 'MAIL',
+        title: input.subject,
+        body: `Delivered internally to ${deliveredMailboxIds.size} tenant mailbox(es)`,
+        isRead: false,
+        createdAt: nowIso,
+      });
+    }
+
     return NextResponse.json({
       message: sentMessage,
+      expandedRecipientsCount: allRecipients.length,
+      matchedGroups: [
+        ...expandedTo.matchedGroups,
+        ...expandedCc.matchedGroups,
+        ...expandedBcc.matchedGroups,
+      ],
       rawMimePreview: relayResult.rawMimePreview,
     });
   } catch (err) {
@@ -151,8 +398,18 @@ export async function PATCH(req: NextRequest) {
   const body = (await req.json()) as {
     organizationId: string;
     messageIds: string[];
-    action: 'MARK_READ' | 'MARK_UNREAD' | 'TOGGLE_FLAG' | 'MOVE_FOLDER' | 'DELETE_PERMANENT';
-    targetFolder?: EmailMessageView['folder'];
+    action:
+      | 'MARK_READ'
+      | 'MARK_UNREAD'
+      | 'TOGGLE_FLAG'
+      | 'MOVE_FOLDER'
+      | 'MOVE_CUSTOM_FOLDER'
+      | 'ADD_CATEGORY'
+      | 'REMOVE_CATEGORY'
+      | 'DELETE_PERMANENT';
+    targetFolder?: SystemFolderType;
+    customFolderName?: string;
+    category?: string;
   };
 
   const dataset = getTenantDataset(body.organizationId);
@@ -175,6 +432,23 @@ export async function PATCH(req: NextRequest) {
       if (body.action === 'TOGGLE_FLAG') msg.isFlagged = !msg.isFlagged;
       if (body.action === 'MOVE_FOLDER' && body.targetFolder) {
         msg.folder = body.targetFolder;
+        if (body.targetFolder !== 'CUSTOM') {
+          msg.customFolderName = undefined;
+        }
+      }
+      if (body.action === 'MOVE_CUSTOM_FOLDER' && body.customFolderName) {
+        msg.folder = 'CUSTOM';
+        msg.customFolderName = body.customFolderName;
+      }
+      if (body.action === 'ADD_CATEGORY' && body.category?.trim()) {
+        const cat = body.category.trim();
+        if (!msg.categories.includes(cat)) {
+          msg.categories = [...msg.categories, cat];
+        }
+      }
+      if (body.action === 'REMOVE_CATEGORY' && body.category?.trim()) {
+        const cat = body.category.trim();
+        msg.categories = msg.categories.filter((c) => c !== cat);
       }
     }
   }

@@ -255,6 +255,137 @@ export interface UiDictionary {
   unitKb: string;
   unitMb: string;
   unitGb: string;
+
+  // Extended Mail, Folders, Threads, Categories & Preferences
+  outbox: string;
+  customFoldersHeading: string;
+  newFolderPlaceholder: string;
+  createFolderBtn: string;
+  conversationThreadsToggle: string;
+  filtersToggle: string;
+  hasAttachmentsFilter: string;
+  allPrioritiesOption: string;
+  allCategoriesOption: string;
+  addCategoryAction: string;
+  moveToCustomFolder: string;
+  createTaskFromEmail: string;
+  resumeDraft: string;
+  threadRepliesCountSuffix: string;
+  bccLabel: string;
+  scheduledLabel: string;
+  readReceiptBadge: string;
+  mailboxSettingsBtn: string;
+  mailboxSettingsTitle: string;
+  signatureTab: string;
+  oofTab: string;
+  inboxRulesTab: string;
+  signatureLabel: string;
+  autoAppendSignatureLabel: string;
+  savePreferencesBtn: string;
+  oofEnabledLabel: string;
+  oofSubjectLabel: string;
+  oofMessageLabel: string;
+  ruleFromContainsLabel: string;
+  ruleSubjectContainsLabel: string;
+  ruleMoveFolderLabel: string;
+  ruleAddCategoryLabel: string;
+  ruleMarkAsReadLabel: string;
+  addPersonalRuleBtn: string;
+  noPersonalRules: string;
+
+  // Extended Compose
+  showBccBtn: string;
+  composeBcc: string;
+  scheduleSendToggle: string;
+  scheduleDateTimeLabel: string;
+  readReceiptLabel: string;
+  appendSignatureCheckbox: string;
+  saveDraftBtn: string;
+  scheduleSendBtn: string;
+
+  // Extended Calendar
+  freeBusyClear: string;
+  freeBusyConflictTitle: string;
+  showAsLabel: string;
+  showAsBusy: string;
+  showAsTentative: string;
+  showAsFree: string;
+  showAsOof: string;
+  recurrenceLabel: string;
+  recurrenceNone: string;
+  recurrenceDaily: string;
+  recurrenceWeekly: string;
+  recurrenceMonthly: string;
+  exportIcsBtn: string;
+  cancelMeetingBtn: string;
+
+  // Extended People, Distribution Lists & Sticky Notes
+  peopleTabGroups: string;
+  newContactBtn: string;
+  newContactTitle: string;
+  contactNameLabel: string;
+  contactEmailLabel: string;
+  contactPhoneLabel: string;
+  contactCompanyLabel: string;
+  contactJobLabel: string;
+  saveContactBtn: string;
+  deleteContactBtn: string;
+  groupMembersCountSuffix: string;
+  externalAllowedBadge: string;
+  internalOnlyBadge: string;
+  stickyNotesHeading: string;
+  addNoteBtn: string;
+  noteTitlePlaceholder: string;
+  noteContentPlaceholder: string;
+  deleteAction: string;
+
+  // Notifications
+  notificationsTitle: string;
+  markAllReadBtn: string;
+  noNotifications: string;
+
+  // Extended Admin Governance, Delegation, Groups & Domains
+  delegatesAndAliasesTitle: string;
+  manageMailboxBtn: string;
+  closePanelBtn: string;
+  delegatesLabel: string;
+  addDelegatePlaceholder: string;
+  aliasesLabel: string;
+  addAliasPlaceholder: string;
+  addBtn: string;
+  distributionGroupsTitle: string;
+  createGroupTitle: string;
+  groupNameLabel: string;
+  groupMembersPlaceholder: string;
+  createGroupBtn: string;
+  addDomainTitle: string;
+  domainInputPlaceholder: string;
+  addDomainBtn: string;
+  verifyDnsBtn: string;
+  rotateDkimBtn: string;
+  dmarcPolicyLabel: string;
+  tenantPolicyTitle: string;
+  retentionDaysLabel: string;
+  planLabel: string;
+  savePolicyBtn: string;
+  rbacTitle: string;
+  roleAdmin: string;
+  roleAuditor: string;
+  roleHelpdesk: string;
+  roleUser: string;
+  addMemberPlaceholder: string;
+  allowExternalGroupLabel: string;
+  groupDescriptionPlaceholder: string;
+  rbacUserHeader: string;
+  rbacRoleHeader: string;
+  thActions: string;
+  planStandard: string;
+  planEnterprise: string;
+  planSovereign: string;
+  policyUpdatedNotice: string;
+  dmarcNone: string;
+  dmarcQuarantine: string;
+  dmarcReject: string;
 }
 
 export const UI_COPY: Record<Locale, UiDictionary> = {
@@ -505,6 +636,131 @@ export const UI_COPY: Record<Locale, UiDictionary> = {
     unitKb: 'KB',
     unitMb: 'MB',
     unitGb: 'GB',
+
+    outbox: 'Outbox / Scheduled',
+    customFoldersHeading: 'Custom Folders',
+    newFolderPlaceholder: 'New folder name',
+    createFolderBtn: 'Add',
+    conversationThreadsToggle: 'Threads',
+    filtersToggle: 'Filters',
+    hasAttachmentsFilter: 'Attachments',
+    allPrioritiesOption: 'All priorities',
+    allCategoriesOption: 'All categories',
+    addCategoryAction: 'Category',
+    moveToCustomFolder: 'Move to folder',
+    createTaskFromEmail: 'Create task',
+    resumeDraft: 'Resume draft',
+    threadRepliesCountSuffix: 'in thread',
+    bccLabel: 'Bcc',
+    scheduledLabel: 'Scheduled',
+    readReceiptBadge: 'Read receipt',
+    mailboxSettingsBtn: 'Mail rules & signature',
+    mailboxSettingsTitle: 'Mailbox Automation, Signature & Out of Office',
+    signatureTab: 'Signature',
+    oofTab: 'Automatic Replies',
+    inboxRulesTab: 'Inbox Rules',
+    signatureLabel: 'Email signature appended to outbound messages',
+    autoAppendSignatureLabel: 'Automatically include my signature on outgoing mail',
+    savePreferencesBtn: 'Save preferences',
+    oofEnabledLabel: 'Send automatic replies for incoming tenant mail',
+    oofSubjectLabel: 'Auto-reply subject prefix',
+    oofMessageLabel: 'Auto-reply message',
+    ruleFromContainsLabel: 'Sender contains',
+    ruleSubjectContainsLabel: 'Subject contains',
+    ruleMoveFolderLabel: 'Move to custom folder (optional)',
+    ruleAddCategoryLabel: 'Apply category (optional)',
+    ruleMarkAsReadLabel: 'Mark message as read',
+    addPersonalRuleBtn: 'Create Inbox Rule',
+    noPersonalRules: 'No personal inbox automation rules configured yet.',
+
+    showBccBtn: 'Bcc',
+    composeBcc: 'Bcc',
+    scheduleSendToggle: 'Schedule send',
+    scheduleDateTimeLabel: 'Send at (UTC)',
+    readReceiptLabel: 'Request read receipt',
+    appendSignatureCheckbox: 'Append signature',
+    saveDraftBtn: 'Save draft',
+    scheduleSendBtn: 'Schedule',
+
+    freeBusyClear: 'All attendees and selected rooms are available.',
+    freeBusyConflictTitle: 'Free/Busy conflict detected:',
+    showAsLabel: 'Show as',
+    showAsBusy: 'Busy',
+    showAsTentative: 'Tentative',
+    showAsFree: 'Free',
+    showAsOof: 'Out of Office',
+    recurrenceLabel: 'Recurrence',
+    recurrenceNone: 'Does not repeat',
+    recurrenceDaily: 'Daily',
+    recurrenceWeekly: 'Weekly',
+    recurrenceMonthly: 'Monthly',
+    exportIcsBtn: 'Export .ics',
+    cancelMeetingBtn: 'Cancel',
+
+    peopleTabGroups: 'Distribution Lists',
+    newContactBtn: 'New Contact',
+    newContactTitle: 'Add Personal Contact',
+    contactNameLabel: 'Full Name',
+    contactEmailLabel: 'Email Address',
+    contactPhoneLabel: 'Phone',
+    contactCompanyLabel: 'Company',
+    contactJobLabel: 'Job Title',
+    saveContactBtn: 'Save Contact',
+    deleteContactBtn: 'Remove',
+    groupMembersCountSuffix: 'members',
+    externalAllowedBadge: 'External Allowed',
+    internalOnlyBadge: 'Internal Only',
+    stickyNotesHeading: 'Sticky Notes',
+    addNoteBtn: 'Add Note',
+    noteTitlePlaceholder: 'Note title',
+    noteContentPlaceholder: 'Write quick operational note...',
+    deleteAction: 'Delete',
+
+    notificationsTitle: 'Notifications',
+    markAllReadBtn: 'Mark all read',
+    noNotifications: 'All caught up — zero unread notifications.',
+
+    delegatesAndAliasesTitle: 'Mailbox Delegation & SMTP Aliases',
+    manageMailboxBtn: 'Manage',
+    closePanelBtn: 'Close',
+    delegatesLabel: 'Delegates (Full Access / Send As)',
+    addDelegatePlaceholder: 'delegate@domain.com',
+    aliasesLabel: 'SMTP Proxy Aliases',
+    addAliasPlaceholder: 'alias@domain.com',
+    addBtn: 'Add',
+    distributionGroupsTitle: 'Distribution Lists & Group Mailboxes',
+    createGroupTitle: 'Create Distribution List',
+    groupNameLabel: 'Group Display Name',
+    groupMembersPlaceholder: 'Comma-separated member emails',
+    createGroupBtn: 'Create Group',
+    addDomainTitle: 'Register Accepted Domain',
+    domainInputPlaceholder: 'sub.organization.com',
+    addDomainBtn: 'Add Domain',
+    verifyDnsBtn: 'Verify DNS',
+    rotateDkimBtn: 'Rotate DKIM Key',
+    dmarcPolicyLabel: 'DMARC Policy',
+    tenantPolicyTitle: 'Tenant Security Policy & RBAC Governance',
+    retentionDaysLabel: 'Retention (days)',
+    planLabel: 'Tenant Plan',
+    savePolicyBtn: 'Apply Policy',
+    rbacTitle: 'Role-Based Access Control (RBAC)',
+    roleAdmin: 'Org Admin',
+    roleAuditor: 'Security Auditor',
+    roleHelpdesk: 'Helpdesk',
+    roleUser: 'Standard User',
+    addMemberPlaceholder: 'member@domain.com',
+    allowExternalGroupLabel: 'Allow external senders',
+    groupDescriptionPlaceholder: 'Group purpose or routing scope',
+    rbacUserHeader: 'User',
+    rbacRoleHeader: 'Assigned Role',
+    thActions: 'Actions',
+    planStandard: 'STANDARD',
+    planEnterprise: 'ENTERPRISE',
+    planSovereign: 'SOVEREIGN',
+    policyUpdatedNotice: 'Tenant policy saved',
+    dmarcNone: 'p=none (Monitor)',
+    dmarcQuarantine: 'p=quarantine',
+    dmarcReject: 'p=reject',
   },
   ar: {
     brand: 'فانغارد إكستشينج',
@@ -753,5 +1009,130 @@ export const UI_COPY: Record<Locale, UiDictionary> = {
     unitKb: 'ك.ب',
     unitMb: 'م.ب',
     unitGb: 'ج.ب',
+
+    outbox: 'الصادر المجدول',
+    customFoldersHeading: 'المجلدات المخصصة',
+    newFolderPlaceholder: 'اسم المجلد الجديد',
+    createFolderBtn: 'إضافة',
+    conversationThreadsToggle: 'المحادثات',
+    filtersToggle: 'تصفية',
+    hasAttachmentsFilter: 'مرفقات',
+    allPrioritiesOption: 'كل الأولويات',
+    allCategoriesOption: 'كل التصنيفات',
+    addCategoryAction: 'تصنيف',
+    moveToCustomFolder: 'نقل إلى مجلد',
+    createTaskFromEmail: 'تحويل لمهمة',
+    resumeDraft: 'متابعة المسودة',
+    threadRepliesCountSuffix: 'في المحادثة',
+    bccLabel: 'نسخة مخفية',
+    scheduledLabel: 'مجدول',
+    readReceiptBadge: 'إيصال قراءة',
+    mailboxSettingsBtn: 'القواعد والتوقيع',
+    mailboxSettingsTitle: 'أتمتة الصندوق والتوقيع والرد التلقائي',
+    signatureTab: 'التوقيع',
+    oofTab: 'الرد التلقائي',
+    inboxRulesTab: 'قواعد البريد',
+    signatureLabel: 'التوقيع المضاف تلقائياً للرسائل الصادرة',
+    autoAppendSignatureLabel: 'إرفاق توقيعي تلقائياً عند الإرسال',
+    savePreferencesBtn: 'حفظ الإعدادات',
+    oofEnabledLabel: 'إرسال ردود تلقائية للرسائل الواردة',
+    oofSubjectLabel: 'بادئة عنوان الرد التلقائي',
+    oofMessageLabel: 'نص الرد التلقائي',
+    ruleFromContainsLabel: 'المرسل يحتوي على',
+    ruleSubjectContainsLabel: 'الموضوع يحتوي على',
+    ruleMoveFolderLabel: 'نقل إلى مجلد مخصص (اختياري)',
+    ruleAddCategoryLabel: 'تعيين تصنيف (اختياري)',
+    ruleMarkAsReadLabel: 'تعيين الرسالة كمقروءة',
+    addPersonalRuleBtn: 'إنشاء قاعدة بريد',
+    noPersonalRules: 'لا توجد قواعد أتمتة شخصية مهيأة بعد.',
+
+    showBccBtn: 'مخفية',
+    composeBcc: 'مخفية',
+    scheduleSendToggle: 'جدولة الإرسال',
+    scheduleDateTimeLabel: 'وقت الإرسال (UTC)',
+    readReceiptLabel: 'طلب إيصال قراءة',
+    appendSignatureCheckbox: 'إرفاق التوقيع',
+    saveDraftBtn: 'حفظ كمسودة',
+    scheduleSendBtn: 'جدولة',
+
+    freeBusyClear: 'جميع المشاركين والقاعات المختارة متاحون في هذا الوقت.',
+    freeBusyConflictTitle: 'يوجد تعارض في التوفر:',
+    showAsLabel: 'إظهار الحالة كـ',
+    showAsBusy: 'مشغول',
+    showAsTentative: 'مبدئي',
+    showAsFree: 'متاح',
+    showAsOof: 'خارج المكتب',
+    recurrenceLabel: 'التكرار',
+    recurrenceNone: 'بدون تكرار',
+    recurrenceDaily: 'يومياً',
+    recurrenceWeekly: 'أسبوعياً',
+    recurrenceMonthly: 'شهرياً',
+    exportIcsBtn: 'تصدير .ics',
+    cancelMeetingBtn: 'إلغاء',
+
+    peopleTabGroups: 'قوائم التوزيع',
+    newContactBtn: 'جهة اتصال جديدة',
+    newContactTitle: 'إضافة جهة اتصال شخصية',
+    contactNameLabel: 'الاسم الكامل',
+    contactEmailLabel: 'البريد الإلكتروني',
+    contactPhoneLabel: 'الهاتف',
+    contactCompanyLabel: 'الشركة',
+    contactJobLabel: 'المسمى الوظيفي',
+    saveContactBtn: 'حفظ جهة الاتصال',
+    deleteContactBtn: 'حذف',
+    groupMembersCountSuffix: 'أعضاء',
+    externalAllowedBadge: 'يسمح بالخارجي',
+    internalOnlyBadge: 'داخلي فقط',
+    stickyNotesHeading: 'الملاحظات السريعة',
+    addNoteBtn: 'إضافة ملاحظة',
+    noteTitlePlaceholder: 'عنوان الملاحظة',
+    noteContentPlaceholder: 'اكتب ملاحظة تشغيلية سريعة...',
+    deleteAction: 'حذف',
+
+    notificationsTitle: 'الإشعارات',
+    markAllReadBtn: 'تعيين الكل كمقروء',
+    noNotifications: 'لا توجد إشعارات غير مقروءة.',
+
+    delegatesAndAliasesTitle: 'تفويض الصندوق والأسماء المستعارة',
+    manageMailboxBtn: 'إدارة',
+    closePanelBtn: 'إغلاق',
+    delegatesLabel: 'المفوضون (وصول كامل / إرسال بالنيابة)',
+    addDelegatePlaceholder: 'delegate@domain.com',
+    aliasesLabel: 'عناوين SMTP المستعارة',
+    addAliasPlaceholder: 'alias@domain.com',
+    addBtn: 'إضافة',
+    distributionGroupsTitle: 'قوائم التوزيع والمجموعات',
+    createGroupTitle: 'إنشاء قائمة توزيع',
+    groupNameLabel: 'اسم القائمة',
+    groupMembersPlaceholder: 'عناوين الأعضاء مفصولة بفاصلة',
+    createGroupBtn: 'إنشاء القائمة',
+    addDomainTitle: 'تسجيل نطاق معتمد',
+    domainInputPlaceholder: 'sub.organization.com',
+    addDomainBtn: 'إضافة النطاق',
+    verifyDnsBtn: 'التحقق من DNS',
+    rotateDkimBtn: 'تدوير مفتاح DKIM',
+    dmarcPolicyLabel: 'سياسة DMARC',
+    tenantPolicyTitle: 'سياسة أمان المؤسسة وصلاحيات RBAC',
+    retentionDaysLabel: 'فترة الاحتفاظ (يوم)',
+    planLabel: 'خطة المؤسسة',
+    savePolicyBtn: 'تطبيق السياسة',
+    rbacTitle: 'التحكم بالوصول حسب الدور (RBAC)',
+    roleAdmin: 'مدير المؤسسة',
+    roleAuditor: 'مدقق أمان',
+    roleHelpdesk: 'دعم فني',
+    roleUser: 'مستخدم قياسي',
+    addMemberPlaceholder: 'member@domain.com',
+    allowExternalGroupLabel: 'السماح بالمرسلين الخارجيين',
+    groupDescriptionPlaceholder: 'وصف القائمة أو نطاق التوجيه',
+    rbacUserHeader: 'المستخدم',
+    rbacRoleHeader: 'الدور المعيّن',
+    thActions: 'الإجراءات',
+    planStandard: 'قياسي (STANDARD)',
+    planEnterprise: 'مؤسسي (ENTERPRISE)',
+    planSovereign: 'سيادي (SOVEREIGN)',
+    policyUpdatedNotice: 'تم حفظ سياسة المؤسسة',
+    dmarcNone: 'p=none (مراقبة)',
+    dmarcQuarantine: 'p=quarantine (حجر)',
+    dmarcReject: 'p=reject (رفض)',
   },
 };

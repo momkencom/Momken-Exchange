@@ -2,11 +2,18 @@ import type {
   AuditLogView,
   CalendarEventView,
   ContactView,
+  CustomFolderView,
+  DistributionGroupView,
   DomainRecordSummary,
   EmailMessageView,
+  EmailRuleView,
   MailDeliveryView,
+  MailboxPreferencesView,
   MailboxSummary,
+  NoteView,
+  NotificationView,
   OrganizationSummary,
+  RbacAssignmentView,
   TaskView,
   TransportRuleView,
 } from '../packages/types/src/index';
@@ -19,10 +26,17 @@ export interface ExchangeTenantDataset {
   organization: OrganizationSummary;
   domains: DomainRecordSummary[];
   mailboxes: MailboxSummary[];
+  customFolders: CustomFolderView[];
+  mailboxRules: EmailRuleView[];
+  mailboxPreferences: MailboxPreferencesView[];
+  distributionGroups: DistributionGroupView[];
   messages: EmailMessageView[];
   events: CalendarEventView[];
   contacts: ContactView[];
   tasks: TaskView[];
+  notes: NoteView[];
+  rbacAssignments: RbacAssignmentView[];
+  notifications: NotificationView[];
   transportRules: TransportRuleView[];
   ruleDescriptors: TransportRuleDescriptor[];
   deliveries: MailDeliveryView[];
@@ -127,6 +141,72 @@ function createInitialStore(): Record<string, ExchangeTenantDataset> {
           litigationHold: false,
           delegates: ['nadia.khoury@meridian-aero.com'],
           aliases: [],
+        },
+      ],
+      customFolders: [
+        {
+          id: 'fld_m_audits',
+          organizationId: 'org_meridian',
+          mailboxId: 'mbx_nadia',
+          name: 'Compliance Audits',
+        },
+        {
+          id: 'fld_m_vendors',
+          organizationId: 'org_meridian',
+          mailboxId: 'mbx_nadia',
+          name: 'Partner Relays',
+        },
+      ],
+      mailboxRules: [
+        {
+          id: 'mrule_m1',
+          organizationId: 'org_meridian',
+          mailboxId: 'mbx_nadia',
+          name: 'Tag Orbital Avionics mail as External Partner',
+          isEnabled: true,
+          matchFromContains: 'orbital-avionics.com',
+          addCategory: 'External Partner',
+          markAsRead: false,
+        },
+      ],
+      mailboxPreferences: [
+        {
+          mailboxId: 'mbx_nadia',
+          organizationId: 'org_meridian',
+          signatureText: 'Nadia Khoury\nPrincipal Messaging Architect · Meridian Aerospace',
+          autoAppendSignature: true,
+          oofEnabled: false,
+          oofSubject: 'Out of Office: Messaging Operations Coverage',
+          oofMessage: 'Thank you for your message. For urgent SMTP or DMARC escalations, please contact security@meridian-aero.com.',
+        },
+        {
+          mailboxId: 'mbx_elena',
+          organizationId: 'org_meridian',
+          signatureText: 'Elena Rostova\nDirector of Flight Telemetry · Meridian Aerospace',
+          autoAppendSignature: true,
+          oofEnabled: false,
+          oofSubject: 'Automatic Reply',
+          oofMessage: 'I am currently away from flight telemetry operations and will respond shortly.',
+        },
+      ],
+      distributionGroups: [
+        {
+          id: 'grp_m1',
+          organizationId: 'org_meridian',
+          displayName: 'Messaging & Telemetry Leads',
+          emailAddress: 'telemetry-leads@meridian-aero.com',
+          description: 'Core architecture and flight telemetry distribution list',
+          members: ['nadia.khoury@meridian-aero.com', 'elena.rostova@meridian-aero.com', 'tariq.mansour@meridian-aero.com'],
+          allowExternalSenders: false,
+        },
+        {
+          id: 'grp_m2',
+          organizationId: 'org_meridian',
+          displayName: 'Incident Response Advisory',
+          emailAddress: 'ir-advisory@meridian-aero.com',
+          description: 'Cross-functional security & messaging escalation list',
+          members: ['security@meridian-aero.com', 'nadia.khoury@meridian-aero.com'],
+          allowExternalSenders: true,
         },
       ],
       messages: [
@@ -313,6 +393,70 @@ function createInitialStore(): Record<string, ExchangeTenantDataset> {
           spamScore: 9.4,
           receivedAt: '2026-12-04T09:05:00.000Z',
         },
+        {
+          id: 'msg_m6',
+          organizationId: 'org_meridian',
+          mailboxId: 'mbx_nadia',
+          folder: 'INBOX',
+          threadId: 'thr_101',
+          internetMessageId: '<propulsion-audit-02@meridian-aero.com>',
+          inReplyTo: '<propulsion-audit-01@meridian-aero.com>',
+          direction: 'INTERNAL',
+          fromAddress: 'tariq.mansour@meridian-aero.com',
+          fromName: 'Tariq Mansour',
+          to: [{ address: 'nadia.khoury@meridian-aero.com', name: 'Nadia Khoury' }],
+          cc: [{ address: 'elena.rostova@meridian-aero.com', name: 'Elena Rostova' }],
+          subject: 'Re: Q4 Propulsion Telemetry & DMARC Cutover Window',
+          snippet:
+            'Confirmed from SOC side: selector vg2026 validation passes across all European telemetry relays.',
+          bodyText:
+            'Nadia & Elena,\n\nConfirmed from the SOC side: selector vg2026 validation passes 100% across all European telemetry relays. Ready for Saturday 02:00 UTC cutover.\n\nTariq',
+          bodyHtml:
+            '<p>Nadia & Elena,</p><p>Confirmed from the SOC side: selector <code>vg2026</code> validation passes 100% across all European telemetry relays. Ready for Saturday 02:00 UTC cutover.</p><p>Tariq</p>',
+          importance: 'HIGH',
+          isRead: true,
+          isFlagged: false,
+          categories: ['Infrastructure', 'Security'],
+          hasAttachments: false,
+          attachments: [],
+          spfResult: 'pass',
+          dkimResult: 'pass',
+          dmarcResult: 'pass',
+          spamScore: 0.1,
+          receivedAt: '2026-12-05T15:42:00.000Z',
+        },
+        {
+          id: 'msg_m7',
+          organizationId: 'org_meridian',
+          mailboxId: 'mbx_nadia',
+          folder: 'DRAFTS',
+          threadId: 'thr_106',
+          internetMessageId: '<draft-q1-dr@meridian-aero.com>',
+          direction: 'OUTBOUND',
+          fromAddress: 'nadia.khoury@meridian-aero.com',
+          fromName: 'Nadia Khoury',
+          to: [{ address: 'telemetry-leads@meridian-aero.com', name: 'Messaging & Telemetry Leads' }],
+          cc: [],
+          bcc: [{ address: 'security@meridian-aero.com', name: 'SOC & Threat Response' }],
+          subject: 'Draft: Q1 Sovereign Failover Exercise Schedule',
+          snippet:
+            'Draft checklist for dual-region Postfix/BullMQ queue failover verification and room reservations.',
+          bodyText:
+            'Team,\n\nPlease review our proposed Q1 failover drill dates and confirm standby roster coverage.',
+          bodyHtml:
+            '<p>Team,</p><p>Please review our proposed Q1 failover drill dates and confirm standby roster coverage.</p>',
+          importance: 'NORMAL',
+          isRead: true,
+          isFlagged: false,
+          categories: ['Infrastructure'],
+          hasAttachments: false,
+          attachments: [],
+          spfResult: 'pass',
+          dkimResult: 'pass',
+          dmarcResult: 'pass',
+          spamScore: 0.0,
+          receivedAt: '2026-12-05T12:10:00.000Z',
+        },
       ],
       events: [
         {
@@ -426,6 +570,72 @@ function createInitialStore(): Record<string, ExchangeTenantDataset> {
           dueDate: '2026-12-05',
           assigneeEmail: 'nadia.khoury@meridian-aero.com',
           listName: 'Security Compliance',
+        },
+      ],
+      notes: [
+        {
+          id: 'note_m1',
+          organizationId: 'org_meridian',
+          title: 'DMARC p=reject Cutover Checklist',
+          content: 'Verify vg2026 TTL <= 300s before Saturday 02:00 UTC relay restart.',
+          color: 'BLUE',
+          updatedAt: '2026-12-05T14:00:00.000Z',
+        },
+        {
+          id: 'note_m2',
+          organizationId: 'org_meridian',
+          title: 'Partner TLS 1.3 Cipher Suite',
+          content: 'Orbital Avionics connector requires TLS_AES_256_GCM_SHA384.',
+          color: 'YELLOW',
+          updatedAt: '2026-12-05T11:30:00.000Z',
+        },
+      ],
+      rbacAssignments: [
+        {
+          id: 'rbac_m1',
+          organizationId: 'org_meridian',
+          userEmail: 'nadia.khoury@meridian-aero.com',
+          displayName: 'Nadia Khoury',
+          role: 'ORG_ADMIN',
+          assignedAt: '2026-01-15T09:00:00.000Z',
+        },
+        {
+          id: 'rbac_m2',
+          organizationId: 'org_meridian',
+          userEmail: 'tariq.mansour@meridian-aero.com',
+          displayName: 'Tariq Mansour',
+          role: 'SECURITY_AUDITOR',
+          assignedAt: '2026-02-01T10:00:00.000Z',
+        },
+        {
+          id: 'rbac_m3',
+          organizationId: 'org_meridian',
+          userEmail: 'elena.rostova@meridian-aero.com',
+          displayName: 'Elena Rostova',
+          role: 'USER',
+          assignedAt: '2026-02-10T11:00:00.000Z',
+        },
+      ],
+      notifications: [
+        {
+          id: 'ntf_m1',
+          organizationId: 'org_meridian',
+          audience: 'USER',
+          category: 'MAIL',
+          title: 'New high-importance thread message',
+          body: 'Tariq Mansour replied to Q4 Propulsion Telemetry & DMARC Cutover Window.',
+          isRead: false,
+          createdAt: '2026-12-05T15:42:00.000Z',
+        },
+        {
+          id: 'ntf_m2',
+          organizationId: 'org_meridian',
+          audience: 'ADMIN',
+          category: 'SECURITY',
+          title: 'Quarantined malicious attachment',
+          body: 'Blocked invoice_viewer.ps1 (DMARC fail) routed to JUNK.',
+          isRead: false,
+          createdAt: '2026-12-04T09:05:00.000Z',
         },
       ],
       transportRules: [
@@ -592,6 +802,37 @@ function createInitialStore(): Record<string, ExchangeTenantDataset> {
           aliases: ['trials@nordicbio.eu'],
         },
       ],
+      customFolders: [
+        {
+          id: 'fld_n_gdpr',
+          organizationId: 'org_nordic',
+          mailboxId: 'mbx_henrik',
+          name: 'EMA Filings',
+        },
+      ],
+      mailboxRules: [],
+      mailboxPreferences: [
+        {
+          mailboxId: 'mbx_henrik',
+          organizationId: 'org_nordic',
+          signatureText: 'Henrik Lindqvist\nVP of Infrastructure · Nordic BioLabs',
+          autoAppendSignature: true,
+          oofEnabled: false,
+          oofSubject: 'Out of Office',
+          oofMessage: 'Contact clinical-ops@nordicbio.eu for urgent EU clinical messaging support.',
+        },
+      ],
+      distributionGroups: [
+        {
+          id: 'grp_n1',
+          organizationId: 'org_nordic',
+          displayName: 'Nordic Compliance Committee',
+          emailAddress: 'compliance@nordicbio.eu',
+          description: 'GDPR & EMA regulatory messaging group',
+          members: ['henrik.lindqvist@nordicbio.eu', 'astrid.solberg@nordicbio.eu'],
+          allowExternalSenders: false,
+        },
+      ],
       messages: [
         {
           id: 'msg_n1',
@@ -683,6 +924,46 @@ function createInitialStore(): Record<string, ExchangeTenantDataset> {
           dueDate: '2026-12-08',
           assigneeEmail: 'henrik.lindqvist@nordicbio.eu',
           listName: 'Regulatory',
+        },
+      ],
+      notes: [
+        {
+          id: 'note_n1',
+          organizationId: 'org_nordic',
+          title: 'GDPR Sovereign S3 Residency',
+          content: 'All attachments encrypted with EU-North-1 KMS keys.',
+          color: 'GREEN',
+          updatedAt: '2026-12-05T10:15:00.000Z',
+        },
+      ],
+      rbacAssignments: [
+        {
+          id: 'rbac_n1',
+          organizationId: 'org_nordic',
+          userEmail: 'henrik.lindqvist@nordicbio.eu',
+          displayName: 'Henrik Lindqvist',
+          role: 'ORG_ADMIN',
+          assignedAt: '2026-01-20T09:00:00.000Z',
+        },
+        {
+          id: 'rbac_n2',
+          organizationId: 'org_nordic',
+          userEmail: 'astrid.solberg@nordicbio.eu',
+          displayName: 'Astrid Solberg',
+          role: 'SECURITY_AUDITOR',
+          assignedAt: '2026-01-22T09:00:00.000Z',
+        },
+      ],
+      notifications: [
+        {
+          id: 'ntf_n1',
+          organizationId: 'org_nordic',
+          audience: 'ALL',
+          category: 'ADMIN',
+          title: 'SPF hard-fail policy verified',
+          body: 'nordicbio.eu SPF -all policy enforced across outbound relays.',
+          isRead: false,
+          createdAt: '2026-12-05T08:40:00.000Z',
         },
       ],
       transportRules: [

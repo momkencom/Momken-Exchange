@@ -1,14 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  checkCalendarFreeBusyConflicts,
   computeThreadKey,
+  evaluateMailboxInboxRules,
   evaluateSmtpAuthentication,
   evaluateTransportRules,
+  expandDistributionGroups,
+  filterMessagesAdvanced,
+  generateIcsEvent,
   isDangerousAttachment,
   normalizeSubjectForThreading,
   resolveTenantRecipients,
   type TenantDomainLookupEntry,
 } from './index';
+import type {
+  CalendarEventView,
+  DistributionGroupView,
+  EmailMessageView,
+  EmailRuleView,
+} from '../../types/src/index';
 
 const directory: TenantDomainLookupEntry[] = [
   {
@@ -108,4 +119,182 @@ test('evaluateTransportRules applies external tag and quarantine actions in prio
   assert.equal(outcome.subject, '[EXTERNAL] Vendor Invoice');
   assert.equal(outcome.targetFolder, 'INBOX');
   assert.deepEqual(outcome.appliedRuleNames, ['Tag External Mail']);
+});
+
+test('expandDistributionGroups resolves group addresses into deduplicated member lists', () => {
+  const groups: DistributionGroupView[] = [
+    {
+      id: 'grp_1',
+      organizationId: 'org_meridian',
+      displayName: 'Engineering Leads',
+      emailAddress: 'eng-leads@meridian-aero.com',
+      members: ['nadia.khoury@meridian-aero.com', 'elena.rostova@meridian-aero.com'],
+      allowExternalSenders: false,
+    },
+  ];
+  const expanded = expandDistributionGroups({
+    recipients: ['eng-leads@meridian-aero.com', 'nadia.khoury@meridian-aero.com', 'tariq.mansour@meridian-aero.com'],
+    groups,
+  });
+  assert.deepEqual(expanded.matchedGroups, ['Engineering Leads']);
+  assert.deepEqual(expanded.expandedAddresses, [
+    'nadia.khoury@meridian-aero.com',
+    'elena.rostova@meridian-aero.com',
+    'tariq.mansour@meridian-aero.com',
+  ]);
+});
+
+test('evaluateMailboxInboxRules routes matching mail into custom folders without overriding JUNK', () => {
+  const rules: EmailRuleView[] = [
+    {
+      id: 'pr1',
+      organizationId: 'org_meridian',
+      mailboxId: 'mbx_nadia',
+      name: 'File DMARC Reports',
+      isEnabled: true,
+      matchSubjectContains: 'dmarc',
+      moveToCustomFolder: 'Compliance Audits',
+      addCategory: 'Compliance',
+      markAsRead: false,
+    },
+  ];
+  const matched = evaluateMailboxInboxRules({
+    mailboxId: 'mbx_nadia',
+    senderAddress: 'elena.rostova@meridian-aero.com',
+    subject: 'DMARC Weekly Audit',
+    currentFolder: 'INBOX',
+    rules,
+  });
+  assert.equal(matched.targetFolder, 'CUSTOM');
+  assert.equal(matched.customFolderName, 'Compliance Audits');
+  assert.deepEqual(matched.categoriesToAdd, ['Compliance']);
+
+  const quarantined = evaluateMailboxInboxRules({
+    mailboxId: 'mbx_nadia',
+    senderAddress: 'spoof@bad.test',
+    subject: 'DMARC spoof',
+    currentFolder: 'JUNK',
+    rules,
+  });
+  assert.equal(quarantined.targetFolder, 'JUNK');
+});
+
+test('checkCalendarFreeBusyConflicts detects overlapping busy meetings and ignores declined or FREE slots', () => {
+  const events: CalendarEventView[] = [
+    {
+      id: 'evt_1',
+      organizationId: 'org_meridian',
+      title: 'Telemetry Sync',
+      location: 'Boardroom Alpha',
+      startAt: '2026-12-07T09:30:00.000Z',
+      endAt: '2026-12-07T10:30:00.000Z',
+      organizerEmail: 'nadia.khoury@meridian-aero.com',
+      showAs: 'BUSY',
+      attendees: [
+        { email: 'nadia.khoury@meridian-aero.com', displayName: 'Nadia', responseStatus: 'ACCEPTED' },
+        { email: 'boardroom-alpha@meridian-aero.com', displayName: 'Boardroom', isResource: true, responseStatus: 'ACCEPTED' },
+      ],
+    },
+    {
+      id: 'evt_2',
+      organizationId: 'org_meridian',
+      title: 'Optional FYI',
+      location: 'Online',
+      startAt: '2026-12-07T11:00:00.000Z',
+      endAt: '2026-12-07T12:00:00.000Z',
+      organizerEmail: 'nadia.khoury@meridian-aero.com',
+      showAs: 'FREE',
+      attendees: [{ email: 'nadia.khoury@meridian-aero.com', displayName: 'Nadia', responseStatus: 'ACCEPTED' }],
+    },
+  ];
+
+  const conflicts = checkCalendarFreeBusyConflicts({
+    startAt: '2026-12-07T10:00:00.000Z',
+    endAt: '2026-12-07T10:45:00.000Z',
+    attendeeEmails: ['nadia.khoury@meridian-aero.com'],
+    roomAddress: 'boardroom-alpha@meridian-aero.com',
+    existingEvents: events,
+  });
+  assert.equal(conflicts.length, 2);
+
+  const nonOverlapping = checkCalendarFreeBusyConflicts({
+    startAt: '2026-12-07T11:00:00.000Z',
+    endAt: '2026-12-07T12:00:00.000Z',
+    attendeeEmails: ['nadia.khoury@meridian-aero.com'],
+    existingEvents: events,
+  });
+  assert.equal(nonOverlapping.length, 0);
+});
+
+test('generateIcsEvent outputs valid RFC 5545 VCALENDAR with recurrence rule when present', () => {
+  const ics = generateIcsEvent({
+    id: 'evt_cal1',
+    organizationId: 'org_meridian',
+    title: 'Weekly Security Review',
+    location: 'Room Alpha',
+    startAt: '2026-12-07T09:30:00.000Z',
+    endAt: '2026-12-07T10:30:00.000Z',
+    organizerEmail: 'nadia.khoury@meridian-aero.com',
+    showAs: 'BUSY',
+    recurrence: 'WEEKLY',
+    attendees: [{ email: 'elena.rostova@meridian-aero.com', displayName: 'Elena Rostova', responseStatus: 'ACCEPTED' }],
+  });
+  assert.match(ics, /BEGIN:VCALENDAR/);
+  assert.match(ics, /DTSTART:20261207T093000Z/);
+  assert.match(ics, /RRULE:FREQ=WEEKLY;COUNT=10/);
+  assert.match(ics, /ATTENDEE;CN=Elena Rostova:mailto:elena\.rostova@meridian-aero\.com/);
+});
+
+test('filterMessagesAdvanced filters by custom folder, attachments, importance, and category', () => {
+  const sampleMsgs: EmailMessageView[] = [
+    {
+      id: 'm1',
+      organizationId: 'org_meridian',
+      mailboxId: 'mbx_nadia',
+      folder: 'CUSTOM',
+      customFolderName: 'Compliance Audits',
+      threadId: 't1',
+      internetMessageId: '<1@m>',
+      direction: 'INTERNAL',
+      fromAddress: 'elena@m',
+      fromName: 'Elena',
+      to: [],
+      cc: [],
+      subject: 'Audit Bundle',
+      snippet: 'Attached',
+      bodyText: 'Attached',
+      bodyHtml: '<p>Attached</p>',
+      importance: 'HIGH',
+      isRead: false,
+      isFlagged: true,
+      categories: ['Compliance'],
+      hasAttachments: true,
+      attachments: [],
+      spfResult: 'pass',
+      dkimResult: 'pass',
+      dmarcResult: 'pass',
+      spamScore: 0,
+      receivedAt: '2026-12-05T10:00:00.000Z',
+    },
+  ];
+  assert.equal(
+    filterMessagesAdvanced(sampleMsgs, {
+      folder: 'CUSTOM',
+      customFolderName: 'Compliance Audits',
+      mailboxId: 'ALL',
+      listFilter: 'UNREAD',
+      hasAttachmentsOnly: true,
+      importance: 'HIGH',
+      category: 'Compliance',
+    }).length,
+    1
+  );
+  assert.equal(
+    filterMessagesAdvanced(sampleMsgs, {
+      folder: 'INBOX',
+      mailboxId: 'ALL',
+      listFilter: 'ALL',
+    }).length,
+    0
+  );
 });

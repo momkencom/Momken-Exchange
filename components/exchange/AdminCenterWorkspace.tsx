@@ -1,13 +1,29 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Database, Globe, Layers, Lock, Mail, Plus, Shield } from 'lucide-react';
+import {
+  Check,
+  Database,
+  Globe,
+  KeyRound,
+  Layers,
+  Lock,
+  Mail,
+  Plus,
+  Shield,
+  Users,
+  X,
+} from 'lucide-react';
 import type {
   AuditLogView,
+  DistributionGroupView,
   DomainRecordSummary,
   MailboxSummary,
   NestDomainModuleSpec,
   OrganizationSummary,
+  RbacAssignmentView,
+  RbacRole,
+  TenantPlan,
   TransportRuleView,
 } from '@/packages/types/src/index';
 import { formatUtcFullDateTime } from '@/lib/date-format';
@@ -18,6 +34,8 @@ interface AdminCenterWorkspaceProps {
   organization: OrganizationSummary;
   domains: DomainRecordSummary[];
   mailboxes: MailboxSummary[];
+  distributionGroups: DistributionGroupView[];
+  rbacAssignments: RbacAssignmentView[];
   transportRules: TransportRuleView[];
   auditLogs: AuditLogView[];
   domainBoundaries: NestDomainModuleSpec[];
@@ -34,6 +52,8 @@ export function AdminCenterWorkspace({
   organization,
   domains,
   mailboxes,
+  distributionGroups,
+  rbacAssignments,
   transportRules,
   auditLogs,
   domainBoundaries,
@@ -49,12 +69,45 @@ export function AdminCenterWorkspace({
     setInternalTab(next);
     onTabChange?.(next);
   };
+
+  // Provision mailbox state
   const [displayName, setDisplayName] = useState('');
   const [localPart, setLocalPart] = useState('');
   const [domainName, setDomainName] = useState(domains[0]?.domainName ?? organization.primaryDomain);
   const [mailboxType, setMailboxType] = useState<'USER' | 'SHARED' | 'ROOM' | 'EQUIPMENT'>('SHARED');
   const [adminError, setAdminError] = useState<string | null>(null);
 
+  // Delegation & Aliases panel state
+  const [managedMailboxId, setManagedMailboxId] = useState<string | null>(null);
+  const [delegateInput, setDelegateInput] = useState('');
+  const [aliasInput, setAliasInput] = useState('');
+  const [mailboxActionError, setMailboxActionError] = useState<string | null>(null);
+
+  // Distribution group creation & membership state
+  const [groupDisplayName, setGroupDisplayName] = useState('');
+  const [groupLocalPart, setGroupLocalPart] = useState('');
+  const [groupDomainName, setGroupDomainName] = useState(
+    domains[0]?.domainName ?? organization.primaryDomain
+  );
+  const [groupDescription, setGroupDescription] = useState('');
+  const [groupMembersInput, setGroupMembersInput] = useState('');
+  const [groupAllowExternal, setGroupAllowExternal] = useState(false);
+  const [groupError, setGroupError] = useState<string | null>(null);
+  const [newMemberByGroup, setNewMemberByGroup] = useState<Record<string, string>>({});
+
+  // Domain registration state
+  const [newDomainInput, setNewDomainInput] = useState('');
+  const [domainError, setDomainError] = useState<string | null>(null);
+
+  // Tenant Policy draft state
+  const [policyDraft, setPolicyDraft] = useState<{
+    enforceMfa?: boolean;
+    retentionDays?: string;
+    plan?: TenantPlan;
+  }>({});
+  const [policySavedNotice, setPolicySavedNotice] = useState(false);
+
+  // Transport rule state
   const [ruleName, setRuleName] = useState('');
   const [ruleDirection, setRuleDirection] = useState<'INBOUND' | 'OUTBOUND' | 'ALL'>('INBOUND');
   const [ruleCondition, setRuleCondition] = useState('');
@@ -64,6 +117,12 @@ export function AdminCenterWorkspace({
     100,
     Math.round((organization.storageUsedMb / organization.storageQuotaMb) * 100)
   );
+
+  const effectiveEnforceMfa = policyDraft.enforceMfa ?? organization.enforceMfa;
+  const effectiveRetentionDays = policyDraft.retentionDays ?? String(organization.retentionDays);
+  const effectivePlan = policyDraft.plan ?? organization.plan;
+
+  const managedMailbox = mailboxes.find((m) => m.id === managedMailboxId) ?? null;
 
   const translateMailboxType = (type: MailboxSummary['type']) => {
     if (type === 'USER') return t.mailboxTypeUser;
@@ -76,6 +135,43 @@ export function AdminCenterWorkspace({
     if (dir === 'INBOUND') return t.ruleDirectionInbound;
     if (dir === 'OUTBOUND') return t.ruleDirectionOutbound;
     return t.ruleDirectionAll;
+  };
+
+  const handleSaveOrgPolicy = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPolicySavedNotice(false);
+    const parsedRetention = Number.parseInt(effectiveRetentionDays, 10);
+    const res = await fetch('/api/exchange/admin', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        organizationId: organization.id,
+        kind: 'ORG_POLICY',
+        targetId: organization.id,
+        enforceMfa: effectiveEnforceMfa,
+        retentionDays: Number.isFinite(parsedRetention) ? parsedRetention : organization.retentionDays,
+        plan: effectivePlan,
+      }),
+    });
+    if (res.ok) {
+      setPolicyDraft({});
+      setPolicySavedNotice(true);
+      await onRefreshWorkspace();
+    }
+  };
+
+  const handleUpdateRbacRole = async (assignmentId: string, role: RbacRole) => {
+    await fetch('/api/exchange/admin', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        organizationId: organization.id,
+        kind: 'RBAC_ASSIGN',
+        targetId: assignmentId,
+        role,
+      }),
+    });
+    await onRefreshWorkspace();
   };
 
   const handleProvisionMailbox = async (e: React.FormEvent) => {
@@ -115,6 +211,147 @@ export function AdminCenterWorkspace({
       }),
     });
     await onRefreshWorkspace();
+  };
+
+  const handleMailboxDelegateOrAlias = async (
+    kind:
+      | 'MAILBOX_ADD_DELEGATE'
+      | 'MAILBOX_REMOVE_DELEGATE'
+      | 'MAILBOX_ADD_ALIAS'
+      | 'MAILBOX_REMOVE_ALIAS',
+    mailboxId: string,
+    value: string
+  ) => {
+    setMailboxActionError(null);
+    const trimmed = value.trim();
+    if (!trimmed) return;
+    const res = await fetch('/api/exchange/admin', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        organizationId: organization.id,
+        kind,
+        targetId: mailboxId,
+        value: trimmed,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setMailboxActionError(data.error ?? t.errSendFailed);
+      return;
+    }
+    if (kind === 'MAILBOX_ADD_DELEGATE') setDelegateInput('');
+    if (kind === 'MAILBOX_ADD_ALIAS') setAliasInput('');
+    await onRefreshWorkspace();
+  };
+
+  const handleCreateDistributionGroup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setGroupError(null);
+    const members = groupMembersInput
+      .split(/[,;\n]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    const res = await fetch('/api/exchange/admin', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        kind: 'DISTRIBUTION_GROUP',
+        organizationId: organization.id,
+        displayName: groupDisplayName,
+        localPart: groupLocalPart,
+        domainName: groupDomainName,
+        description: groupDescription.trim() || undefined,
+        members,
+        allowExternalSenders: groupAllowExternal,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setGroupError(data.error ?? t.errSendFailed);
+      return;
+    }
+    setGroupDisplayName('');
+    setGroupLocalPart('');
+    setGroupDescription('');
+    setGroupMembersInput('');
+    setGroupAllowExternal(false);
+    await onRefreshWorkspace();
+  };
+
+  const handleGroupMemberChange = async (
+    kind: 'GROUP_ADD_MEMBER' | 'GROUP_REMOVE_MEMBER',
+    groupId: string,
+    email: string
+  ) => {
+    setGroupError(null);
+    const trimmed = email.trim();
+    if (!trimmed) return;
+    const res = await fetch('/api/exchange/admin', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        organizationId: organization.id,
+        kind,
+        targetId: groupId,
+        value: trimmed,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setGroupError(data.error ?? t.errSendFailed);
+      return;
+    }
+    if (kind === 'GROUP_ADD_MEMBER') {
+      setNewMemberByGroup((prev) => ({ ...prev, [groupId]: '' }));
+    }
+    await onRefreshWorkspace();
+  };
+
+  const handleAddDomain = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setDomainError(null);
+    const res = await fetch('/api/exchange/admin', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        kind: 'DOMAIN',
+        organizationId: organization.id,
+        domainName: newDomainInput,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setDomainError(data.error ?? t.errSendFailed);
+      return;
+    }
+    setNewDomainInput('');
+    await onRefreshWorkspace();
+  };
+
+  const handleDomainAction = async (
+    kind: 'DOMAIN_VERIFY' | 'DOMAIN_ROTATE_DKIM' | 'DOMAIN_SET_DMARC',
+    domainId: string,
+    value?: string
+  ) => {
+    await fetch('/api/exchange/admin', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        organizationId: organization.id,
+        kind,
+        targetId: domainId,
+        value,
+      }),
+    });
+    await onRefreshWorkspace();
+  };
+
+  const extractDmarcMode = (policy: string): 'none' | 'quarantine' | 'reject' => {
+    if (policy.includes('p=reject')) return 'reject';
+    if (policy.includes('p=quarantine')) return 'quarantine';
+    return 'none';
   };
 
   const handleToggleRule = async (ruleId: string) => {
@@ -203,117 +440,204 @@ export function AdminCenterWorkspace({
       )}
 
       {tab === 'OVERVIEW' && (
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4">
-          <div className="border border-[#e0e0e0] dark:border-[#2e2e2e] rounded-xl lg:rounded-lg bg-white dark:bg-[#1f1f1f] p-4 shadow-2xs">
-            <p className="text-xs text-[#616161] dark:text-[#adadad]">{t.kpiActiveMailboxes}</p>
-            <p className="text-2xl font-semibold font-mono tabular-nums text-[#242424] dark:text-white mt-1">
-              {organization.mailboxCount}
-            </p>
-            <p className="text-xs text-[#616161] dark:text-[#adadad] mt-1">
-              {organization.userCount} {t.kpiLicensedUsers}
-            </p>
+        <div className="flex flex-col gap-5">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4">
+            <div className="border border-[#e0e0e0] dark:border-[#2e2e2e] rounded-xl lg:rounded-lg bg-white dark:bg-[#1f1f1f] p-4 shadow-2xs">
+              <p className="text-xs text-[#616161] dark:text-[#adadad]">{t.kpiActiveMailboxes}</p>
+              <p className="text-2xl font-semibold font-mono tabular-nums text-[#242424] dark:text-white mt-1">
+                {organization.mailboxCount}
+              </p>
+              <p className="text-xs text-[#616161] dark:text-[#adadad] mt-1">
+                {organization.userCount} {t.kpiLicensedUsers}
+              </p>
+            </div>
+            <div className="border border-[#e0e0e0] dark:border-[#2e2e2e] rounded-xl lg:rounded-lg bg-white dark:bg-[#1f1f1f] p-4 shadow-2xs">
+              <p className="text-xs text-[#616161] dark:text-[#adadad]">{t.kpiStorageUtilization}</p>
+              <p className="text-2xl font-semibold font-mono tabular-nums text-[#242424] dark:text-white mt-1">
+                {storagePercent}%
+              </p>
+              <p className="text-xs tabular-nums text-[#616161] dark:text-[#adadad] mt-1">
+                {(organization.storageUsedMb / 1024).toFixed(1)} {t.unitGb} /{' '}
+                {(organization.storageQuotaMb / 1024).toFixed(0)} {t.unitGb}
+              </p>
+            </div>
+            <div className="border border-[#e0e0e0] dark:border-[#2e2e2e] rounded-xl lg:rounded-lg bg-white dark:bg-[#1f1f1f] p-4 shadow-2xs">
+              <p className="text-xs text-[#616161] dark:text-[#adadad]">{t.kpiVerifiedDomains}</p>
+              <p className="text-2xl font-semibold font-mono tabular-nums text-[#242424] dark:text-white mt-1">
+                {domains.filter((d) => d.status === 'VERIFIED').length}
+              </p>
+              <p className="text-xs font-medium text-[#107c10] dark:text-emerald-400 mt-1">
+                {t.kpiAuthRecordsActive}
+              </p>
+            </div>
+            <div className="border border-[#e0e0e0] dark:border-[#2e2e2e] rounded-xl lg:rounded-lg bg-white dark:bg-[#1f1f1f] p-4 shadow-2xs">
+              <p className="text-xs text-[#616161] dark:text-[#adadad]">{t.kpiComplianceRetention}</p>
+              <p className="text-2xl font-semibold text-[#242424] dark:text-white mt-1 flex items-baseline gap-1.5">
+                <span className="font-mono tabular-nums">{organization.retentionDays}</span>
+                <span className="text-sm font-medium text-[#616161] dark:text-[#adadad]">
+                  {t.daysSuffix}
+                </span>
+              </p>
+              <p className="text-xs text-[#616161] dark:text-[#adadad] mt-1">
+                {t.mfaEnforcedLabel}: {organization.enforceMfa ? t.mfaYes : t.mfaOptional}
+              </p>
+            </div>
           </div>
-          <div className="border border-[#e0e0e0] dark:border-[#2e2e2e] rounded-xl lg:rounded-lg bg-white dark:bg-[#1f1f1f] p-4 shadow-2xs">
-            <p className="text-xs text-[#616161] dark:text-[#adadad]">{t.kpiStorageUtilization}</p>
-            <p className="text-2xl font-semibold font-mono tabular-nums text-[#242424] dark:text-white mt-1">
-              {storagePercent}%
-            </p>
-            <p className="text-xs tabular-nums text-[#616161] dark:text-[#adadad] mt-1">
-              {(organization.storageUsedMb / 1024).toFixed(1)} {t.unitGb} /{' '}
-              {(organization.storageQuotaMb / 1024).toFixed(0)} {t.unitGb}
-            </p>
-          </div>
-          <div className="border border-[#e0e0e0] dark:border-[#2e2e2e] rounded-xl lg:rounded-lg bg-white dark:bg-[#1f1f1f] p-4 shadow-2xs">
-            <p className="text-xs text-[#616161] dark:text-[#adadad]">{t.kpiVerifiedDomains}</p>
-            <p className="text-2xl font-semibold font-mono tabular-nums text-[#242424] dark:text-white mt-1">
-              {domains.length}
-            </p>
-            <p className="text-xs font-medium text-[#107c10] dark:text-emerald-400 mt-1">
-              {t.kpiAuthRecordsActive}
-            </p>
-          </div>
-          <div className="border border-[#e0e0e0] dark:border-[#2e2e2e] rounded-xl lg:rounded-lg bg-white dark:bg-[#1f1f1f] p-4 shadow-2xs">
-            <p className="text-xs text-[#616161] dark:text-[#adadad]">{t.kpiComplianceRetention}</p>
-            <p className="text-2xl font-semibold text-[#242424] dark:text-white mt-1 flex items-baseline gap-1.5">
-              <span className="font-mono tabular-nums">{organization.retentionDays}</span>
-              <span className="text-sm font-medium text-[#616161] dark:text-[#adadad]">{t.daysSuffix}</span>
-            </p>
-            <p className="text-xs text-[#616161] dark:text-[#adadad] mt-1">
-              {t.mfaEnforcedLabel}: {organization.enforceMfa ? t.mfaYes : t.mfaOptional}
-            </p>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            {/* Tenant Security & Retention Policy */}
+            <div className="lg:col-span-5 border border-[#e0e0e0] dark:border-[#2e2e2e] rounded-xl lg:rounded-lg bg-white dark:bg-[#1f1f1f] p-4 md:p-5 shadow-2xs h-fit">
+              <h3 className="text-sm font-semibold text-[#242424] dark:text-white mb-3 flex items-center gap-2">
+                <Shield className="w-4 h-4 text-[#0f6cbd] dark:text-[#479ef5]" />
+                <span>{t.tenantPolicyTitle}</span>
+              </h3>
+
+              <form onSubmit={handleSaveOrgPolicy} className="flex flex-col gap-3">
+                <label className="flex items-center justify-between gap-3 p-2.5 rounded-lg border border-[#e0e0e0] dark:border-[#2e2e2e] bg-[#fafafa] dark:bg-[#141414] cursor-pointer">
+                  <span className="text-xs font-medium text-[#242424] dark:text-[#e0e0e0]">
+                    {t.mfaEnforcedLabel}
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={effectiveEnforceMfa}
+                    onChange={(e) => {
+                      setPolicySavedNotice(false);
+                      setPolicyDraft((prev) => ({ ...prev, enforceMfa: e.target.checked }));
+                    }}
+                    className="w-4 h-4 accent-[#0f6cbd]"
+                  />
+                </label>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <label className="flex flex-col gap-1 text-xs font-medium text-[#424242] dark:text-[#d6d6d6]">
+                    <span>{t.retentionDaysLabel}</span>
+                    <input
+                      type="number"
+                      min={30}
+                      max={36500}
+                      dir="ltr"
+                      value={effectiveRetentionDays}
+                      onChange={(e) => {
+                        setPolicySavedNotice(false);
+                        setPolicyDraft((prev) => ({ ...prev, retentionDays: e.target.value }));
+                      }}
+                      className="min-h-[44px] lg:min-h-[36px] px-3 py-1.5 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-xs font-mono"
+                    />
+                  </label>
+
+                  <label className="flex flex-col gap-1 text-xs font-medium text-[#424242] dark:text-[#d6d6d6]">
+                    <span>{t.planLabel}</span>
+                    <select
+                      value={effectivePlan}
+                      onChange={(e) => {
+                        setPolicySavedNotice(false);
+                        setPolicyDraft((prev) => ({ ...prev, plan: e.target.value as TenantPlan }));
+                      }}
+                      className="min-h-[44px] lg:min-h-[36px] px-2.5 py-1.5 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-xs"
+                    >
+                      <option value="STANDARD">{t.planStandard}</option>
+                      <option value="ENTERPRISE">{t.planEnterprise}</option>
+                      <option value="SOVEREIGN">{t.planSovereign}</option>
+                    </select>
+                  </label>
+                </div>
+
+                <div className="flex items-center justify-between gap-3 pt-1">
+                  <button
+                    type="submit"
+                    className="min-h-[40px] lg:min-h-[34px] px-4 py-1.5 rounded-md bg-[#0f6cbd] hover:bg-[#115ea3] dark:bg-[#479ef5] dark:text-[#0b141f] dark:hover:bg-[#62abf5] text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    <span>{t.savePolicyBtn}</span>
+                  </button>
+                  {policySavedNotice && (
+                    <span className="text-xs font-medium text-[#107c10] dark:text-emerald-400">
+                      {t.policyUpdatedNotice}
+                    </span>
+                  )}
+                </div>
+              </form>
+            </div>
+
+            {/* RBAC Role Assignments */}
+            <div className="lg:col-span-7 border border-[#e0e0e0] dark:border-[#2e2e2e] rounded-xl lg:rounded-lg bg-white dark:bg-[#1f1f1f] p-4 md:p-5 shadow-2xs">
+              <h3 className="text-sm font-semibold text-[#242424] dark:text-white mb-3 flex items-center gap-2">
+                <Lock className="w-4 h-4 text-[#0f6cbd] dark:text-[#479ef5]" />
+                <span>{t.rbacTitle}</span>
+              </h3>
+
+              <div className="divide-y divide-[#ededed] dark:divide-[#292929]">
+                {rbacAssignments.map((assignment) => (
+                  <div
+                    key={assignment.id}
+                    className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-[#242424] dark:text-white truncate">
+                        {assignment.displayName}
+                      </p>
+                      <p
+                        dir="ltr"
+                        className="text-xs font-mono text-[#616161] dark:text-[#adadad] truncate text-start"
+                      >
+                        {assignment.userEmail}
+                      </p>
+                    </div>
+                    <select
+                      aria-label={`${t.rbacRoleHeader} — ${assignment.displayName}`}
+                      value={assignment.role}
+                      onChange={(e) =>
+                        handleUpdateRbacRole(assignment.id, e.target.value as RbacRole)
+                      }
+                      className="min-h-[40px] lg:min-h-[34px] px-2.5 py-1.5 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-xs font-medium shrink-0"
+                    >
+                      <option value="ORG_ADMIN">{t.roleAdmin}</option>
+                      <option value="SECURITY_AUDITOR">{t.roleAuditor}</option>
+                      <option value="HELPDESK">{t.roleHelpdesk}</option>
+                      <option value="USER">{t.roleUser}</option>
+                    </select>
+                  </div>
+                ))}
+              </div>
+            </div>
           </div>
         </div>
       )}
 
       {tab === 'MAILBOXES' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          <div className="lg:col-span-8 border border-[#e0e0e0] dark:border-[#2e2e2e] rounded-xl lg:rounded-lg bg-white dark:bg-[#1f1f1f] p-4 md:p-5 shadow-2xs">
-            <h3 className="text-sm font-semibold text-[#242424] dark:text-white mb-3 flex items-center gap-2">
-              <Mail className="w-4 h-4 text-[#0f6cbd] dark:text-[#479ef5]" />
-              <span>{t.orgMailboxesTitle}</span>
-            </h3>
+        <div className="flex flex-col gap-5">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            <div className="lg:col-span-8 flex flex-col gap-5">
+              <div className="border border-[#e0e0e0] dark:border-[#2e2e2e] rounded-xl lg:rounded-lg bg-white dark:bg-[#1f1f1f] p-4 md:p-5 shadow-2xs">
+                <h3 className="text-sm font-semibold text-[#242424] dark:text-white mb-3 flex items-center gap-2">
+                  <Mail className="w-4 h-4 text-[#0f6cbd] dark:text-[#479ef5]" />
+                  <span>{t.orgMailboxesTitle}</span>
+                </h3>
 
-            {/* Mobile Card List */}
-            <div className="md:hidden divide-y divide-[#ededed] dark:divide-[#292929]">
-              {mailboxes.map((m) => (
-                <div key={m.id} className="py-3 flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="text-sm font-medium text-[#242424] dark:text-white truncate">
-                      {m.displayName}
-                    </p>
-                    <p dir="ltr" className="text-xs font-mono text-[#616161] dark:text-[#adadad] truncate text-start">
-                      {m.primaryAddress}
-                    </p>
-                    <p className="text-xs tabular-nums text-[#616161] dark:text-[#adadad] mt-0.5">
-                      {translateMailboxType(m.type)} · {(m.usedMb / 1024).toFixed(1)} {t.unitGb} /{' '}
-                      {(m.quotaMb / 1024).toFixed(0)} {t.unitGb}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleToggleHold(m.id)}
-                    className={`min-h-[44px] px-3 py-2 rounded-lg text-xs font-semibold border shrink-0 ${
-                      m.litigationHold
-                        ? 'border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300'
-                        : 'border-[#d1d1d1] dark:border-[#3d3d3d] text-[#424242] dark:text-[#d6d6d6]'
-                    }`}
-                  >
-                    {m.litigationHold ? t.holdActive : t.enableHold}
-                  </button>
-                </div>
-              ))}
-            </div>
-
-            {/* Desktop Table */}
-            <div className="hidden md:block overflow-x-auto">
-              <table className="w-full text-start border-collapse text-sm">
-                <thead>
-                  <tr className="border-b border-[#e0e0e0] dark:border-[#2e2e2e] text-xs text-[#616161] dark:text-[#adadad]">
-                    <th className="py-2 pe-3 text-start">{t.thMailbox}</th>
-                    <th className="py-2 pe-3 text-start">{t.thType}</th>
-                    <th className="py-2 pe-3 text-start">{t.thUsedQuota}</th>
-                    <th className="py-2 text-end">{t.thLitigationHold}</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#ededed] dark:divide-[#292929]">
+                {/* Mobile Card List */}
+                <div className="md:hidden divide-y divide-[#ededed] dark:divide-[#292929]">
                   {mailboxes.map((m) => (
-                    <tr key={m.id} className="hover:bg-[#f5f5f5] dark:hover:bg-[#262626]">
-                      <td className="py-2.5 pe-3">
-                        <p className="font-medium text-[#242424] dark:text-white">{m.displayName}</p>
-                        <p dir="ltr" className="text-xs font-mono text-[#616161] dark:text-[#adadad] text-start">
+                    <div key={m.id} className="py-3 flex flex-col gap-2.5">
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-[#242424] dark:text-white truncate">
+                          {m.displayName}
+                        </p>
+                        <p
+                          dir="ltr"
+                          className="text-xs font-mono text-[#616161] dark:text-[#adadad] truncate text-start"
+                        >
                           {m.primaryAddress}
                         </p>
-                      </td>
-                      <td className="py-2.5 pe-3 text-xs">{translateMailboxType(m.type)}</td>
-                      <td className="py-2.5 pe-3 text-xs tabular-nums">
-                        {(m.usedMb / 1024).toFixed(1)} {t.unitGb} / {(m.quotaMb / 1024).toFixed(0)}{' '}
-                        {t.unitGb}
-                      </td>
-                      <td className="py-2.5 text-end">
+                        <p className="text-xs tabular-nums text-[#616161] dark:text-[#adadad] mt-0.5">
+                          {translateMailboxType(m.type)} · {(m.usedMb / 1024).toFixed(1)} {t.unitGb}{' '}
+                          / {(m.quotaMb / 1024).toFixed(0)} {t.unitGb}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
                         <button
                           type="button"
                           onClick={() => handleToggleHold(m.id)}
-                          className={`px-2.5 py-1 rounded-md text-xs font-medium border ${
+                          className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-semibold border flex-1 ${
                             m.litigationHold
                               ? 'border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300'
                               : 'border-[#d1d1d1] dark:border-[#3d3d3d] text-[#424242] dark:text-[#d6d6d6]'
@@ -321,128 +645,620 @@ export function AdminCenterWorkspace({
                         >
                           {m.litigationHold ? t.holdActive : t.enableHold}
                         </button>
-                      </td>
-                    </tr>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setManagedMailboxId((prev) => (prev === m.id ? null : m.id))
+                          }
+                          className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-semibold border ${
+                            managedMailboxId === m.id
+                              ? 'border-[#0f6cbd] bg-[#ebf3fc] dark:bg-[#132b45] text-[#0f6cbd] dark:text-[#62abf5]'
+                              : 'border-[#d1d1d1] dark:border-[#3d3d3d] text-[#424242] dark:text-[#d6d6d6]'
+                          }`}
+                        >
+                          {t.manageMailboxBtn}
+                        </button>
+                      </div>
+                    </div>
                   ))}
-                </tbody>
-              </table>
+                </div>
+
+                {/* Desktop Table */}
+                <div className="hidden md:block overflow-x-auto">
+                  <table className="w-full text-start border-collapse text-sm">
+                    <thead>
+                      <tr className="border-b border-[#e0e0e0] dark:border-[#2e2e2e] text-xs text-[#616161] dark:text-[#adadad]">
+                        <th className="py-2 pe-3 text-start">{t.thMailbox}</th>
+                        <th className="py-2 pe-3 text-start">{t.thType}</th>
+                        <th className="py-2 pe-3 text-start">{t.thUsedQuota}</th>
+                        <th className="py-2 text-end">{t.thActions}</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#ededed] dark:divide-[#292929]">
+                      {mailboxes.map((m) => (
+                        <tr key={m.id} className="hover:bg-[#f5f5f5] dark:hover:bg-[#262626]">
+                          <td className="py-2.5 pe-3">
+                            <p className="font-medium text-[#242424] dark:text-white">
+                              {m.displayName}
+                            </p>
+                            <p
+                              dir="ltr"
+                              className="text-xs font-mono text-[#616161] dark:text-[#adadad] text-start"
+                            >
+                              {m.primaryAddress}
+                            </p>
+                          </td>
+                          <td className="py-2.5 pe-3 text-xs">{translateMailboxType(m.type)}</td>
+                          <td className="py-2.5 pe-3 text-xs tabular-nums">
+                            {(m.usedMb / 1024).toFixed(1)} {t.unitGb} /{' '}
+                            {(m.quotaMb / 1024).toFixed(0)} {t.unitGb}
+                          </td>
+                          <td className="py-2.5 text-end">
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => handleToggleHold(m.id)}
+                                className={`px-2.5 py-1 rounded-md text-xs font-medium border ${
+                                  m.litigationHold
+                                    ? 'border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300'
+                                    : 'border-[#d1d1d1] dark:border-[#3d3d3d] text-[#424242] dark:text-[#d6d6d6]'
+                                }`}
+                              >
+                                {m.litigationHold ? t.holdActive : t.enableHold}
+                              </button>
+                              <button
+                                type="button"
+                                aria-label={`${t.manageMailboxBtn} ${m.displayName}`}
+                                onClick={() =>
+                                  setManagedMailboxId((prev) => (prev === m.id ? null : m.id))
+                                }
+                                className={`px-2.5 py-1 rounded-md text-xs font-medium border ${
+                                  managedMailboxId === m.id
+                                    ? 'border-[#0f6cbd] bg-[#ebf3fc] dark:bg-[#132b45] text-[#0f6cbd] dark:text-[#62abf5]'
+                                    : 'border-[#d1d1d1] dark:border-[#3d3d3d] text-[#424242] dark:text-[#d6d6d6]'
+                                }`}
+                              >
+                                {t.manageMailboxBtn}
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* Selected Mailbox Delegation & SMTP Aliases Drawer */}
+              {managedMailbox && (
+                <div className="border border-[#0f6cbd]/40 dark:border-[#479ef5]/40 rounded-xl lg:rounded-lg bg-white dark:bg-[#1f1f1f] p-4 md:p-5 shadow-2xs flex flex-col gap-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <h4 className="text-sm font-semibold text-[#242424] dark:text-white">
+                        {t.delegatesAndAliasesTitle} · {managedMailbox.displayName}
+                      </h4>
+                      <p dir="ltr" className="text-xs font-mono text-[#616161] dark:text-[#adadad] text-start">
+                        {managedMailbox.primaryAddress}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setManagedMailboxId(null)}
+                      className="min-h-[34px] px-2.5 py-1 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] text-xs font-medium text-[#424242] dark:text-[#d6d6d6] inline-flex items-center gap-1"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                      <span>{t.closePanelBtn}</span>
+                    </button>
+                  </div>
+
+                  {mailboxActionError && (
+                    <p className="text-xs text-[#c50f1f] dark:text-rose-300">
+                      {mailboxActionError}
+                    </p>
+                  )}
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {/* Delegates */}
+                    <div className="flex flex-col gap-2 p-3 rounded-lg bg-[#fafafa] dark:bg-[#141414] border border-[#e0e0e0] dark:border-[#2e2e2e]">
+                      <p className="text-xs font-semibold text-[#242424] dark:text-white">
+                        {t.delegatesLabel}
+                      </p>
+                      <div className="flex flex-wrap gap-1.5 min-h-[24px]">
+                        {managedMailbox.delegates.map((del) => (
+                          <span
+                            key={del}
+                            dir="ltr"
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white dark:bg-[#242424] border border-[#d1d1d1] dark:border-[#3d3d3d] text-xs font-mono"
+                          >
+                            <span>{del}</span>
+                            <button
+                              type="button"
+                              aria-label={`${t.deleteAction} ${del}`}
+                              onClick={() =>
+                                handleMailboxDelegateOrAlias(
+                                  'MAILBOX_REMOVE_DELEGATE',
+                                  managedMailbox.id,
+                                  del
+                                )
+                              }
+                              className="text-[#616161] hover:text-[#c50f1f] dark:hover:text-rose-400"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          handleMailboxDelegateOrAlias(
+                            'MAILBOX_ADD_DELEGATE',
+                            managedMailbox.id,
+                            delegateInput
+                          );
+                        }}
+                        className="flex items-center gap-2 pt-1"
+                      >
+                        <input
+                          type="email"
+                          dir="ltr"
+                          value={delegateInput}
+                          onChange={(e) => setDelegateInput(e.target.value)}
+                          placeholder={t.addDelegatePlaceholder}
+                          className="flex-1 min-w-0 min-h-[36px] px-2.5 py-1 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-white dark:bg-[#1f1f1f] text-xs font-mono"
+                        />
+                        <button
+                          type="submit"
+                          className="min-h-[36px] px-3 py-1 rounded-md bg-[#0f6cbd] hover:bg-[#115ea3] text-white text-xs font-semibold shrink-0"
+                        >
+                          {t.addBtn}
+                        </button>
+                      </form>
+                    </div>
+
+                    {/* SMTP Proxy Aliases */}
+                    <div className="flex flex-col gap-2 p-3 rounded-lg bg-[#fafafa] dark:bg-[#141414] border border-[#e0e0e0] dark:border-[#2e2e2e]">
+                      <p className="text-xs font-semibold text-[#242424] dark:text-white">
+                        {t.aliasesLabel}
+                      </p>
+                      <div className="flex flex-wrap gap-1.5 min-h-[24px]">
+                        {managedMailbox.aliases.map((alias) => (
+                          <span
+                            key={alias}
+                            dir="ltr"
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white dark:bg-[#242424] border border-[#d1d1d1] dark:border-[#3d3d3d] text-xs font-mono"
+                          >
+                            <span>{alias}</span>
+                            <button
+                              type="button"
+                              aria-label={`${t.deleteAction} ${alias}`}
+                              onClick={() =>
+                                handleMailboxDelegateOrAlias(
+                                  'MAILBOX_REMOVE_ALIAS',
+                                  managedMailbox.id,
+                                  alias
+                                )
+                              }
+                              className="text-[#616161] hover:text-[#c50f1f] dark:hover:text-rose-400"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          handleMailboxDelegateOrAlias(
+                            'MAILBOX_ADD_ALIAS',
+                            managedMailbox.id,
+                            aliasInput
+                          );
+                        }}
+                        className="flex items-center gap-2 pt-1"
+                      >
+                        <input
+                          type="email"
+                          dir="ltr"
+                          value={aliasInput}
+                          onChange={(e) => setAliasInput(e.target.value)}
+                          placeholder={t.addAliasPlaceholder}
+                          className="flex-1 min-w-0 min-h-[36px] px-2.5 py-1 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-white dark:bg-[#1f1f1f] text-xs font-mono"
+                        />
+                        <button
+                          type="submit"
+                          className="min-h-[36px] px-3 py-1 rounded-md bg-[#0f6cbd] hover:bg-[#115ea3] text-white text-xs font-semibold shrink-0"
+                        >
+                          {t.addBtn}
+                        </button>
+                      </form>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="lg:col-span-4 border border-[#e0e0e0] dark:border-[#2e2e2e] rounded-xl lg:rounded-lg bg-white dark:bg-[#1f1f1f] p-4 md:p-5 h-fit shadow-2xs">
+              <h3 className="text-sm font-semibold text-[#242424] dark:text-white mb-3">
+                {t.provisionMailboxTitle}
+              </h3>
+              {adminError && (
+                <p className="mb-3 text-xs text-[#c50f1f] dark:text-rose-300">{adminError}</p>
+              )}
+              <form onSubmit={handleProvisionMailbox} className="flex flex-col gap-3">
+                <label className="flex flex-col gap-1 text-xs font-medium text-[#424242] dark:text-[#d6d6d6]">
+                  <span>{t.displayNameLabel}</span>
+                  <input
+                    type="text"
+                    required
+                    value={displayName}
+                    onChange={(e) => setDisplayName(e.target.value)}
+                    placeholder={t.displayNamePlaceholder}
+                    className="min-h-[44px] lg:min-h-[38px] px-3 py-2 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-sm"
+                  />
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="flex flex-col gap-1 text-xs font-medium text-[#424242] dark:text-[#d6d6d6]">
+                    <span>{t.localPartLabel}</span>
+                    <input
+                      type="text"
+                      dir="ltr"
+                      required
+                      value={localPart}
+                      onChange={(e) => setLocalPart(e.target.value)}
+                      placeholder="readiness"
+                      className="min-h-[44px] lg:min-h-[36px] px-3 py-2 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-xs font-mono"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1 text-xs font-medium text-[#424242] dark:text-[#d6d6d6]">
+                    <span>{t.domainLabel}</span>
+                    <select
+                      dir="ltr"
+                      value={domainName}
+                      onChange={(e) => setDomainName(e.target.value)}
+                      className="min-h-[44px] lg:min-h-[36px] px-2 py-2 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-xs font-mono"
+                    >
+                      {domains.map((d) => (
+                        <option key={d.id} value={d.domainName}>
+                          @{d.domainName}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+                <label className="flex flex-col gap-1 text-xs font-medium text-[#424242] dark:text-[#d6d6d6]">
+                  <span>{t.mailboxTypeLabel}</span>
+                  <select
+                    value={mailboxType}
+                    onChange={(e) =>
+                      setMailboxType(e.target.value as 'USER' | 'SHARED' | 'ROOM' | 'EQUIPMENT')
+                    }
+                    className="min-h-[44px] lg:min-h-[38px] px-3 py-2 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-sm"
+                  >
+                    <option value="USER">{t.mailboxTypeUser}</option>
+                    <option value="SHARED">{t.mailboxTypeShared}</option>
+                    <option value="ROOM">{t.mailboxTypeRoom}</option>
+                    <option value="EQUIPMENT">{t.mailboxTypeEquipment}</option>
+                  </select>
+                </label>
+                <button
+                  type="submit"
+                  className="min-h-[44px] lg:min-h-[36px] py-2 px-4 rounded-md bg-[#0f6cbd] hover:bg-[#115ea3] dark:bg-[#479ef5] dark:text-[#0b141f] dark:hover:bg-[#62abf5] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{t.createMailboxButton}</span>
+                </button>
+              </form>
             </div>
           </div>
 
-          <div className="lg:col-span-4 border border-[#e0e0e0] dark:border-[#2e2e2e] rounded-xl lg:rounded-lg bg-white dark:bg-[#1f1f1f] p-4 md:p-5 h-fit shadow-2xs">
-            <h3 className="text-sm font-semibold text-[#242424] dark:text-white mb-3">
-              {t.provisionMailboxTitle}
-            </h3>
-            {adminError && (
-              <p className="mb-3 text-xs text-[#c50f1f] dark:text-rose-300">{adminError}</p>
-            )}
-            <form onSubmit={handleProvisionMailbox} className="flex flex-col gap-3">
-              <label className="flex flex-col gap-1 text-xs font-medium text-[#424242] dark:text-[#d6d6d6]">
-                <span>{t.displayNameLabel}</span>
-                <input
-                  type="text"
-                  required
-                  value={displayName}
-                  onChange={(e) => setDisplayName(e.target.value)}
-                  placeholder={t.displayNamePlaceholder}
-                  className="min-h-[44px] lg:min-h-[38px] px-3 py-2 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-sm"
-                />
-              </label>
-              <div className="grid grid-cols-2 gap-2">
+          {/* Distribution Lists & Group Mailboxes */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            <div className="lg:col-span-8 border border-[#e0e0e0] dark:border-[#2e2e2e] rounded-xl lg:rounded-lg bg-white dark:bg-[#1f1f1f] p-4 md:p-5 shadow-2xs">
+              <h3 className="text-sm font-semibold text-[#242424] dark:text-white mb-3 flex items-center gap-2">
+                <Users className="w-4 h-4 text-[#0f6cbd] dark:text-[#479ef5]" />
+                <span>{t.distributionGroupsTitle}</span>
+              </h3>
+
+              <div className="divide-y divide-[#ededed] dark:divide-[#292929]">
+                {distributionGroups.map((grp) => (
+                  <div key={grp.id} className="py-3.5 flex flex-col gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-sm font-semibold text-[#242424] dark:text-white">
+                          {grp.displayName}
+                        </p>
+                        <p dir="ltr" className="text-xs font-mono text-[#616161] dark:text-[#adadad] text-start">
+                          {grp.emailAddress}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2 text-xs">
+                        <span className="px-2 py-0.5 rounded bg-[#f5f5f5] dark:bg-[#2a2a2a] text-[#424242] dark:text-[#d6d6d6] font-medium">
+                          {grp.allowExternalSenders ? t.externalAllowedBadge : t.internalOnlyBadge}
+                        </span>
+                        <span className="tabular-nums text-[#616161] dark:text-[#adadad]">
+                          {grp.members.length} {t.groupMembersCountSuffix}
+                        </span>
+                      </div>
+                    </div>
+
+                    {grp.description && (
+                      <p dir="auto" className="text-xs text-[#616161] dark:text-[#adadad]">
+                        {grp.description}
+                      </p>
+                    )}
+
+                    <div className="flex flex-wrap gap-1.5">
+                      {grp.members.map((member) => (
+                        <span
+                          key={member}
+                          dir="ltr"
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#fafafa] dark:bg-[#141414] border border-[#e0e0e0] dark:border-[#2e2e2e] text-xs font-mono"
+                        >
+                          <span>{member}</span>
+                          <button
+                            type="button"
+                            aria-label={`${t.deleteAction} ${member} ${grp.displayName}`}
+                            onClick={() =>
+                              handleGroupMemberChange('GROUP_REMOVE_MEMBER', grp.id, member)
+                            }
+                            className="text-[#616161] hover:text-[#c50f1f] dark:hover:text-rose-400"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        handleGroupMemberChange(
+                          'GROUP_ADD_MEMBER',
+                          grp.id,
+                          newMemberByGroup[grp.id] ?? ''
+                        );
+                      }}
+                      className="flex items-center gap-2 pt-1 max-w-md"
+                    >
+                      <input
+                        type="email"
+                        dir="ltr"
+                        aria-label={`${t.addMemberPlaceholder} — ${grp.displayName}`}
+                        value={newMemberByGroup[grp.id] ?? ''}
+                        onChange={(e) =>
+                          setNewMemberByGroup((prev) => ({ ...prev, [grp.id]: e.target.value }))
+                        }
+                        placeholder={t.addMemberPlaceholder}
+                        className="flex-1 min-w-0 min-h-[34px] px-2.5 py-1 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-xs font-mono"
+                      />
+                      <button
+                        type="submit"
+                        className="min-h-[34px] px-3 py-1 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2a2a] text-xs font-semibold shrink-0"
+                      >
+                        {t.addBtn}
+                      </button>
+                    </form>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="lg:col-span-4 border border-[#e0e0e0] dark:border-[#2e2e2e] rounded-xl lg:rounded-lg bg-white dark:bg-[#1f1f1f] p-4 md:p-5 h-fit shadow-2xs">
+              <h3 className="text-sm font-semibold text-[#242424] dark:text-white mb-3">
+                {t.createGroupTitle}
+              </h3>
+              {groupError && (
+                <p className="mb-3 text-xs text-[#c50f1f] dark:text-rose-300">{groupError}</p>
+              )}
+              <form onSubmit={handleCreateDistributionGroup} className="flex flex-col gap-3">
                 <label className="flex flex-col gap-1 text-xs font-medium text-[#424242] dark:text-[#d6d6d6]">
-                  <span>{t.localPartLabel}</span>
+                  <span>{t.groupNameLabel}</span>
                   <input
                     type="text"
-                    dir="ltr"
                     required
-                    value={localPart}
-                    onChange={(e) => setLocalPart(e.target.value)}
-                    placeholder="readiness"
-                    className="min-h-[44px] lg:min-h-[36px] px-3 py-2 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-xs font-mono"
+                    value={groupDisplayName}
+                    onChange={(e) => setGroupDisplayName(e.target.value)}
+                    placeholder="Flight Operations Advisory"
+                    className="min-h-[40px] lg:min-h-[36px] px-3 py-1.5 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-xs"
                   />
                 </label>
-                <label className="flex flex-col gap-1 text-xs font-medium text-[#424242] dark:text-[#d6d6d6]">
-                  <span>{t.domainLabel}</span>
-                  <select
-                    dir="ltr"
-                    value={domainName}
-                    onChange={(e) => setDomainName(e.target.value)}
-                    className="min-h-[44px] lg:min-h-[36px] px-2 py-2 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-xs font-mono"
-                  >
-                    {domains.map((d) => (
-                      <option key={d.id} value={d.domainName}>
-                        @{d.domainName}
-                      </option>
-                    ))}
-                  </select>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="flex flex-col gap-1 text-xs font-medium text-[#424242] dark:text-[#d6d6d6]">
+                    <span>{t.localPartLabel}</span>
+                    <input
+                      type="text"
+                      dir="ltr"
+                      required
+                      value={groupLocalPart}
+                      onChange={(e) => setGroupLocalPart(e.target.value)}
+                      placeholder="flight-ops"
+                      className="min-h-[40px] lg:min-h-[36px] px-2.5 py-1.5 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-xs font-mono"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1 text-xs font-medium text-[#424242] dark:text-[#d6d6d6]">
+                    <span>{t.domainLabel}</span>
+                    <select
+                      dir="ltr"
+                      value={groupDomainName}
+                      onChange={(e) => setGroupDomainName(e.target.value)}
+                      className="min-h-[40px] lg:min-h-[36px] px-2 py-1.5 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-xs font-mono"
+                    >
+                      {domains.map((d) => (
+                        <option key={d.id} value={d.domainName}>
+                          @{d.domainName}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+
+                <input
+                  type="text"
+                  value={groupDescription}
+                  onChange={(e) => setGroupDescription(e.target.value)}
+                  placeholder={t.groupDescriptionPlaceholder}
+                  className="min-h-[38px] lg:min-h-[34px] px-3 py-1.5 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-xs"
+                />
+
+                <input
+                  type="text"
+                  dir="ltr"
+                  required
+                  value={groupMembersInput}
+                  onChange={(e) => setGroupMembersInput(e.target.value)}
+                  placeholder={t.groupMembersPlaceholder}
+                  className="min-h-[38px] lg:min-h-[34px] px-3 py-1.5 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-xs font-mono"
+                />
+
+                <label className="inline-flex items-center gap-2 text-xs text-[#424242] dark:text-[#d6d6d6] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={groupAllowExternal}
+                    onChange={(e) => setGroupAllowExternal(e.target.checked)}
+                    className="w-4 h-4 accent-[#0f6cbd]"
+                  />
+                  <span>{t.allowExternalGroupLabel}</span>
                 </label>
-              </div>
-              <label className="flex flex-col gap-1 text-xs font-medium text-[#424242] dark:text-[#d6d6d6]">
-                <span>{t.mailboxTypeLabel}</span>
-                <select
-                  value={mailboxType}
-                  onChange={(e) =>
-                    setMailboxType(e.target.value as 'USER' | 'SHARED' | 'ROOM' | 'EQUIPMENT')
-                  }
-                  className="min-h-[44px] lg:min-h-[38px] px-3 py-2 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-sm"
+
+                <button
+                  type="submit"
+                  className="min-h-[40px] lg:min-h-[36px] py-2 px-4 rounded-md bg-[#0f6cbd] hover:bg-[#115ea3] dark:bg-[#479ef5] dark:text-[#0b141f] dark:hover:bg-[#62abf5] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5"
                 >
-                  <option value="USER">{t.mailboxTypeUser}</option>
-                  <option value="SHARED">{t.mailboxTypeShared}</option>
-                  <option value="ROOM">{t.mailboxTypeRoom}</option>
-                  <option value="EQUIPMENT">{t.mailboxTypeEquipment}</option>
-                </select>
-              </label>
-              <button
-                type="submit"
-                className="min-h-[44px] lg:min-h-[36px] py-2 px-4 rounded-md bg-[#0f6cbd] hover:bg-[#115ea3] dark:bg-[#479ef5] dark:text-[#0b141f] dark:hover:bg-[#62abf5] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>{t.createMailboxButton}</span>
-              </button>
-            </form>
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{t.createGroupBtn}</span>
+                </button>
+              </form>
+            </div>
           </div>
         </div>
       )}
 
       {tab === 'DOMAINS' && (
-        <div className="border border-[#e0e0e0] dark:border-[#2e2e2e] rounded-xl lg:rounded-lg bg-white dark:bg-[#1f1f1f] p-4 md:p-5 flex flex-col gap-4 shadow-2xs">
-          <h3 className="text-sm font-semibold text-[#242424] dark:text-white flex items-center gap-2">
-            <Globe className="w-4 h-4 text-[#0f6cbd] dark:text-[#479ef5]" />
-            <span>{t.acceptedDomainsTitle}</span>
-          </h3>
-          <div className="divide-y divide-[#ededed] dark:divide-[#292929]">
-            {domains.map((dom) => (
-              <div key={dom.id} className="py-4 flex flex-col gap-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-sm font-semibold text-[#242424] dark:text-white inline-flex items-center gap-1.5">
-                    <span dir="ltr" className="font-mono">
-                      {dom.domainName}
-                    </span>
-                    {dom.isDefault && (
-                      <span className="text-xs font-medium text-[#0f6cbd] dark:text-[#62abf5]">
-                        · {t.primaryBadge}
+        <div className="flex flex-col gap-5">
+          <div className="border border-[#e0e0e0] dark:border-[#2e2e2e] rounded-xl lg:rounded-lg bg-white dark:bg-[#1f1f1f] p-4 md:p-5 flex flex-col gap-3 shadow-2xs">
+            <h3 className="text-sm font-semibold text-[#242424] dark:text-white flex items-center gap-2">
+              <Plus className="w-4 h-4 text-[#0f6cbd] dark:text-[#479ef5]" />
+              <span>{t.addDomainTitle}</span>
+            </h3>
+            {domainError && (
+              <p className="text-xs text-[#c50f1f] dark:text-rose-300">{domainError}</p>
+            )}
+            <form onSubmit={handleAddDomain} className="flex flex-col sm:flex-row gap-2.5">
+              <input
+                type="text"
+                dir="ltr"
+                required
+                value={newDomainInput}
+                onChange={(e) => setNewDomainInput(e.target.value)}
+                placeholder={t.domainInputPlaceholder}
+                className="flex-1 min-h-[44px] lg:min-h-[36px] px-3 py-1.5 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-xs font-mono"
+              />
+              <button
+                type="submit"
+                className="min-h-[44px] lg:min-h-[36px] px-4 py-1.5 rounded-md bg-[#0f6cbd] hover:bg-[#115ea3] dark:bg-[#479ef5] dark:text-[#0b141f] dark:hover:bg-[#62abf5] text-white text-xs font-semibold shrink-0"
+              >
+                {t.addDomainBtn}
+              </button>
+            </form>
+          </div>
+
+          <div className="border border-[#e0e0e0] dark:border-[#2e2e2e] rounded-xl lg:rounded-lg bg-white dark:bg-[#1f1f1f] p-4 md:p-5 flex flex-col gap-4 shadow-2xs">
+            <h3 className="text-sm font-semibold text-[#242424] dark:text-white flex items-center gap-2">
+              <Globe className="w-4 h-4 text-[#0f6cbd] dark:text-[#479ef5]" />
+              <span>{t.acceptedDomainsTitle}</span>
+            </h3>
+            <div className="divide-y divide-[#ededed] dark:divide-[#292929]">
+              {domains.map((dom) => (
+                <div key={dom.id} className="py-4 flex flex-col gap-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-sm font-semibold text-[#242424] dark:text-white inline-flex items-center gap-1.5">
+                      <span dir="ltr" className="font-mono">
+                        {dom.domainName}
                       </span>
+                      {dom.isDefault && (
+                        <span className="text-xs font-medium text-[#0f6cbd] dark:text-[#62abf5]">
+                          · {t.primaryBadge}
+                        </span>
+                      )}
+                    </span>
+                    <span
+                      className={`text-xs font-semibold ${
+                        dom.status === 'VERIFIED'
+                          ? 'text-[#107c10] dark:text-emerald-400'
+                          : 'text-amber-700 dark:text-amber-400'
+                      }`}
+                    >
+                      {dom.status === 'VERIFIED' ? t.domainVerified : t.domainPending}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs text-[#424242] dark:text-[#d6d6d6] bg-[#fafafa] dark:bg-[#141414] p-3 rounded-lg border border-[#e0e0e0] dark:border-[#2e2e2e] text-start">
+                    <div className="flex flex-wrap items-baseline gap-1.5">
+                      <span className="font-medium text-[#616161] dark:text-[#adadad]">
+                        MX ({t.mxPriorityLabel}):
+                      </span>
+                      <span dir="ltr" className="font-mono break-words">
+                        {dom.mxTarget}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-baseline gap-1.5">
+                      <span className="font-medium text-[#616161] dark:text-[#adadad]">
+                        {t.dkimSelectorLabel}:
+                      </span>
+                      <span dir="ltr" className="font-mono break-words">
+                        {dom.dkimSelector}._domainkey
+                      </span>
+                    </div>
+                    <div dir="ltr" className="md:col-span-2 font-mono break-words text-start">
+                      SPF TXT: {dom.spfRecord}
+                    </div>
+                    <div dir="ltr" className="md:col-span-2 font-mono break-words text-start">
+                      DMARC TXT: {dom.dmarcPolicy}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {dom.status !== 'VERIFIED' && (
+                      <button
+                        type="button"
+                        onClick={() => handleDomainAction('DOMAIN_VERIFY', dom.id)}
+                        className="min-h-[36px] px-3 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        <span>{t.verifyDnsBtn}</span>
+                      </button>
                     )}
-                  </span>
-                  <span className="text-xs font-semibold text-[#107c10] dark:text-emerald-400">
-                    {dom.status === 'VERIFIED' ? t.domainVerified : t.domainPending}
-                  </span>
-                </div>
-                <div
-                  dir="ltr"
-                  className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs font-mono text-[#424242] dark:text-[#d6d6d6] bg-[#fafafa] dark:bg-[#141414] p-3 rounded-lg border border-[#e0e0e0] dark:border-[#2e2e2e] break-all text-start"
-                >
-                  <div>
-                    MX: {dom.mxTarget} ({t.mxPriorityLabel})
+
+                    <button
+                      type="button"
+                      onClick={() => handleDomainAction('DOMAIN_ROTATE_DKIM', dom.id)}
+                      className="min-h-[36px] px-3 py-1 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2a2a] text-xs font-medium inline-flex items-center gap-1.5"
+                    >
+                      <KeyRound className="w-3.5 h-3.5 text-[#0f6cbd] dark:text-[#479ef5]" />
+                      <span>{t.rotateDkimBtn}</span>
+                    </button>
+
+                    <label className="inline-flex items-center gap-1.5 text-xs text-[#424242] dark:text-[#d6d6d6]">
+                      <span>{t.dmarcPolicyLabel}:</span>
+                      <select
+                        aria-label={`${t.dmarcPolicyLabel} — ${dom.domainName}`}
+                        value={extractDmarcMode(dom.dmarcPolicy)}
+                        onChange={(e) =>
+                          handleDomainAction('DOMAIN_SET_DMARC', dom.id, e.target.value)
+                        }
+                        className="min-h-[36px] px-2.5 py-1 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-xs"
+                      >
+                        <option value="none">{t.dmarcNone}</option>
+                        <option value="quarantine">{t.dmarcQuarantine}</option>
+                        <option value="reject">{t.dmarcReject}</option>
+                      </select>
+                    </label>
                   </div>
-                  <div>
-                    {t.dkimSelectorLabel}: {dom.dkimSelector}._domainkey
-                  </div>
-                  <div className="md:col-span-2">SPF TXT: {dom.spfRecord}</div>
-                  <div className="md:col-span-2">DMARC TXT: {dom.dmarcPolicy}</div>
                 </div>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
         </div>
       )}
@@ -548,10 +1364,18 @@ export function AdminCenterWorkspace({
                       {formatUtcFullDateTime(log.createdAt, locale)}
                     </span>
                   </div>
-                  <p dir="auto" className="text-[#424242] dark:text-[#d6d6d6] text-start">{log.details}</p>
+                  <p dir="auto" className="text-[#424242] dark:text-[#d6d6d6] text-start">
+                    {log.details}
+                  </p>
                   <p className="text-[11px] text-[#616161] dark:text-[#adadad]">
-                    {t.auditActorLabel}: <span dir="ltr" className="font-mono">{log.actorEmail}</span> · {t.auditIpLabel}:{' '}
-                    <span dir="ltr" className="font-mono">{log.ipAddress}</span>
+                    {t.auditActorLabel}:{' '}
+                    <span dir="ltr" className="font-mono">
+                      {log.actorEmail}
+                    </span>{' '}
+                    · {t.auditIpLabel}:{' '}
+                    <span dir="ltr" className="font-mono">
+                      {log.ipAddress}
+                    </span>
                   </p>
                 </div>
               ))}
@@ -598,17 +1422,24 @@ export function AdminCenterWorkspace({
             <div className="md:hidden divide-y divide-[#ededed] dark:divide-[#292929]">
               {domainBoundaries.map((mod) => (
                 <div key={mod.moduleName} className="py-3 flex flex-col gap-1">
-                  <p dir="ltr" className="text-xs font-mono font-semibold text-[#0f6cbd] dark:text-[#62abf5] text-start">
+                  <p
+                    dir="ltr"
+                    className="text-xs font-mono font-semibold text-[#0f6cbd] dark:text-[#62abf5] text-start"
+                  >
                     {mod.moduleName}
                   </p>
                   <p dir="ltr" className="text-xs text-[#242424] dark:text-[#e0e0e0] text-start">
                     {mod.domainBoundary}
                   </p>
-                  <p className="text-[11px] font-mono text-[#616161] dark:text-[#adadad]">
+                  <p className="text-[11px] text-[#616161] dark:text-[#adadad]">
                     {t.modelsPrefix}:{' '}
-                    <span dir="ltr">
-                      {mod.ownsModels.length > 0 ? mod.ownsModels.join(', ') : t.statelessAdapter}
-                    </span>
+                    {mod.ownsModels.length > 0 ? (
+                      <span dir="ltr" className="font-mono">
+                        {mod.ownsModels.join(', ')}
+                      </span>
+                    ) : (
+                      <span>{t.statelessAdapter}</span>
+                    )}
                   </p>
                   <p className="text-[11px] text-[#616161] dark:text-[#adadad]">
                     {t.isolationPrefix}: <span dir="ltr">{mod.tenantIsolationRule}</span>
@@ -631,14 +1462,26 @@ export function AdminCenterWorkspace({
                 <tbody className="divide-y divide-[#ededed] dark:divide-[#292929]">
                   {domainBoundaries.map((mod) => (
                     <tr key={mod.moduleName} className="hover:bg-[#f5f5f5] dark:hover:bg-[#262626]">
-                      <td dir="ltr" className="py-2.5 pe-4 font-mono font-semibold text-[#0f6cbd] dark:text-[#62abf5] whitespace-nowrap text-start">
+                      <td
+                        dir="ltr"
+                        className="py-2.5 pe-4 font-mono font-semibold text-[#0f6cbd] dark:text-[#62abf5] whitespace-nowrap text-start"
+                      >
                         {mod.moduleName}
                       </td>
-                      <td dir="ltr" className="py-2.5 pe-4 text-[#424242] dark:text-[#d6d6d6] text-start">
+                      <td
+                        dir="ltr"
+                        className="py-2.5 pe-4 text-[#424242] dark:text-[#d6d6d6] text-start"
+                      >
                         {mod.domainBoundary}
                       </td>
-                      <td dir="ltr" className="py-2.5 pe-4 font-mono text-[#616161] dark:text-[#adadad] text-start">
-                        {mod.ownsModels.length > 0 ? mod.ownsModels.join(', ') : t.statelessAdapter}
+                      <td className="py-2.5 pe-4 text-[#616161] dark:text-[#adadad] text-start">
+                        {mod.ownsModels.length > 0 ? (
+                          <span dir="ltr" className="font-mono">
+                            {mod.ownsModels.join(', ')}
+                          </span>
+                        ) : (
+                          <span>{t.statelessAdapter}</span>
+                        )}
                       </td>
                       <td dir="ltr" className="py-2.5 text-[#616161] dark:text-[#adadad] text-start">
                         {mod.tenantIsolationRule}

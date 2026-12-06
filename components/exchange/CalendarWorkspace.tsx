@@ -1,9 +1,28 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
-import { Calendar as CalendarIcon, Clock, MapPin, Plus, Users } from 'lucide-react';
-import type { CalendarEventView, MailboxSummary } from '@/packages/types/src/index';
+import {
+  AlertTriangle,
+  Calendar as CalendarIcon,
+  CheckCircle2,
+  Clock,
+  Download,
+  MapPin,
+  Plus,
+  Repeat,
+  Trash2,
+  Users,
+} from 'lucide-react';
+import type {
+  CalendarEventView,
+  MailboxSummary,
+  RecurrenceFrequency,
+} from '@/packages/types/src/index';
 import { buildUtcWorkWeek, formatUtcFullDateTime, formatUtcTime } from '@/lib/date-format';
+import {
+  checkCalendarFreeBusyConflicts,
+  generateIcsEvent,
+} from '@/packages/mail-core/src/client';
 import { UI_COPY, type Locale } from '@/lib/i18n';
 
 interface CalendarWorkspaceProps {
@@ -18,6 +37,8 @@ interface CalendarWorkspaceProps {
     roomAddress?: string;
     startAt: string;
     endAt: string;
+    showAs: CalendarEventView['showAs'];
+    recurrence: RecurrenceFrequency;
     attendeeEmails: string[];
   }) => Promise<void>;
   onRespondEvent: (
@@ -25,6 +46,7 @@ interface CalendarWorkspaceProps {
     attendeeEmail: string,
     responseStatus: 'ACCEPTED' | 'TENTATIVE' | 'DECLINED'
   ) => Promise<void>;
+  onCancelEvent: (eventId: string) => Promise<void>;
 }
 
 export function CalendarWorkspace({
@@ -34,6 +56,7 @@ export function CalendarWorkspace({
   mailboxes,
   onCreateEvent,
   onRespondEvent,
+  onCancelEvent,
 }: CalendarWorkspaceProps) {
   const t = UI_COPY[locale];
   const [viewMode, setViewMode] = useState<'WEEK' | 'AGENDA' | 'ROOMS'>('WEEK');
@@ -42,6 +65,8 @@ export function CalendarWorkspace({
   const [roomAddress, setRoomAddress] = useState('');
   const [startDate, setStartDate] = useState('2026-12-08T10:00');
   const [endDate, setEndDate] = useState('2026-12-08T11:00');
+  const [showAs, setShowAs] = useState<CalendarEventView['showAs']>('BUSY');
+  const [recurrence, setRecurrence] = useState<RecurrenceFrequency>('NONE');
   const [attendeesRaw, setAttendeesRaw] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -55,11 +80,43 @@ export function CalendarWorkspace({
     }));
   }, [events, locale]);
 
+  const liveConflicts = useMemo(() => {
+    const attendeeList = attendeesRaw
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (primaryUserEmail && !attendeeList.includes(primaryUserEmail)) {
+      attendeeList.push(primaryUserEmail);
+    }
+    const startIso = startDate ? `${startDate}:00.000Z` : '';
+    const endIso = endDate ? `${endDate}:00.000Z` : '';
+    return checkCalendarFreeBusyConflicts({
+      startAt: startIso,
+      endAt: endIso,
+      attendeeEmails: attendeeList,
+      roomAddress: roomAddress || undefined,
+      existingEvents: events,
+    });
+  }, [startDate, endDate, attendeesRaw, roomAddress, events, primaryUserEmail]);
+
   const translateAttendeeStatus = (status: string) => {
     if (status === 'ACCEPTED') return t.rsvpStatusAccepted;
     if (status === 'TENTATIVE') return t.rsvpStatusTentative;
     if (status === 'DECLINED') return t.rsvpStatusDeclined;
     return t.rsvpStatusPending;
+  };
+
+  const handleDownloadIcs = (evt: CalendarEventView) => {
+    const ics = generateIcsEvent(evt);
+    const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${evt.id}.ics`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
   };
 
   const handleCreate = async (e: React.FormEvent) => {
@@ -72,8 +129,10 @@ export function CalendarWorkspace({
         title: title.trim(),
         location: location.trim() || t.defaultEventLocation,
         roomAddress: roomAddress || undefined,
-        startAt: new Date(startDate).toISOString(),
-        endAt: new Date(endDate).toISOString(),
+        startAt: `${startDate}:00.000Z`,
+        endAt: `${endDate}:00.000Z`,
+        showAs,
+        recurrence,
         attendeeEmails: attendeesRaw
           .split(',')
           .map((s) => s.trim())
@@ -175,9 +234,17 @@ export function CalendarWorkspace({
                 <div key={evt.id} className="py-4 flex flex-col gap-2">
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div>
-                      <h3 className="text-sm font-semibold text-[#242424] dark:text-white">
-                        {evt.title}
-                      </h3>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 dir="auto" className="text-sm font-semibold text-[#242424] dark:text-white">
+                          {evt.title}
+                        </h3>
+                        {evt.recurrence && evt.recurrence !== 'NONE' && (
+                          <span className="inline-flex items-center gap-1 text-[11px] text-[#0f6cbd] dark:text-[#62abf5] font-medium">
+                            <Repeat className="w-3 h-3" />
+                            <span>{evt.recurrence}</span>
+                          </span>
+                        )}
+                      </div>
                       <div className="flex flex-wrap items-center gap-3 text-xs text-[#616161] dark:text-[#adadad] mt-1">
                         <span className="inline-flex items-center gap-1 tabular-nums">
                           <Clock className="w-3.5 h-3.5 text-[#0f6cbd] dark:text-[#479ef5]" />
@@ -191,14 +258,14 @@ export function CalendarWorkspace({
                       </div>
                     </div>
 
-                    {myAttendee && (
-                      <div className="flex items-center gap-1.5">
-                        {(['ACCEPTED', 'TENTATIVE', 'DECLINED'] as const).map((status) => (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {myAttendee &&
+                        (['ACCEPTED', 'TENTATIVE', 'DECLINED'] as const).map((status) => (
                           <button
                             key={status}
                             type="button"
                             onClick={() => onRespondEvent(evt.id, myAttendee.email, status)}
-                            className={`min-h-[36px] lg:min-h-0 px-2.5 py-1 rounded-md text-[11px] font-semibold border transition-colors ${
+                            className={`min-h-[34px] lg:min-h-0 px-2.5 py-1 rounded-md text-[11px] font-semibold border transition-colors ${
                               myAttendee.responseStatus === status
                                 ? 'bg-[#0f6cbd] border-[#0f6cbd] text-white dark:bg-[#479ef5] dark:border-[#479ef5] dark:text-[#0b141f]'
                                 : 'border-[#d1d1d1] dark:border-[#3d3d3d] text-[#424242] dark:text-[#d6d6d6] hover:bg-[#f0f0f0] dark:hover:bg-[#292929]'
@@ -211,12 +278,32 @@ export function CalendarWorkspace({
                                 : t.rsvpDecline}
                           </button>
                         ))}
-                      </div>
-                    )}
+
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadIcs(evt)}
+                        className="min-h-[34px] lg:min-h-0 px-2.5 py-1 rounded-md text-[11px] font-medium border border-[#d1d1d1] dark:border-[#3d3d3d] text-[#424242] dark:text-[#d6d6d6] hover:bg-[#f0f0f0] dark:hover:bg-[#292929] inline-flex items-center gap-1"
+                      >
+                        <Download className="w-3 h-3" />
+                        <span>{t.exportIcsBtn}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => onCancelEvent(evt.id)}
+                        aria-label={`${t.cancelMeetingBtn} ${evt.title}`}
+                        className="min-h-[34px] lg:min-h-0 px-2 py-1 rounded-md text-[11px] font-medium border border-rose-200 dark:border-rose-900 text-[#c50f1f] dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 inline-flex items-center gap-1"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        <span>{t.cancelMeetingBtn}</span>
+                      </button>
+                    </div>
                   </div>
 
                   {evt.description && (
-                    <p className="text-xs text-[#424242] dark:text-[#d6d6d6]">{evt.description}</p>
+                    <p dir="auto" className="text-xs text-[#424242] dark:text-[#d6d6d6]">
+                      {evt.description}
+                    </p>
                   )}
 
                   <div className="flex flex-wrap items-center gap-2 text-xs text-[#616161] dark:text-[#adadad]">
@@ -244,7 +331,7 @@ export function CalendarWorkspace({
                     <p className="text-sm font-medium text-[#242424] dark:text-white">
                       {r.displayName}
                     </p>
-                    <p dir="ltr" className="text-xs font-mono text-[#616161] dark:text-[#adadad]">
+                    <p dir="ltr" className="text-xs font-mono text-[#616161] dark:text-[#adadad] text-start">
                       {r.primaryAddress} · {r.title}
                     </p>
                   </div>
@@ -258,12 +345,42 @@ export function CalendarWorkspace({
         )}
       </div>
 
-      {/* Schedule New Meeting Form */}
+      {/* Schedule New Meeting Form + Live Free/Busy Strip */}
       <div className="lg:col-span-4 border border-[#e0e0e0] dark:border-[#2e2e2e] rounded-xl lg:rounded-lg bg-white dark:bg-[#1f1f1f] p-4 md:p-5 h-fit shadow-2xs">
         <h3 className="text-sm font-semibold text-[#242424] dark:text-white mb-3 flex items-center gap-2">
           <CalendarIcon className="w-4 h-4 text-[#0f6cbd] dark:text-[#479ef5]" />
           <span>{t.newEventTitle}</span>
         </h3>
+
+        {/* Live Free/Busy Check Status */}
+        <div
+          className={`mb-3 px-3 py-2 rounded-md border text-xs flex items-start gap-2 ${
+            liveConflicts.length > 0
+              ? 'border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200'
+              : 'border-emerald-200 dark:border-emerald-900 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300'
+          }`}
+        >
+          {liveConflicts.length > 0 ? (
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+          ) : (
+            <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+          )}
+          <div className="min-w-0">
+            {liveConflicts.length === 0 ? (
+              <span>{t.freeBusyClear}</span>
+            ) : (
+              <div>
+                <p className="font-semibold">{t.freeBusyConflictTitle}</p>
+                {liveConflicts.slice(0, 2).map((c) => (
+                  <p key={`${c.attendeeEmail}-${c.conflictingEventId}`} className="text-[11px] truncate">
+                    <span dir="ltr" className="font-mono">{c.attendeeEmail}</span> · {c.conflictingEventTitle}
+                  </p>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
         <form onSubmit={handleCreate} className="flex flex-col gap-3">
           <label className="flex flex-col gap-1 text-xs font-medium text-[#424242] dark:text-[#d6d6d6]">
             <span>{t.eventTitleLabel}</span>
@@ -273,7 +390,7 @@ export function CalendarWorkspace({
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder={t.eventTitlePlaceholder}
-              className="min-h-[44px] lg:min-h-[38px] px-3 py-2 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-sm text-[#242424] dark:text-[#f5f5f5] focus:outline-none focus:border-[#0f6cbd] dark:focus:border-[#479ef5]"
+              className="min-h-[44px] lg:min-h-[38px] px-3 py-2 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-sm text-[#242424] dark:text-[#f5f5f5]"
             />
           </label>
           <label className="flex flex-col gap-1 text-xs font-medium text-[#424242] dark:text-[#d6d6d6]">
@@ -282,7 +399,7 @@ export function CalendarWorkspace({
               type="text"
               value={location}
               onChange={(e) => setLocation(e.target.value)}
-              className="min-h-[44px] lg:min-h-[38px] px-3 py-2 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-sm text-[#242424] dark:text-[#f5f5f5] focus:outline-none focus:border-[#0f6cbd] dark:focus:border-[#479ef5]"
+              className="min-h-[44px] lg:min-h-[38px] px-3 py-2 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-sm text-[#242424] dark:text-[#f5f5f5]"
             />
           </label>
           {rooms.length > 0 && (
@@ -322,6 +439,35 @@ export function CalendarWorkspace({
                 onChange={(e) => setEndDate(e.target.value)}
                 className="min-h-[44px] lg:min-h-[36px] px-3 py-1.5 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-xs font-mono text-[#242424] dark:text-[#f5f5f5]"
               />
+            </label>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <label className="flex flex-col gap-1 text-xs font-medium text-[#424242] dark:text-[#d6d6d6]">
+              <span>{t.showAsLabel}</span>
+              <select
+                value={showAs}
+                onChange={(e) => setShowAs(e.target.value as CalendarEventView['showAs'])}
+                className="min-h-[38px] px-2.5 py-1.5 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-xs"
+              >
+                <option value="BUSY">{t.showAsBusy}</option>
+                <option value="TENTATIVE">{t.showAsTentative}</option>
+                <option value="FREE">{t.showAsFree}</option>
+                <option value="OOF">{t.showAsOof}</option>
+              </select>
+            </label>
+
+            <label className="flex flex-col gap-1 text-xs font-medium text-[#424242] dark:text-[#d6d6d6]">
+              <span>{t.recurrenceLabel}</span>
+              <select
+                value={recurrence}
+                onChange={(e) => setRecurrence(e.target.value as RecurrenceFrequency)}
+                className="min-h-[38px] px-2.5 py-1.5 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-xs"
+              >
+                <option value="NONE">{t.recurrenceNone}</option>
+                <option value="DAILY">{t.recurrenceDaily}</option>
+                <option value="WEEKLY">{t.recurrenceWeekly}</option>
+                <option value="MONTHLY">{t.recurrenceMonthly}</option>
+              </select>
             </label>
           </div>
           <label className="flex flex-col gap-1 text-xs font-medium text-[#424242] dark:text-[#d6d6d6]">

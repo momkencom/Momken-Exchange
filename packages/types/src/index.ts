@@ -119,6 +119,7 @@ export interface EmailMessageView {
   fromName: string;
   to: EmailAddressInfo[];
   cc: EmailAddressInfo[];
+  bcc?: EmailAddressInfo[];
   subject: string;
   snippet: string;
   bodyText: string;
@@ -127,6 +128,8 @@ export interface EmailMessageView {
   isRead: boolean;
   isFlagged: boolean;
   categories: string[];
+  scheduledAt?: string;
+  readReceiptRequested?: boolean;
   hasAttachments: boolean;
   attachments: Array<{
     id: string;
@@ -142,6 +145,8 @@ export interface EmailMessageView {
   receivedAt: string;
 }
 
+export type RecurrenceFrequency = 'NONE' | 'DAILY' | 'WEEKLY' | 'MONTHLY';
+
 export interface CalendarEventView {
   id: string;
   organizationId: string;
@@ -153,6 +158,7 @@ export interface CalendarEventView {
   endAt: string;
   organizerEmail: string;
   showAs: 'FREE' | 'TENTATIVE' | 'BUSY' | 'OOF';
+  recurrence?: RecurrenceFrequency;
   attendees: Array<{
     email: string;
     displayName: string;
@@ -171,6 +177,79 @@ export interface ContactView {
   jobTitle: string;
   company: string;
   isDirectoryUser: boolean;
+}
+
+export interface DistributionGroupView {
+  id: string;
+  organizationId: string;
+  displayName: string;
+  emailAddress: string;
+  description?: string;
+  members: string[];
+  allowExternalSenders: boolean;
+}
+
+export interface CustomFolderView {
+  id: string;
+  organizationId: string;
+  mailboxId: string;
+  name: string;
+  parentFolderId?: string;
+}
+
+export interface EmailRuleView {
+  id: string;
+  organizationId: string;
+  mailboxId: string;
+  name: string;
+  isEnabled: boolean;
+  matchFromContains?: string;
+  matchSubjectContains?: string;
+  moveToFolder?: SystemFolderType;
+  moveToCustomFolder?: string;
+  addCategory?: string;
+  markAsRead?: boolean;
+}
+
+export interface MailboxPreferencesView {
+  mailboxId: string;
+  organizationId: string;
+  signatureText: string;
+  autoAppendSignature: boolean;
+  oofEnabled: boolean;
+  oofSubject: string;
+  oofMessage: string;
+}
+
+export interface NoteView {
+  id: string;
+  organizationId: string;
+  title: string;
+  content: string;
+  color: 'YELLOW' | 'BLUE' | 'GREEN' | 'PINK';
+  updatedAt: string;
+}
+
+export type RbacRole = 'ORG_ADMIN' | 'SECURITY_AUDITOR' | 'HELPDESK' | 'USER';
+
+export interface RbacAssignmentView {
+  id: string;
+  organizationId: string;
+  userEmail: string;
+  displayName: string;
+  role: RbacRole;
+  assignedAt: string;
+}
+
+export interface NotificationView {
+  id: string;
+  organizationId: string;
+  audience: 'USER' | 'ADMIN' | 'ALL';
+  category: 'MAIL' | 'CALENDAR' | 'SECURITY' | 'ADMIN';
+  title: string;
+  body: string;
+  isRead: boolean;
+  createdAt: string;
 }
 
 export interface TaskView {

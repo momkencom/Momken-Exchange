@@ -5,6 +5,7 @@ import Link from 'next/link';
 import {
   Activity,
   ArrowUpRight,
+  Bell,
   Building2,
   Globe,
   Layers,
@@ -59,6 +60,7 @@ export function AdminPortalShell({
   const [locale, setLocale] = useState<Locale>(initialLocale);
   const [darkMode, setDarkMode] = useState(initialDarkMode);
   const [mobilePrefsOpen, setMobilePrefsOpen] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
 
   const t = UI_COPY[locale];
 
@@ -95,6 +97,24 @@ export function AdminPortalShell({
   const handleSwitchTenant = async (newOrgId: string) => {
     setActiveOrgId(newOrgId);
     await refreshWorkspace(newOrgId);
+  };
+
+  const adminNotifications = dataset.notifications.filter(
+    (n) => n.audience === 'ADMIN' || n.audience === 'ALL'
+  );
+  const unreadAdminNotifs = adminNotifications.filter((n) => !n.isRead).length;
+
+  const handleMarkNotificationsRead = async () => {
+    await fetch('/api/exchange/mailbox-prefs', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        organizationId: activeOrgId,
+        kind: 'MARK_NOTIFICATIONS_READ',
+        audience: 'ADMIN',
+      }),
+    });
+    await refreshWorkspace(activeOrgId);
   };
 
   const navItems: Array<{
@@ -144,12 +164,26 @@ export function AdminPortalShell({
           })}
         </nav>
 
-        <div className="flex items-center gap-1.5 md:gap-2 shrink-0 min-w-0">
+        <div className="flex items-center gap-1.5 md:gap-2 shrink-0 min-w-0 relative">
+          <button
+            type="button"
+            onClick={() => setNotificationsOpen((prev) => !prev)}
+            aria-label={t.notificationsTitle}
+            className="min-h-[40px] md:min-h-0 p-2 md:px-2.5 md:py-1.5 rounded-lg md:rounded-md border border-white/20 bg-white/10 text-white inline-flex items-center gap-1.5"
+          >
+            <Bell className="w-4 h-4 md:w-3.5 md:h-3.5" />
+            {unreadAdminNotifs > 0 && (
+              <span className="text-[11px] font-semibold tabular-nums">
+                {unreadAdminNotifs}
+              </span>
+            )}
+          </button>
+
           <button
             type="button"
             onClick={() => setMobilePrefsOpen(true)}
             aria-label={t.adminSettingsTitle}
-            className="lg:hidden min-h-[40px] px-2.5 py-1.5 rounded-lg border border-white/20 bg-white/10 text-xs font-medium text-white inline-flex items-center gap-1.5 max-w-[132px] min-w-0"
+            className="lg:hidden min-h-[40px] px-2.5 py-1.5 rounded-lg border border-white/20 bg-white/10 text-xs font-medium text-white inline-flex items-center gap-1.5 max-w-[120px] min-w-0"
           >
             <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
             <span dir="ltr" className="truncate font-mono">
@@ -165,6 +199,50 @@ export function AdminPortalShell({
             <span className="hidden sm:inline">{t.openUserPortal}</span>
             <ArrowUpRight className="w-3.5 h-3.5 shrink-0 rtl:-scale-x-100" />
           </Link>
+
+          {notificationsOpen && (
+            <div
+              role="dialog"
+              aria-label={t.notificationsTitle}
+              className="absolute top-12 end-0 w-72 sm:w-80 rounded-xl border border-[#e0e0e0] dark:border-[#2e2e2e] bg-white dark:bg-[#1f1f1f] text-[#242424] dark:text-[#f5f5f5] shadow-xl p-3 z-50"
+            >
+              <div className="flex items-center justify-between pb-2 border-b border-[#ededed] dark:border-[#292929]">
+                <span className="text-xs font-semibold">{t.notificationsTitle}</span>
+                {unreadAdminNotifs > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleMarkNotificationsRead}
+                    className="text-[11px] font-semibold text-[#0f6cbd] dark:text-[#62abf5] hover:underline"
+                  >
+                    {t.markAllReadBtn}
+                  </button>
+                )}
+              </div>
+              <div className="divide-y divide-[#ededed] dark:divide-[#292929] max-h-64 overflow-y-auto">
+                {adminNotifications.length === 0 ? (
+                  <p className="py-4 text-xs text-center text-[#616161] dark:text-[#adadad]">
+                    {t.noNotifications}
+                  </p>
+                ) : (
+                  adminNotifications.slice(0, 6).map((n) => (
+                    <div key={n.id} className="py-2 text-xs">
+                      <p
+                        dir="auto"
+                        className={`font-semibold ${
+                          n.isRead ? 'text-[#616161] dark:text-[#adadad]' : 'text-[#242424] dark:text-white'
+                        }`}
+                      >
+                        {n.title}
+                      </p>
+                      <p dir="auto" className="text-[11px] text-[#616161] dark:text-[#adadad] mt-0.5">
+                        {n.body}
+                      </p>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
         </div>
       </header>
 
@@ -291,6 +369,8 @@ export function AdminPortalShell({
                   organization={dataset.organization}
                   domains={dataset.domains}
                   mailboxes={dataset.mailboxes}
+                  distributionGroups={dataset.distributionGroups}
+                  rbacAssignments={dataset.rbacAssignments}
                   transportRules={dataset.transportRules}
                   auditLogs={dataset.auditLogs}
                   domainBoundaries={domainBoundaries}
