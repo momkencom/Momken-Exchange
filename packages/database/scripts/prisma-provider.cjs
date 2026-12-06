@@ -6,7 +6,7 @@ const { resolvePrismaDatabaseUrl } = require('./prisma-provider-config.cjs');
 const [command, provider, schemaPath] = process.argv.slice(2);
 if (!command || !schemaPath || !['sqlite', 'postgresql'].includes(provider)) {
   process.stderr.write(
-    'Usage: node scripts/prisma-provider.cjs <validate|generate> <sqlite|postgresql> <schema-path>\\n'
+    'Usage: node scripts/prisma-provider.cjs <validate|generate> <sqlite|postgresql> <schema-path>\n'
   );
   process.exit(2);
 }
@@ -24,7 +24,7 @@ const result = spawnSync(
 );
 
 if (result.error) {
-  process.stderr.write(result.error.message + '\\n');
+  process.stderr.write(result.error.message + '\n');
   process.exit(1);
 }
 process.exit(result.status ?? 1);
