@@ -112,8 +112,13 @@ describe('authentication service integration', () => {
     })).toBe(10);
 
     await expect(auth.login(loginInput)).rejects.toThrow();
-    const totpLogin = await auth.login({ ...loginInput, totpCode: currentTotpCode() });
+    const loginTotpCode = currentTotpCode();
+    const totpLogin = await auth.login({ ...loginInput, totpCode: loginTotpCode });
     expect(totpLogin.mfaSetupRequired).toBe(false);
+
+    await expect(
+      auth.login({ ...loginInput, totpCode: loginTotpCode })
+    ).rejects.toThrow(/MFA|code|verification/i);
 
     const recoveryLogin = await auth.login({
       ...loginInput,
