@@ -30,6 +30,11 @@ describe('access token security', () => {
     expect(() => verifyAccessToken(`${header}.${payload}.${signature.slice(0, -1)}x`, secret, 1_800_000_100)).toThrow();
   });
 
+  it('preserves the restricted MFA setup claim', () => {
+    const token = signAccessToken({ ...claims, mfa_setup: true }, secret);
+    expect(verifyAccessToken(token, secret, 1_800_000_100).mfa_setup).toBe(true);
+  });
+
   it('rejects expired tokens', () => {
     const token = signAccessToken(claims, secret);
     expect(() => verifyAccessToken(token, secret, claims.exp)).toThrow();
