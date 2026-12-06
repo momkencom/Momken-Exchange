@@ -72,15 +72,15 @@ export async function POST(req: NextRequest) {
           return NextResponse.json({ error: 'Draft not found in this mailbox' }, { status: 404 });
         }
         existingDraft.to = input.to.map((addr) => ({ address: addr }));
-          existingDraft.cc = input.cc.map((addr) => ({ address: addr }));
-          existingDraft.bcc = input.bcc.map((addr) => ({ address: addr }));
-          existingDraft.subject = input.subject.trim() || '(Draft)';
-          existingDraft.bodyText = effectiveBodyText;
-          existingDraft.bodyHtml = safeHtml;
-          existingDraft.snippet = buildSnippet(effectiveBodyText || '(Empty draft)');
-          existingDraft.importance = input.importance;
-          existingDraft.readReceiptRequested = input.readReceiptRequested;
-          existingDraft.receivedAt = nowIso;
+        existingDraft.cc = input.cc.map((addr) => ({ address: addr }));
+        existingDraft.bcc = input.bcc.map((addr) => ({ address: addr }));
+        existingDraft.subject = input.subject.trim() || '(Draft)';
+        existingDraft.bodyText = effectiveBodyText;
+        existingDraft.bodyHtml = safeHtml;
+        existingDraft.snippet = buildSnippet(effectiveBodyText || '(Empty draft)');
+        existingDraft.importance = input.importance;
+        existingDraft.readReceiptRequested = input.readReceiptRequested;
+        existingDraft.receivedAt = nowIso;
         return NextResponse.json({ message: existingDraft, draftSaved: true });
       }
 
