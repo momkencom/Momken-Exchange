@@ -17,8 +17,8 @@ model Organization {
   name                   String
   slug                   String       @unique
   primaryDomain          String       @unique
-  plan                   TenantPlan   @default(ENTERPRISE)
-  status                 TenantStatus @default(ACTIVE)
+  plan String   @default("ENTERPRISE")
+  status String @default("ACTIVE")
   defaultQuotaMb         Int          @default(51200) // 50 GB default mailbox quota
   maxUsers               Int          @default(5000)
   enforceMfa             Boolean      @default(false)
@@ -68,7 +68,7 @@ model Domain {
   organizationId      String
   domainName          String       @unique
   isDefault           Boolean      @default(false)
-  status              DomainStatus @default(PENDING_VERIFICATION)
+  status String @default("PENDING_VERIFICATION")
   mxTarget            String       @default("mx1.vanguard-exchange.local")
   spfRecord           String?
   dkimSelector        String       @default("vg2026")
@@ -114,7 +114,7 @@ model User {
   email               String
   username            String
   passwordHash        String
-  status              UserStatus @default(ACTIVE)
+  status String @default("ACTIVE")
   mfaEnabled          Boolean    @default(false)
   mfaSecretEnc        String?
   failedLoginAttempts Int        @default(0)
@@ -236,8 +236,8 @@ model Mailbox {
   id                  String        @id @default(cuid())
   organizationId      String
   ownerUserId         String?
-  type                MailboxType   @default(USER)
-  status              MailboxStatus @default(ACTIVE)
+  type String   @default("USER")
+  status String @default("ACTIVE")
   primaryAddress      String
   displayName         String
   quotaMb             Int           @default(51200)
@@ -292,7 +292,7 @@ model MailboxPermission {
   organizationId String
   mailboxId      String
   userId         String
-  accessLevel    MailboxAccessLevel
+  accessLevel String
   grantedAt      DateTime           @default(now())
 
   organization   Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
@@ -309,7 +309,7 @@ model Folder {
   mailboxId      String
   parentId       String?
   name           String
-  systemType     SystemFolderType @default(CUSTOM)
+  systemType String @default("CUSTOM")
   sortOrder      Int              @default(100)
   unreadCount    Int              @default(0)
   totalCount     Int              @default(0)
@@ -357,7 +357,7 @@ model EmailMessage {
   internetMessageId String
   inReplyTo         String?
   referencesHeader  Json @default("[]")
-  direction         DeliveryDirection @default(INBOUND)
+  direction String @default("INBOUND")
   fromAddress       String
   fromName          String?
   replyToAddress    String?
@@ -367,7 +367,7 @@ model EmailMessage {
   bodyHtml          String?
   rawS3Key          String?           // Raw RFC 5322 MIME stored in S3/MinIO
   sizeBytes         Int               @default(0)
-  importance        EmailImportance   @default(NORMAL)
+  importance String   @default("NORMAL")
   isRead            Boolean           @default(false)
   isDraft           Boolean           @default(false)
   isFlagged         Boolean           @default(false)
@@ -401,7 +401,7 @@ model EmailMessage {
 model EmailRecipient {
   id          String        @id @default(cuid())
   messageId   String
-  type        RecipientType
+  type String
   address     String
   displayName String?
 
@@ -712,7 +712,7 @@ model MailDelivery {
   mailboxId         String?
   messageId         String?
   internetMessageId String
-  direction         DeliveryDirection
+  direction String
   senderAddress     String
   recipientAddress  String
   remoteMtaHost     String?
@@ -797,7 +797,7 @@ model RetentionPolicy {
 model Subscription {
   id             String       @id @default(cuid())
   organizationId String
-  plan           TenantPlan
+  plan String
   seatsPurchased Int
   seatsAssigned  Int          @default(0)
   status         String       @default("ACTIVE")
