@@ -5,8 +5,9 @@ import {
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
-import { prisma } from '@vanguard/database';
+import { and, eq, gt, isNull, db, tables } from '../../../../../packages/database/src/drizzle';
 import { verifyAccessToken } from './access-token';
+import { buildAccessPrincipal } from './access-principal';
 import type { AuthenticatedPrincipal } from './auth.types';
 
 interface AuthenticatedRequest {
@@ -31,10 +32,7 @@ export class AccessTokenGuard implements CanActivate {
 
     let claims;
     try {
-      claims = verifyAccessToken(
-        authorization.slice('Bearer '.length).trim(),
-        secret
-      );
+      claims = verifyAccessToken(authorization.slice('Bearer '.length).trim(), secret);
     } catch {
       throw new UnauthorizedException('Invalid or expired access token.');
     }
@@ -47,60 +45,41 @@ export class AccessTokenGuard implements CanActivate {
     }
 
     const now = new Date();
-    const session = await prisma.session.findFirst({
-      where: {
-        id: claims.sid,
-        userId: claims.sub,
-        organizationId: claims.org,
-        revokedAt: null,
-        expiresAt: { gt: now },
-        user: {
-          status: 'ACTIVE',
-          deletedAt: null,
-          organization: { status: 'ACTIVE', deletedAt: null },
-        },
-      },
-      include: {
-        user: {
-          include: {
-            userRoles: {
-              include: {
-                role: {
-                  include: {
-                    permissions: { include: { permission: true } },
-                  },
-                },
-              },
-            },
-          },
-        },
-      },
-    });
+    const [record] = await db
+      .select({ session: tables.session, user: tables.user })
+      .from(tables.session)
+      .innerJoin(tables.user, eq(tables.session.userId, tables.user.id))
+      .innerJoin(tables.organization, eq(tables.session.organizationId, tables.organization.id))
+      .where(and(
+        eq(tables.session.id, claims.sid),
+        eq(tables.session.userId, claims.sub),
+        eq(tables.session.organizationId, claims.org),
+        isNull(tables.session.revokedAt),
+        gt(tables.session.expiresAt, now),
+        eq(tables.user.status, 'ACTIVE'),
+        isNull(tables.user.deletedAt),
+        eq(tables.organization.status, 'ACTIVE'),
+        isNull(tables.organization.deletedAt),
+      ))
+      .limit(1);
 
-    if (!session || session.user.status !== 'ACTIVE') {
+    if (!record) {
       throw new UnauthorizedException('The session is revoked, expired, or no longer active.');
     }
 
-    const roles = session.user.userRoles.map(({ role }) => role.name);
-    const permissions = [
-      ...new Set(
-        session.user.userRoles.flatMap(({ role }) =>
-          role.permissions.map(({ permission }) => permission.code)
-        )
-      ),
-    ];
+    const assignments = await db
+      .select({ roleName: tables.role.name, permissionCode: tables.permission.code })
+      .from(tables.userRole)
+      .innerJoin(tables.role, eq(tables.userRole.roleId, tables.role.id))
+      .leftJoin(tables.rolePermission, eq(tables.role.id, tables.rolePermission.roleId))
+      .leftJoin(tables.permission, eq(tables.rolePermission.permissionId, tables.permission.id))
+      .where(eq(tables.userRole.userId, record.user.id));
 
-    request.user = {
-      userId: session.user.id,
-      organizationId: session.organizationId,
-      sessionId: session.id,
-      email: session.user.email,
-      username: session.user.username,
-      roles,
-      permissions,
-      mfaSetupRequired: claims.mfa_setup === true,
-    };
-
+    request.user = buildAccessPrincipal(
+      { id: record.session.id, organizationId: record.session.organizationId, user: record.user },
+      assignments,
+      claims.mfa_setup === true,
+    );
     return true;
   }
 }

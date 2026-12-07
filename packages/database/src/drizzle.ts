@@ -8,7 +8,7 @@ import { resolveDatabaseConfig, type DatabaseConfig } from './database-config';
 import * as sqliteSchema from './schema.sqlite';
 import * as postgresSchema from './schema.postgres';
 
-export function createDatabase(config: DatabaseConfig = resolveDatabaseConfig()) {
+export function createDatabase(config: DatabaseConfig = resolveDatabaseConfig()): { db: any; close: () => void | Promise<void> } {
   if (config.provider === 'sqlite') {
     const configuredPath = config.url.slice('file:'.length);
     const filename = isAbsolute(configuredPath)
@@ -19,7 +19,7 @@ export function createDatabase(config: DatabaseConfig = resolveDatabaseConfig())
     client.pragma('foreign_keys = ON');
     client.pragma('journal_mode = WAL');
     const db = drizzleSqlite(client, { schema: sqliteSchema });
-    return { db, close: () => client.close() };
+    return { db, close: () => { client.close(); } };
   }
 
   const pool = new Pool({ connectionString: config.url });
@@ -27,9 +27,12 @@ export function createDatabase(config: DatabaseConfig = resolveDatabaseConfig())
   return { db, close: () => pool.end() };
 }
 
-const runtime = createDatabase();
+const databaseConfig = resolveDatabaseConfig();
+const runtime = createDatabase(databaseConfig);
+export const tables = databaseConfig.provider === 'sqlite' ? sqliteSchema : postgresSchema;
 
 // The provider is selected once at process startup and never changes at runtime.
 export const db: any = runtime.db;
-export const closeDatabase = runtime.close;
+export const closeDatabase: () => void | Promise<void> = runtime.close;
 export const databaseProvider = resolveDatabaseConfig().provider;
+export { and, eq, gt, isNull } from 'drizzle-orm';
