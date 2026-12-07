@@ -5,7 +5,7 @@ import {
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
-import { and, eq, gt, isNull, db, tables } from '../../../../../packages/database/src/drizzle';
+import { and, eq, gt, isNull, db, tables } from '@vanguard/database';
 import { verifyAccessToken } from './access-token';
 import { buildAccessPrincipal } from './access-principal';
 import type { AuthenticatedPrincipal } from './auth.types';
