@@ -10,3 +10,10 @@ coverage/
 packages/database/prisma/*.db
 packages/database/prisma/*.db-*
 packages/database/generated/
+
+# Local Drizzle SQLite development database
+packages/database/data/
+
+# Compiled TypeScript output
+dist/
+*.tsbuildinfo

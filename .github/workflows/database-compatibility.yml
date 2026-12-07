@@ -4,9 +4,11 @@ on:
   push:
     branches:
       - feat/sqlite-development-database
+      - feat/drizzle-migration
   pull_request:
     branches:
       - feat/identity-access-foundation
+      - feat/mailbox-api-foundation
 
 permissions:
   contents: read
@@ -17,7 +19,7 @@ jobs:
     env:
       NODE_ENV: development
       DATABASE_PROVIDER: sqlite
-      DATABASE_URL: file:./dev.db
+      DATABASE_URL: file:./data/dev.db
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -33,16 +35,16 @@ jobs:
           node-version: 22
 
       - name: Install workspace dependencies
-        run: npm install --prefix packages/database --no-audit --no-fund
+        run: pnpm install --no-frozen-lockfile
 
-      - name: Validate PostgreSQL and SQLite schemas
-        run: npm run --prefix packages/database db:validate:all
+      - name: Check Drizzle migration metadata
+        run: pnpm --filter @vanguard/database db:validate
 
-      - name: Generate both Prisma clients
-        run: npm run --prefix packages/database db:generate:all
+      - name: Generate SQLite and PostgreSQL migrations
+        run: pnpm --filter @vanguard/database db:generate:all
 
-      - name: Create development SQLite database
-        run: npm run --prefix packages/database db:push:dev
+      - name: Apply local SQLite migrations
+        run: pnpm --filter @vanguard/database db:setup:dev
 
       - name: Run database tests
-        run: npm run --prefix packages/database test
+        run: pnpm --filter @vanguard/database test

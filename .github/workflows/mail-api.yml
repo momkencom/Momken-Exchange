@@ -4,9 +4,11 @@ on:
   push:
     branches:
       - feat/mailbox-api-foundation
+      - feat/drizzle-migration
   pull_request:
     branches:
       - feat/authentication-services
+      - feat/mailbox-api-foundation
 
 permissions:
   contents: read
@@ -17,7 +19,7 @@ jobs:
     env:
       NODE_ENV: development
       DATABASE_PROVIDER: sqlite
-      DATABASE_URL: file:${{ github.workspace }}/packages/database/prisma/dev.db
+      DATABASE_URL: file:${{ github.workspace }}/packages/database/data/dev.db
       ACCESS_TOKEN_SECRET: integration-test-access-token-secret-with-32-bytes
       MFA_ENCRYPTION_KEY: ERERERERERERERERERERERERERERERERERERERERERE=
     steps:
@@ -42,14 +44,17 @@ jobs:
       - name: Install workspace dependencies
         run: pnpm install --no-frozen-lockfile
 
-      - name: Validate both Prisma schemas
-        run: pnpm --filter @vanguard/database db:validate:all
+      - name: Check Drizzle migration metadata
+        run: pnpm --filter @vanguard/database db:validate
 
-      - name: Generate both Prisma clients
+      - name: Generate SQLite and PostgreSQL migrations
         run: pnpm --filter @vanguard/database db:generate:all
 
-      - name: Synchronize SQLite development database
-        run: pnpm --filter @vanguard/database db:push:dev
+      - name: Apply local SQLite migrations
+        run: pnpm --filter @vanguard/database db:setup:dev
+
+      - name: Generate legacy Prisma clients for API modules not migrated yet
+        run: pnpm --filter @vanguard/database exec prisma generate --schema prisma/schema.prisma && pnpm --filter @vanguard/database exec prisma generate --schema prisma/schema.sqlite.prisma
 
       - name: Test database provider and SQLite persistence
         run: pnpm --filter @vanguard/database test

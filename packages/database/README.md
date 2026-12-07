@@ -1,46 +1,45 @@
 # Database package
 
-## Database providers
+## Providers
 
-- **Development:** SQLite is the only relational application database. Mail, calendar, tasks, identity, contacts, audit, and transport models share one local SQLite file.
-- **Production:** PostgreSQL remains the production database. Its canonical schema and migration history remain in `prisma/schema.prisma`.
+- **Development:** SQLite in `packages/database/data/dev.db`. Run Node.js directly; do not use Docker or PostgreSQL locally.
+- **Production:** PostgreSQL, migrated with Drizzle Kit. Docker Compose is reserved for production deployment only.
 
-The SQLite schema is maintained separately in `prisma/schema.sqlite.prisma`. It mirrors all 42 application models. PostgreSQL enum declarations are represented as string columns with the same default values in SQLite, because SQLite Prisma schemas do not support enum declarations. The PostgreSQL-only scalar list `EmailMessage.referencesHeader` is represented as JSON in SQLite; application code continues to read and write it as an array.
+Drizzle owns the new database schema and migrations for all **43 tables**. PostgreSQL keeps its 11 native enums; SQLite represents those fields as text columns with matching TypeScript value unions. PostgreSQL `String[]` fields are JSON text in SQLite. Date values use PostgreSQL timestamps and SQLite ISO-compatible text timestamps, preserving compatibility with the legacy SQLite client during the service migration.
 
-## Development setup
+The API service migration from Prisma to Drizzle is being completed in focused slices. Until those slices are finished, existing API modules still depend on the legacy Prisma client; new Drizzle consumers should import `@vanguard/database/drizzle` so legacy Prisma imports do not open a second SQLite connection.
+
+## Development
 
 Run from the repository root:
 
 ```bash
 pnpm --filter @vanguard/database db:setup:dev
-pnpm --filter @vanguard/database db:seed
-```
-
-This validates the SQLite schema, generates its Prisma Client, and synchronizes the local database. The combined validation and generation commands select a provider-appropriate temporary URL, so they work even when the development shell exports the SQLite URL. The default URL is `file:./dev.db`, resolved beside `schema.sqlite.prisma` at `packages/database/prisma/dev.db`.
-
-The API and all database consumers select SQLite automatically in development. Do not start the PostgreSQL service in `docker-compose.yml` for local application development; that Compose file is the PostgreSQL production topology. Redis and S3-compatible object storage remain separate infrastructure services and are not relational databases.
-
-## Validation and tests
-
-```bash
-pnpm --filter @vanguard/database db:validate:all
-pnpm --filter @vanguard/database db:generate:all
-pnpm --filter @vanguard/database db:push:dev
 pnpm --filter @vanguard/database test
 ```
 
-The test suite includes provider configuration, schema compatibility, tenant guards, and an integration test that persists identity, mail, calendar, and task records in one SQLite database.
+`db:setup:dev` creates the local data directory and applies checked-in SQLite migrations. Generate a new migration after changing the schema, then apply it locally. `DATABASE_PROVIDER` defaults to `sqlite` outside production and explicitly rejects PostgreSQL in development. The default URL is `file:./data/dev.db`, resolved relative to this package.
 
-## Production
+No Docker containers are required for local development.
 
-Production is pinned to PostgreSQL. Set `DATABASE_PROVIDER=postgresql` and a PostgreSQL `DATABASE_URL`. The production Docker Compose API and worker services explicitly select PostgreSQL. Deploy migrations with:
+## Migrations
+
+Generate both migration sets:
+
+```bash
+pnpm --filter @vanguard/database db:generate:all
+```
+
+Apply local SQLite migrations:
+
+```bash
+pnpm --filter @vanguard/database db:migrate:dev
+```
+
+Apply production PostgreSQL migrations only in the production deployment environment, with `DATABASE_PROVIDER=postgresql` and a real PostgreSQL `DATABASE_URL`:
 
 ```bash
 pnpm --filter @vanguard/database db:migrate:prod
 ```
 
-Generate both clients when preparing an environment that needs either provider:
-
-```bash
-pnpm --filter @vanguard/database db:generate:all
-```
+Production deployment has not been performed as part of this migration phase.

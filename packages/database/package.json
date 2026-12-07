@@ -5,27 +5,39 @@
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "scripts": {
-    "db:generate:postgresql": "node scripts/prisma-provider.cjs generate postgresql prisma/schema.prisma",
-    "db:generate:sqlite": "node scripts/prisma-provider.cjs generate sqlite prisma/schema.sqlite.prisma",
-    "db:generate:all": "pnpm run db:generate:postgresql && pnpm run db:generate:sqlite",
-    "db:validate:postgresql": "node scripts/prisma-provider.cjs validate postgresql prisma/schema.prisma",
-    "db:validate:sqlite": "node scripts/prisma-provider.cjs validate sqlite prisma/schema.sqlite.prisma",
-    "db:validate:all": "pnpm run db:validate:postgresql && pnpm run db:validate:sqlite",
-    "db:push:dev": "prisma db push --schema prisma/schema.sqlite.prisma",
-    "db:setup:dev": "pnpm run db:validate:sqlite && pnpm run db:generate:sqlite && pnpm run db:push:dev",
-    "db:migrate:postgresql": "prisma migrate dev --schema prisma/schema.prisma",
-    "db:migrate:prod": "prisma migrate deploy --schema prisma/schema.prisma",
+    "db:generate:sqlite": "drizzle-kit generate --config=drizzle.config.sqlite.ts",
+    "db:generate:postgresql": "drizzle-kit generate --config=drizzle.config.postgres.ts",
+    "db:generate:all": "pnpm run db:generate:sqlite && pnpm run db:generate:postgresql",
+    "db:migrate:dev": "mkdir -p data && drizzle-kit migrate --config=drizzle.config.sqlite.ts",
+    "db:migrate:prod": "drizzle-kit migrate --config=drizzle.config.postgres.ts",
     "db:seed": "tsx prisma/seed.ts",
-    "test": "tsx --test src/*.test.ts && node --test scripts/*.test.cjs",
+    "test": "tsx --test src/database-config.test.ts src/database-schema.test.ts src/tenant-guard.test.ts src/drizzle-schema.test.ts src/drizzle.integration.test.ts",
+    "db:setup:dev": "pnpm run db:migrate:dev",
     "db:generate": "pnpm run db:generate:postgresql",
-    "db:validate": "pnpm run db:validate:postgresql"
+    "db:validate": "drizzle-kit check --config=drizzle.config.postgres.ts"
   },
   "dependencies": {
     "@prisma/client": "^6.5.0",
-    "argon2": "^0.44.0"
+    "argon2": "^0.44.0",
+    "better-sqlite3": "^13.2.0",
+    "drizzle-orm": "^0.45.4",
+    "pg": "^8.23.1"
   },
   "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/pg": "^8.23.1",
+    "drizzle-kit": "^0.31.11",
     "prisma": "^6.5.0",
     "tsx": "^4.19.3"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./drizzle": {
+      "types": "./src/drizzle.ts",
+      "default": "./src/drizzle.ts"
+    }
   }
 }

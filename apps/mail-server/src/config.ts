@@ -26,7 +26,7 @@ export function loadMailServerConfig(env: NodeJS.ProcessEnv = process.env): Mail
     bannerName: env.SMTP_HOSTNAME ?? 'mx1.vanguard-exchange.local',
     maxMessageSizeBytes: Number(env.SMTP_MAX_BYTES ?? 25 * 1024 * 1024),
     apiIngestUrl: env.API_INTERNAL_URL
-      ? `${env.API_INTERNAL_URL.replace(/\\/$/, '')}/transport/ingest`
+      ? `${env.API_INTERNAL_URL.replace(/\/$/, '')}/transport/ingest`
       : 'http://localhost:4000/api/v1/transport/ingest',
     ingestSharedSecret,
     relayHost: env.SMTP_RELAY_HOST ?? '127.0.0.1',

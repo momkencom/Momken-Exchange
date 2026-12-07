@@ -1,3 +1,5 @@
+import { isAbsolute, resolve } from 'node:path';
+
 export type DatabaseProvider = 'sqlite' | 'postgresql';
 
 export interface DatabaseConfig {
@@ -25,13 +27,27 @@ export function resolveDatabaseConfig(
     throw new Error('Production deployments must use PostgreSQL.');
   }
 
-  const url =
-    env.DATABASE_URL ??
-    (provider === 'sqlite' ? 'file:./dev.db' : undefined);
+  if (nodeEnv !== 'production' && provider !== 'sqlite') {
+    throw new Error('Development must use SQLite.');
+  }
 
-  if (!url) {
+  const configuredUrl =
+    env.DATABASE_URL ??
+    (provider === 'sqlite' ? 'file:./data/dev.db' : undefined);
+
+  if (!configuredUrl) {
     throw new Error('DATABASE_URL is required when using PostgreSQL.');
   }
+
+  if (provider === 'sqlite' && !configuredUrl.startsWith('file:')) {
+    throw new Error('SQLite DATABASE_URL must use a file: URL.');
+  }
+
+  const url = provider === 'sqlite'
+    ? `file:${isAbsolute(configuredUrl.slice('file:'.length))
+        ? configuredUrl.slice('file:'.length)
+        : resolve(__dirname, '..', configuredUrl.slice('file:'.length))}`
+    : configuredUrl;
 
   if (provider === 'sqlite' && !url.startsWith('file:')) {
     throw new Error('SQLite DATABASE_URL must use a file: URL.');

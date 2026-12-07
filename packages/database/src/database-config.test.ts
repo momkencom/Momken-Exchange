@@ -1,12 +1,23 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { resolve } from 'node:path';
 import { resolveDatabaseConfig } from './database-config';
 
 describe('resolveDatabaseConfig', () => {
   it('defaults development to the local SQLite database', () => {
     assert.deepEqual(resolveDatabaseConfig({ NODE_ENV: 'development' }), {
       provider: 'sqlite',
-      url: 'file:./dev.db',
+      url: `file:${resolve(__dirname, '../data/dev.db')}`,
+    });
+  });
+
+  it('normalizes a relative SQLite URL to the shared package database path', () => {
+    assert.deepEqual(resolveDatabaseConfig({
+      NODE_ENV: 'development',
+      DATABASE_URL: 'file:./data/dev.db',
+    }), {
+      provider: 'sqlite',
+      url: `file:${resolve(__dirname, '../data/dev.db')}`,
     });
   });
 
@@ -20,6 +31,18 @@ describe('resolveDatabaseConfig', () => {
         provider: 'postgresql',
         url: 'postgresql://exchange:secret@db:5432/exchange',
       }
+    );
+  });
+
+  it('rejects PostgreSQL in development so local work always uses SQLite', () => {
+    assert.throws(
+      () =>
+        resolveDatabaseConfig({
+          NODE_ENV: 'development',
+          DATABASE_PROVIDER: 'postgresql',
+          DATABASE_URL: 'postgresql://localhost/exchange',
+        }),
+      /Development must use SQLite/
     );
   });
 
@@ -51,7 +74,7 @@ describe('resolveDatabaseConfig', () => {
     assert.throws(
       () =>
         resolveDatabaseConfig({
-          NODE_ENV: 'development',
+          NODE_ENV: 'production',
           DATABASE_PROVIDER: 'postgresql',
         }),
       /DATABASE_URL is required/
