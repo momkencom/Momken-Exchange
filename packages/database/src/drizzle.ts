@@ -36,3 +36,8 @@ export const db: any = runtime.db;
 export const closeDatabase: () => void | Promise<void> = runtime.close;
 export const databaseProvider = resolveDatabaseConfig().provider;
 export { and, eq, gt, isNull } from 'drizzle-orm';
+
+export function withTransaction<T>(sqliteWork: (tx: any) => T, postgresWork: (tx: any) => Promise<T>): Promise<T> {
+  if (databaseProvider === 'sqlite') return Promise.resolve(runtime.db.transaction(sqliteWork));
+  return runtime.db.transaction(postgresWork);
+}

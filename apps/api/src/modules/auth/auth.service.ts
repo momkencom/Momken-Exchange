@@ -7,7 +7,7 @@ import {
   HttpStatus,
   UnauthorizedException,
 } from '@nestjs/common';
-import { db, tables, databaseProvider, and, eq, gt, isNull, or, lt, sql } from '@vanguard/database';
+import { db, tables, withTransaction, and, eq, gt, isNull, or, lt, sql } from '@vanguard/database';
 import * as argon2 from 'argon2';
 import { randomUUID } from 'node:crypto';
 import type { AuthLoginInput, DisableMfaInput } from '@vanguard/validators';
@@ -32,10 +32,7 @@ const MAX_FAILED_LOGIN_ATTEMPTS = 5;
 const ACCOUNT_LOCK_MINUTES = 15;
 const MFA_RECOVERY_CODE_COUNT = 10;
 
-function withTransaction<T>(sqliteWork: (tx: any) => T, postgresWork: (tx: any) => Promise<T>): Promise<T> {
-  if (databaseProvider === 'sqlite') return Promise.resolve(db.transaction(sqliteWork));
-  return db.transaction(postgresWork);
-}
+
 
 export interface AuthRequestMetadata {
   ipAddress?: string;

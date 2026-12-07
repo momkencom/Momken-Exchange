@@ -68,5 +68,5 @@ export function createTenantRepositories(ctx: TenantContext) {
   };
 }
 
-export { db, tables, databaseProvider } from './drizzle';
-export { and, eq, gt, isNull, or, lt, sql } from 'drizzle-orm';
+export { db, tables, databaseProvider, withTransaction } from './drizzle';
+export { and, eq, gt, isNull, or, lt, sql, asc, desc, inArray } from 'drizzle-orm';
