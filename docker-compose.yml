@@ -62,6 +62,7 @@ services:
       S3_ENDPOINT: http://minio:9000
       S3_BUCKET: exchange-attachments
       JWT_SECRET: ${JWT_SECRET:-change-me-in-production}
+      INGEST_SHARED_SECRET: ${INGEST_SHARED_SECRET:?Set INGEST_SHARED_SECRET to a random value of at least 32 characters}
       PORT: 4000
     ports:
       - "4000:4000"
@@ -82,7 +83,7 @@ services:
       SMTP_RELAY_HOST: ${SMTP_RELAY_HOST:-localhost}
       SMTP_RELAY_PORT: ${SMTP_RELAY_PORT:-1025}
       API_INTERNAL_URL: http://api:4000/api/v1
-      INGEST_SHARED_SECRET: ${INGEST_SHARED_SECRET:-dev-ingest-hmac-secret}
+      INGEST_SHARED_SECRET: ${INGEST_SHARED_SECRET:?Set INGEST_SHARED_SECRET to a random value of at least 32 characters}
       REDIS_URL: redis://redis:6379
     ports:
       - "2525:2525"
