@@ -287,6 +287,8 @@ export interface AuditLogView {
   details: string;
 }
 
+export type DkimEvaluationStatus = 'SIGNED' | 'PASS' | 'FAIL' | 'NONE' | 'SOFTFAIL';
+
 export interface MailDeliveryView {
   id: string;
   organizationId: string;
@@ -298,6 +300,24 @@ export interface MailDeliveryView {
   status: 'DELIVERED' | 'QUARANTINED' | 'REJECTED' | 'QUEUED';
   diagnosticText: string;
   processedAt: string;
+  subject?: string;
+  relayHost?: string;
+  relayPort?: number;
+  tlsVersion?: string;
+  tlsCipher?: string;
+  dkimStatus?: DkimEvaluationStatus;
+  dkimSelector?: string;
+  dkimDomain?: string;
+  dkimSignatureHeader?: string;
+  dkimKeyLengthBits?: number;
+  dkimCanonicalization?: string;
+  dkimAlgorithm?: string;
+  authResultsHeader?: string;
+  latencyMs?: number;
+  heloHost?: string;
+  clientIp?: string;
+  smtpTranscript?: string[];
+  rawMimePreview?: string;
 }
 
 export interface NestDomainModuleSpec {
@@ -309,3 +329,55 @@ export interface NestDomainModuleSpec {
   keyEndpoints: string[];
   tenantIsolationRule: string;
 }
+
+export interface ApiKeyRecord {
+  id: string;
+  organizationId: string;
+  name: string;
+  keyPrefix: string;
+  keyHash: string;
+  scopes: string[];
+  createdAt: string;
+  expiresAt?: string;
+  lastUsedAt?: string;
+  createdBy: string;
+}
+
+export interface SetupPrerequisiteCheck {
+  id: string;
+  name: string;
+  status: 'READY' | 'WARNING' | 'FAILED';
+  details: string;
+  required: boolean;
+}
+
+export interface SetupStateSummary {
+  isSetupCompleted: boolean;
+  completedAt?: string;
+  primaryTenantId: string;
+  primaryDomain: string;
+  activeMailboxCount: number;
+  checks: SetupPrerequisiteCheck[];
+  defaultAdminEmail: string;
+  deploymentOptions: {
+    composeReady: boolean;
+    coolifyReady: boolean;
+    mcpReady: boolean;
+  };
+}
+
+export interface SetupBootstrapInput {
+  organizationName: string;
+  primaryDomain: string;
+  adminDisplayName: string;
+  adminEmail: string;
+  adminPassword?: string;
+  plan?: TenantPlan;
+  enableLitigationHold?: boolean;
+  smtpRelayHost?: string;
+  smtpRelayPort?: number;
+  dkimSelector?: string;
+  dmarcPolicy?: 'none' | 'quarantine' | 'reject';
+  generateMasterApiKey?: boolean;
+}
+

@@ -6,11 +6,12 @@ import {
   MCP_RESOURCES,
   MCP_PROMPTS,
 } from '@/apps/mcp-server/src/index';
-import { resolveMcpIssuerOrigin } from '@/lib/mcp-adapter';
+import { ensureOAuthClientsHydrated, resolveMcpIssuerOrigin } from '@/lib/mcp-adapter';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
+  await ensureOAuthClientsHydrated();
   const origin = resolveMcpIssuerOrigin(req);
   return NextResponse.json(
     {

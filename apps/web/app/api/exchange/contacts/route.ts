@@ -1,8 +1,10 @@
-import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
+import { prisma } from '@/packages/database/src/index';
 import { CreateContactSchema } from '@/packages/validators/src/index';
 import { getTenantDataset } from '@/lib/exchange-store';
-import type { ContactView } from '@/packages/types/src/index';
+import { createContactDb } from '@/lib/exchange-mutations';
+
+export const dynamic = 'force-dynamic';
 
 export async function POST(req: NextRequest) {
   const body = await req.json();
@@ -14,36 +16,18 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const input = parsed.data;
-  const dataset = getTenantDataset(input.organizationId);
-  if (!dataset) {
-    return NextResponse.json({ error: 'Tenant organization not found' }, { status: 404 });
+  try {
+    const contact = await createContactDb(parsed.data);
+    return NextResponse.json({ contact });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Failed to create contact';
+    const status = message.includes('already exists')
+      ? 409
+      : message.includes('not found')
+        ? 404
+        : 400;
+    return NextResponse.json({ error: message }, { status });
   }
-
-  const duplicate = dataset.contacts.some(
-    (c) => c.email.toLowerCase() === input.email.toLowerCase()
-  );
-  if (duplicate) {
-    return NextResponse.json(
-      { error: `Contact '${input.email}' already exists in this organization.` },
-      { status: 409 }
-    );
-  }
-
-  const contact: ContactView = {
-    id: `cnt_${crypto.randomUUID().slice(0, 8)}`,
-    organizationId: input.organizationId,
-    displayName: input.displayName,
-    email: input.email.toLowerCase(),
-    phone: input.phone || '+1 (415) 555-0100',
-    department: input.department || 'External Partner',
-    jobTitle: input.jobTitle || 'Contact',
-    company: input.company || dataset.organization.name,
-    isDirectoryUser: false,
-  };
-
-  dataset.contacts.push(contact);
-  return NextResponse.json({ contact });
 }
 
 export async function PATCH(req: NextRequest) {
@@ -57,22 +41,26 @@ export async function PATCH(req: NextRequest) {
     company?: string;
   };
 
-  const dataset = getTenantDataset(body.organizationId);
-  if (!dataset) {
-    return NextResponse.json({ error: 'Tenant organization not found' }, { status: 404 });
-  }
-
-  const contact = dataset.contacts.find((c) => c.id === body.contactId);
-  if (!contact) {
+  const existing = await prisma.contact.findFirst({
+    where: { id: body.contactId, organizationId: body.organizationId },
+  });
+  if (!existing) {
     return NextResponse.json({ error: 'Contact not found in tenant' }, { status: 404 });
   }
 
-  if (body.displayName?.trim()) contact.displayName = body.displayName.trim();
-  if (typeof body.phone === 'string') contact.phone = body.phone.trim();
-  if (typeof body.department === 'string') contact.department = body.department.trim();
-  if (typeof body.jobTitle === 'string') contact.jobTitle = body.jobTitle.trim();
-  if (typeof body.company === 'string') contact.company = body.company.trim();
+  await prisma.contact.update({
+    where: { id: existing.id },
+    data: {
+      ...(body.displayName?.trim() ? { displayName: body.displayName.trim() } : {}),
+      ...(typeof body.phone === 'string' ? { phone: body.phone.trim() } : {}),
+      ...(typeof body.department === 'string' ? { department: body.department.trim() } : {}),
+      ...(typeof body.jobTitle === 'string' ? { jobTitle: body.jobTitle.trim() } : {}),
+      ...(typeof body.company === 'string' ? { company: body.company.trim() } : {}),
+    },
+  });
 
+  const dataset = await getTenantDataset(body.organizationId);
+  const contact = dataset?.contacts.find((c) => c.id === existing.id);
   return NextResponse.json({ contact });
 }
 
@@ -82,12 +70,9 @@ export async function DELETE(req: NextRequest) {
     contactId: string;
   };
 
-  const dataset = getTenantDataset(body.organizationId);
-  if (!dataset) {
-    return NextResponse.json({ error: 'Tenant organization not found' }, { status: 404 });
-  }
-
-  const target = dataset.contacts.find((c) => c.id === body.contactId);
+  const target = await prisma.contact.findFirst({
+    where: { id: body.contactId, organizationId: body.organizationId },
+  });
   if (!target) {
     return NextResponse.json({ error: 'Contact not found in tenant' }, { status: 404 });
   }
@@ -99,6 +84,6 @@ export async function DELETE(req: NextRequest) {
     );
   }
 
-  dataset.contacts = dataset.contacts.filter((c) => c.id !== body.contactId);
+  await prisma.contact.delete({ where: { id: target.id } });
   return NextResponse.json({ deletedContactId: body.contactId });
 }

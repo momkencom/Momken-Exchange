@@ -1,12 +1,18 @@
-import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
+import { prisma } from '@/packages/database/src/index';
 import {
   CreateCustomFolderSchema,
   CreatePersonalRuleSchema,
   UpdateMailboxPrefsSchema,
 } from '@/packages/validators/src/index';
-import { getTenantDataset } from '@/lib/exchange-store';
-import type { CustomFolderView, EmailRuleView, MailboxPreferencesView } from '@/packages/types/src/index';
+import { ensureSystemFolder, getTenantDataset } from '@/lib/exchange-store';
+import {
+  createCustomFolderDb,
+  createPersonalRuleDb,
+  upsertMailboxPrefsDb,
+} from '@/lib/exchange-mutations';
+
+export const dynamic = 'force-dynamic';
 
 export async function POST(req: NextRequest) {
   const body = await req.json();
@@ -19,26 +25,17 @@ export async function POST(req: NextRequest) {
         { status: 400 }
       );
     }
-    const input = parsed.data;
-    const dataset = getTenantDataset(input.organizationId);
+    const dataset = await getTenantDataset(parsed.data.organizationId);
     if (!dataset) {
       return NextResponse.json({ error: 'Tenant organization not found' }, { status: 404 });
     }
-    const exists = dataset.customFolders.some(
-      (f) => f.name.toLowerCase() === input.name.toLowerCase()
-    );
-    if (exists) {
-      return NextResponse.json({ error: `Folder '${input.name}' already exists.` }, { status: 409 });
+    try {
+      const folder = await createCustomFolderDb(parsed.data);
+      return NextResponse.json({ folder });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to create folder';
+      return NextResponse.json({ error: msg }, { status: msg.includes('already exists') ? 409 : 400 });
     }
-    const folder: CustomFolderView = {
-      id: `fld_${crypto.randomUUID().slice(0, 8)}`,
-      organizationId: input.organizationId,
-      mailboxId: input.mailboxId,
-      name: input.name,
-      parentFolderId: input.parentFolderId,
-    };
-    dataset.customFolders.push(folder);
-    return NextResponse.json({ folder });
   }
 
   if (body.kind === 'INBOX_RULE') {
@@ -50,7 +47,7 @@ export async function POST(req: NextRequest) {
       );
     }
     const input = parsed.data;
-    const dataset = getTenantDataset(input.organizationId);
+    const dataset = await getTenantDataset(input.organizationId);
     if (!dataset) {
       return NextResponse.json({ error: 'Tenant organization not found' }, { status: 404 });
     }
@@ -60,20 +57,7 @@ export async function POST(req: NextRequest) {
         { status: 400 }
       );
     }
-    const rule: EmailRuleView = {
-      id: `mrule_${crypto.randomUUID().slice(0, 8)}`,
-      organizationId: input.organizationId,
-      mailboxId: input.mailboxId,
-      name: input.name,
-      isEnabled: true,
-      matchFromContains: input.matchFromContains || undefined,
-      matchSubjectContains: input.matchSubjectContains || undefined,
-      moveToFolder: input.moveToFolder,
-      moveToCustomFolder: input.moveToCustomFolder || undefined,
-      addCategory: input.addCategory || undefined,
-      markAsRead: input.markAsRead,
-    };
-    dataset.mailboxRules.push(rule);
+    const rule = await createPersonalRuleDb(input);
     return NextResponse.json({ rule });
   }
 
@@ -85,32 +69,12 @@ export async function POST(req: NextRequest) {
         { status: 400 }
       );
     }
-    const input = parsed.data;
-    const dataset = getTenantDataset(input.organizationId);
+    const dataset = await getTenantDataset(parsed.data.organizationId);
     if (!dataset) {
       return NextResponse.json({ error: 'Tenant organization not found' }, { status: 404 });
     }
-    let prefs = dataset.mailboxPreferences.find((p) => p.mailboxId === input.mailboxId);
-    if (!prefs) {
-      const newPrefs: MailboxPreferencesView = {
-        mailboxId: input.mailboxId,
-        organizationId: input.organizationId,
-        signatureText: input.signatureText,
-        autoAppendSignature: input.autoAppendSignature,
-        oofEnabled: input.oofEnabled,
-        oofSubject: input.oofSubject,
-        oofMessage: input.oofMessage,
-      };
-      dataset.mailboxPreferences.push(newPrefs);
-      prefs = newPrefs;
-    } else {
-      prefs.signatureText = input.signatureText;
-      prefs.autoAppendSignature = input.autoAppendSignature;
-      prefs.oofEnabled = input.oofEnabled;
-      prefs.oofSubject = input.oofSubject;
-      prefs.oofMessage = input.oofMessage;
-    }
-    return NextResponse.json({ preferences: prefs });
+    const preferences = await upsertMailboxPrefsDb(parsed.data);
+    return NextResponse.json({ preferences });
   }
 
   return NextResponse.json({ error: 'Unsupported mailbox preference operation' }, { status: 400 });
@@ -124,24 +88,31 @@ export async function PATCH(req: NextRequest) {
     audience?: 'USER' | 'ADMIN' | 'ALL';
   };
 
-  const dataset = getTenantDataset(body.organizationId);
-  if (!dataset) {
-    return NextResponse.json({ error: 'Tenant organization not found' }, { status: 404 });
-  }
-
   if (body.kind === 'TOGGLE_RULE' && body.targetId) {
-    const rule = dataset.mailboxRules.find((r) => r.id === body.targetId);
-    if (!rule) return NextResponse.json({ error: 'Rule not found' }, { status: 404 });
-    rule.isEnabled = !rule.isEnabled;
-    return NextResponse.json({ rule });
+    const ruleRow = await prisma.emailRule.findFirst({
+      where: { id: body.targetId, organizationId: body.organizationId },
+    });
+    if (!ruleRow) return NextResponse.json({ error: 'Rule not found' }, { status: 404 });
+    const updated = await prisma.emailRule.update({
+      where: { id: ruleRow.id },
+      data: { isEnabled: !ruleRow.isEnabled },
+    });
+    const dataset = await getTenantDataset(body.organizationId);
+    return NextResponse.json({
+      rule: dataset?.mailboxRules.find((r) => r.id === updated.id),
+    });
   }
 
   if (body.kind === 'MARK_NOTIFICATIONS_READ') {
-    for (const n of dataset.notifications) {
-      if (!body.audience || body.audience === 'ALL' || n.audience === body.audience || n.audience === 'ALL') {
-        n.isRead = true;
-      }
-    }
+    await prisma.notification.updateMany({
+      where: {
+        organizationId: body.organizationId,
+        ...(body.audience && body.audience !== 'ALL'
+          ? { audience: { in: [body.audience, 'ALL'] } }
+          : {}),
+      },
+      data: { isRead: true },
+    });
     return NextResponse.json({ ok: true });
   }
 
@@ -155,28 +126,29 @@ export async function DELETE(req: NextRequest) {
     targetId: string;
   };
 
-  const dataset = getTenantDataset(body.organizationId);
-  if (!dataset) {
-    return NextResponse.json({ error: 'Tenant organization not found' }, { status: 404 });
-  }
-
   if (body.kind === 'CUSTOM_FOLDER') {
-    const folder = dataset.customFolders.find((f) => f.id === body.targetId);
+    const folder = await prisma.folder.findFirst({
+      where: { id: body.targetId, organizationId: body.organizationId, systemType: 'CUSTOM' },
+    });
     if (folder) {
-      // Return messages in deleted custom folder back to ARCHIVE safely
-      for (const msg of dataset.messages) {
-        if (msg.folder === 'CUSTOM' && msg.customFolderName === folder.name) {
-          msg.folder = 'ARCHIVE';
-          msg.customFolderName = undefined;
-        }
-      }
-      dataset.customFolders = dataset.customFolders.filter((f) => f.id !== body.targetId);
+      const archiveId = await ensureSystemFolder(
+        body.organizationId,
+        folder.mailboxId,
+        'ARCHIVE'
+      );
+      await prisma.emailMessage.updateMany({
+        where: { folderId: folder.id },
+        data: { folderId: archiveId, customFolderName: null },
+      });
+      await prisma.folder.delete({ where: { id: folder.id } });
     }
     return NextResponse.json({ deletedId: body.targetId });
   }
 
   if (body.kind === 'INBOX_RULE') {
-    dataset.mailboxRules = dataset.mailboxRules.filter((r) => r.id !== body.targetId);
+    await prisma.emailRule.deleteMany({
+      where: { id: body.targetId, organizationId: body.organizationId },
+    });
     return NextResponse.json({ deletedId: body.targetId });
   }
 

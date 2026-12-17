@@ -12,6 +12,7 @@ import {
   Mail,
   Moon,
   Plug,
+  Rocket,
   Server,
   Shield,
   SlidersHorizontal,
@@ -30,8 +31,9 @@ import {
 import { AdminCenterWorkspace, type AdminTab } from '@/components/exchange/AdminCenterWorkspace';
 import { SmtpTransportConsole } from '@/components/exchange/SmtpTransportConsole';
 import { McpOAuthConsole } from '@/components/exchange/McpOAuthConsole';
+import { FirstSetupWizard } from '@/components/exchange/FirstSetupWizard';
 
-type AdminPortalSection = AdminTab | 'TRANSPORT' | 'MCP';
+type AdminPortalSection = AdminTab | 'TRANSPORT' | 'MCP' | 'SETUP';
 
 interface TenantOption {
   id: string;
@@ -55,7 +57,7 @@ export function AdminPortalShell({
   initialLocale = 'en',
   initialDarkMode = false,
 }: AdminPortalShellProps) {
-  const [organizations] = useState<TenantOption[]>(initialOrganizations);
+  const [organizations, setOrganizations] = useState<TenantOption[]>(initialOrganizations);
   const [activeOrgId, setActiveOrgId] = useState(initialDataset.organization.id);
   const [dataset, setDataset] = useState<ExchangeTenantDataset>(initialDataset);
   const [section, setSection] = useState<AdminPortalSection>('OVERVIEW');
@@ -114,7 +116,13 @@ export function AdminPortalShell({
         { cache: 'no-store' }
       );
       if (res.ok) {
-        const data = (await res.json()) as { dataset: ExchangeTenantDataset };
+        const data = (await res.json()) as {
+          organizations?: TenantOption[];
+          dataset: ExchangeTenantDataset;
+        };
+        if (data.organizations) {
+          setOrganizations(data.organizations);
+        }
         setDataset(data.dataset);
       }
     },
@@ -156,6 +164,7 @@ export function AdminPortalShell({
     { key: 'RULES_AUDIT', label: t.adminRulesAudit, shortLabel: t.adminShortRules, icon: Shield },
     { key: 'TRANSPORT', label: t.adminTransport, shortLabel: t.adminShortTransport, icon: Server },
     { key: 'MCP', label: t.adminMcp, shortLabel: t.adminShortMcp, icon: Plug },
+    { key: 'SETUP', label: t.adminSetup, shortLabel: t.adminShortSetup, icon: Rocket },
     { key: 'ARCHITECTURE', label: t.adminArchitecture, shortLabel: t.adminShortArchitecture, icon: Layers },
   ];
 
@@ -172,8 +181,8 @@ export function AdminPortalShell({
           </span>
         </div>
 
-        <nav aria-label={t.adminBrand} className="hidden lg:flex items-center gap-5">
-          {navItems.slice(0, 6).map((item) => {
+        <nav aria-label={t.adminBrand} className="hidden lg:flex items-center gap-4">
+          {navItems.slice(0, 7).map((item) => {
             const active = section === item.key;
             return (
               <button
@@ -218,6 +227,14 @@ export function AdminPortalShell({
               {dataset.organization.primaryDomain}
             </span>
           </button>
+
+          <Link
+            href="/setup"
+            className="hidden sm:inline-flex min-h-[40px] md:min-h-0 px-2.5 py-1.5 rounded-lg md:rounded-md border border-white/20 bg-white/10 hover:bg-white/15 text-white text-xs font-medium whitespace-nowrap shrink-0 items-center gap-1 transition-colors"
+          >
+            <Rocket className="w-3.5 h-3.5 shrink-0" />
+            <span>{t.adminShortSetup}</span>
+          </Link>
 
           <Link
             href="/"
@@ -402,6 +419,14 @@ export function AdminPortalShell({
                   }
                   onRefreshWorkspace={() => refreshWorkspace(activeOrgId)}
                 />
+              ) : section === 'SETUP' ? (
+                <FirstSetupWizard
+                  embeddedInAdmin
+                  initialLocale={locale}
+                  initialDarkMode={darkMode}
+                  organizationId={activeOrgId}
+                  onSetupComplete={() => refreshWorkspace(activeOrgId)}
+                />
               ) : (
                 <AdminCenterWorkspace
                   locale={locale}
@@ -425,10 +450,10 @@ export function AdminPortalShell({
         </main>
       </div>
 
-      {/* Mobile Bottom Navigation for Admin Portal (7 Admin Sections) */}
+      {/* Mobile Bottom Navigation for Admin Portal (8 Admin Sections) */}
       <nav
         aria-label={t.adminBrand}
-        className="lg:hidden fixed bottom-0 inset-x-0 z-40 h-[60px] bg-white/95 dark:bg-[#1f1f1f]/95 backdrop-blur-md border-t border-[#e0e0e0] dark:border-[#2e2e2e] grid grid-cols-7 items-center px-1"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-40 h-[60px] bg-white/95 dark:bg-[#1f1f1f]/95 backdrop-blur-md border-t border-[#e0e0e0] dark:border-[#2e2e2e] grid grid-cols-8 items-center px-1"
       >
         {navItems.map((item) => {
           const Icon = item.icon;

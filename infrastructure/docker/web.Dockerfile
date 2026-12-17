@@ -8,6 +8,7 @@ COPY turbo.json ./
 COPY apps ./apps
 COPY packages ./packages
 RUN npm install --no-audit --no-fund
+RUN npm run db:generate:postgresql --workspace=@vanguard/database
 RUN mkdir -p apps/web/public
 RUN npm run build --workspace=apps/web
 
@@ -21,6 +22,9 @@ ENV HOSTNAME=0.0.0.0
 COPY --from=builder --chown=node:node /app/apps/web/.next/standalone ./
 COPY --from=builder --chown=node:node /app/apps/web/.next/static ./apps/web/.next/static
 COPY --from=builder --chown=node:node /app/apps/web/public ./apps/web/public
+COPY --from=builder --chown=node:node /app/node_modules/.prisma ./node_modules/.prisma
+COPY --from=builder --chown=node:node /app/node_modules/@prisma ./node_modules/@prisma
+COPY --from=builder --chown=node:node /app/packages/database/prisma/schema.prisma ./packages/database/prisma/schema.prisma
 
 USER node
 EXPOSE 3000

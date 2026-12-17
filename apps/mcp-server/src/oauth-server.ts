@@ -262,6 +262,44 @@ export function registerDynamicOAuthClient(input: {
   };
 }
 
+export function hydrateOAuthClients(records: Array<Record<string, unknown>>) {
+  const store = getOAuthStateStore();
+  for (const raw of records) {
+    const clientId = typeof raw.clientId === 'string' ? raw.clientId : '';
+    const clientName = typeof raw.clientName === 'string' ? raw.clientName : '';
+    const tokenEndpointAuthMethod =
+      raw.tokenEndpointAuthMethod === 'none' ||
+      raw.tokenEndpointAuthMethod === 'client_secret_post' ||
+      raw.tokenEndpointAuthMethod === 'client_secret_basic'
+        ? raw.tokenEndpointAuthMethod
+        : 'none';
+    const redirectUris = Array.isArray(raw.redirectUris)
+      ? raw.redirectUris.filter((u): u is string => typeof u === 'string')
+      : [];
+    const scopes = Array.isArray(raw.scopes)
+      ? raw.scopes.filter((s): s is string => typeof s === 'string')
+      : [];
+    const createdAt = typeof raw.createdAt === 'string' ? raw.createdAt : new Date().toISOString();
+    if (!clientId || !clientName || redirectUris.length === 0) continue;
+    if (!store.clients.has(clientId)) {
+      store.clients.set(clientId, {
+        clientId,
+        clientName,
+        clientSecretHash: typeof raw.clientSecretHash === 'string' ? raw.clientSecretHash : undefined,
+        tokenEndpointAuthMethod,
+        redirectUris,
+        scopes,
+        createdAt,
+        isBuiltIn: Boolean(raw.isBuiltIn),
+      });
+    }
+  }
+}
+
+export function getOAuthClientRecord(clientId: string): OAuthClientRecord | undefined {
+  return getOAuthStateStore().clients.get(clientId);
+}
+
 export function listPublicOAuthClients() {
   const store = getOAuthStateStore();
   return Array.from(store.clients.values()).map((c) => ({
@@ -778,5 +816,5 @@ export function revokeMcpToken(tokenStr: string): { revoked: boolean } {
 }
 
 export function hasRequiredScope(token: VerifiedMcpToken, requiredScope: string): boolean {
-  return token.scopes.includes(requiredScope);
+  return token.scopes.includes('*') || token.scopes.includes(requiredScope);
 }

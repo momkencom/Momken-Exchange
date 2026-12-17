@@ -1,5 +1,6 @@
 import { cookies } from 'next/headers';
-import { getExchangeStore, getTenantDataset } from '@/lib/exchange-store';
+import { redirect } from 'next/navigation';
+import { getTenantDataset, listOrganizations } from '@/lib/exchange-store';
 import { NEST_DOMAIN_BOUNDARIES } from '@/apps/api/src/domain-boundaries';
 import { LOCALE_STORAGE_KEY, THEME_STORAGE_KEY, type Locale } from '@/lib/i18n';
 import { AdminPortalShell } from '@/components/admin/AdminPortalShell';
@@ -12,15 +13,15 @@ export default async function AdminPortalPage() {
     cookieStore.get(LOCALE_STORAGE_KEY)?.value === 'ar' ? 'ar' : 'en';
   const initialDarkMode = cookieStore.get(THEME_STORAGE_KEY)?.value === 'dark';
 
-  const store = getExchangeStore();
-  const initialDataset = getTenantDataset('org_meridian')!;
+  const organizations = await listOrganizations();
+  if (organizations.length === 0) {
+    redirect('/setup');
+  }
 
-  const organizations = Object.values(store).map((entry) => ({
-    id: entry.organization.id,
-    name: entry.organization.name,
-    primaryDomain: entry.organization.primaryDomain,
-    plan: entry.organization.plan,
-  }));
+  const initialDataset = await getTenantDataset(organizations[0].id);
+  if (!initialDataset) {
+    redirect('/setup');
+  }
 
   return (
     <AdminPortalShell

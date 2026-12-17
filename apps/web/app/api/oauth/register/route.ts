@@ -1,10 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { registerDynamicOAuthClient } from '@/apps/mcp-server/src/index';
+import { getOAuthClientRecord, registerDynamicOAuthClient } from '@/apps/mcp-server/src/index';
+import { savePersistedOAuthClient } from '@/lib/exchange-store';
+import { ensureOAuthClientsHydrated } from '@/lib/mcp-adapter';
 
 export const dynamic = 'force-dynamic';
 
 export async function POST(req: NextRequest) {
   try {
+    await ensureOAuthClientsHydrated();
     const body = (await req.json()) as {
       client_name?: string;
       redirect_uris?: string[];
@@ -27,6 +30,11 @@ export async function POST(req: NextRequest) {
         },
         { status: result.status }
       );
+    }
+
+    const fullRecord = getOAuthClientRecord(result.client.client_id);
+    if (fullRecord) {
+      await savePersistedOAuthClient(fullRecord as unknown as Record<string, unknown>);
     }
 
     return NextResponse.json(result.client, {

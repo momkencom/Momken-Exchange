@@ -1,21 +1,57 @@
+import { existsSync } from 'node:fs';
+import { resolve as resolvePath } from 'node:path';
 import { PrismaClient as PostgresPrismaClient } from '@prisma/client';
 import { resolveDatabaseConfig } from './database-config';
 import { TenantContext, buildTenantScopedWhere, assertSameTenant } from './tenant-guard';
 
 export * from './tenant-guard';
 export { Prisma } from '@prisma/client';
+export { resolveDatabaseConfig };
 
 const databaseConfig = resolveDatabaseConfig();
 
-let RuntimePrismaClient: typeof PostgresPrismaClient = PostgresPrismaClient;
-try {
-  if (databaseConfig.provider === 'sqlite') {
-    RuntimePrismaClient = (require('../generated/sqlite') as {
-      PrismaClient: typeof PostgresPrismaClient;
-    }).PrismaClient;
+function findDatabasePackageRoot(): string {
+  const candidates = [
+    resolvePath(__dirname, '..'),
+    resolvePath(process.cwd(), 'packages/database'),
+    resolvePath(process.cwd(), '../../packages/database'),
+    process.cwd(),
+  ];
+  for (const candidate of candidates) {
+    if (existsSync(resolvePath(candidate, 'prisma/schema.sqlite.prisma'))) {
+      return candidate;
+    }
   }
-} catch {
-  console.warn('[AI Studio] SQLite Prisma client not generated — using mock');
+  return resolvePath(__dirname, '..');
+}
+
+const databasePackageRoot = findDatabasePackageRoot();
+
+function resolveRuntimeDatabaseUrl(): string {
+  if (databaseConfig.provider === 'sqlite' && databaseConfig.url.startsWith('file:.')) {
+    const relativePath = databaseConfig.url.slice('file:'.length);
+    return `file:${resolvePath(databasePackageRoot, 'prisma', relativePath)}`;
+  }
+  return databaseConfig.url;
+}
+
+const runtimeDatabaseUrl = resolveRuntimeDatabaseUrl();
+
+let RuntimePrismaClient: typeof PostgresPrismaClient = PostgresPrismaClient;
+if (databaseConfig.provider === 'sqlite') {
+  try {
+    const sqliteClientDir = resolvePath(databasePackageRoot, 'generated/sqlite');
+    const dynamicRequire = Function('id', 'return require(id)') as (id: string) => {
+      PrismaClient: typeof PostgresPrismaClient;
+    };
+    RuntimePrismaClient = dynamicRequire(sqliteClientDir).PrismaClient;
+  } catch (error) {
+    throw new Error(
+      `SQLite Prisma client is not generated. Run "npm run db:generate:sqlite --workspace=@vanguard/database". ${
+        error instanceof Error ? error.message : String(error)
+      }`
+    );
+  }
 }
 
 export type PrismaClient = InstanceType<typeof PostgresPrismaClient>;
@@ -23,35 +59,24 @@ export const PrismaClient = RuntimePrismaClient;
 
 const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient };
 
-function createMockPrisma(): PrismaClient {
-  const noOp = {
-    findMany: async () => [],
-    findFirst: async () => null,
-    findUnique: async () => null,
-    create: async (d: { data?: unknown }) => d?.data ?? {},
-    update: async (d: { data?: unknown }) => d?.data ?? {},
-    delete: async () => ({}),
-  };
-  return new Proxy({}, { get: () => noOp }) as unknown as PrismaClient;
-}
-
-let prismaInstance: PrismaClient;
-try {
-  prismaInstance =
-    globalForPrisma.prisma ??
-    (new RuntimePrismaClient({
-      datasources: { db: { url: databaseConfig.url } },
-      log: process.env.NODE_ENV === 'development' ? ['warn', 'error'] : ['error'],
-    }) as PrismaClient);
-} catch {
-  console.warn('[AI Studio] Database not connected — using mock');
-  prismaInstance = createMockPrisma();
-}
+const prismaInstance: PrismaClient =
+  globalForPrisma.prisma ??
+  (new RuntimePrismaClient({
+    datasources: { db: { url: runtimeDatabaseUrl } },
+    log: process.env.NODE_ENV === 'development' ? ['warn', 'error'] : ['error'],
+  }) as PrismaClient);
 
 export const prisma: PrismaClient = prismaInstance;
 
 if (process.env.NODE_ENV !== 'production') {
   globalForPrisma.prisma = prisma;
+}
+
+export function getActiveDatabaseInfo() {
+  return {
+    provider: databaseConfig.provider,
+    url: databaseConfig.provider === 'sqlite' ? runtimeDatabaseUrl : '[postgresql-configured]',
+  };
 }
 
 /**

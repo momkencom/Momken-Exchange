@@ -1,8 +1,11 @@
-import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
+import { prisma } from '@/packages/database/src/index';
 import { CreateNoteSchema, CreateTaskSchema } from '@/packages/validators/src/index';
 import { getTenantDataset } from '@/lib/exchange-store';
+import { createNoteDb, createTaskDb } from '@/lib/exchange-mutations';
 import type { NoteView, TaskView } from '@/packages/types/src/index';
+
+export const dynamic = 'force-dynamic';
 
 export async function POST(req: NextRequest) {
   const body = await req.json();
@@ -15,21 +18,11 @@ export async function POST(req: NextRequest) {
         { status: 400 }
       );
     }
-    const input = parsedNote.data;
-    const dataset = getTenantDataset(input.organizationId);
+    const dataset = await getTenantDataset(parsedNote.data.organizationId);
     if (!dataset) {
       return NextResponse.json({ error: 'Tenant organization not found' }, { status: 404 });
     }
-
-    const note: NoteView = {
-      id: `note_${crypto.randomUUID().slice(0, 8)}`,
-      organizationId: input.organizationId,
-      title: input.title,
-      content: input.content,
-      color: input.color,
-      updatedAt: new Date().toISOString(),
-    };
-    dataset.notes.unshift(note);
+    const note = await createNoteDb(parsedNote.data);
     return NextResponse.json({ note });
   }
 
@@ -41,25 +34,12 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const input = parsed.data;
-  const dataset = getTenantDataset(input.organizationId);
+  const dataset = await getTenantDataset(parsed.data.organizationId);
   if (!dataset) {
     return NextResponse.json({ error: 'Tenant organization not found' }, { status: 404 });
   }
 
-  const task: TaskView = {
-    id: `tsk_${crypto.randomUUID().slice(0, 8)}`,
-    organizationId: input.organizationId,
-    title: input.title,
-    description: input.description,
-    priority: input.priority,
-    status: 'NOT_STARTED',
-    dueDate: input.dueDate,
-    assigneeEmail: dataset.mailboxes[0]?.primaryAddress ?? 'owner@vanguard-exchange.local',
-    listName: input.listName,
-  };
-
-  dataset.tasks.unshift(task);
+  const task = await createTaskDb(parsed.data);
   return NextResponse.json({ task });
 }
 
@@ -74,29 +54,64 @@ export async function PATCH(req: NextRequest) {
     content?: string;
   };
 
-  const dataset = getTenantDataset(body.organizationId);
-  if (!dataset) {
-    return NextResponse.json({ error: 'Tenant organization not found' }, { status: 404 });
-  }
-
   if (body.kind === 'NOTE' && body.noteId) {
-    const note = dataset.notes.find((n) => n.id === body.noteId);
-    if (!note) return NextResponse.json({ error: 'Note not found' }, { status: 404 });
-    if (body.color) note.color = body.color;
-    if (typeof body.content === 'string') note.content = body.content;
-    note.updatedAt = new Date().toISOString();
-    return NextResponse.json({ note });
+    const existing = await prisma.note.findFirst({
+      where: { id: body.noteId, organizationId: body.organizationId },
+    });
+    if (!existing) return NextResponse.json({ error: 'Note not found' }, { status: 404 });
+    const colorHexMap: Record<NoteView['color'], string> = {
+      YELLOW: '#fef9c3',
+      BLUE: '#dbeafe',
+      GREEN: '#dcfce7',
+      PINK: '#fce7f3',
+    };
+    const updated = await prisma.note.update({
+      where: { id: existing.id },
+      data: {
+        ...(body.color ? { color: body.color, colorHex: colorHexMap[body.color] } : {}),
+        ...(typeof body.content === 'string' ? { content: body.content } : {}),
+      },
+    });
+    return NextResponse.json({
+      note: {
+        id: updated.id,
+        organizationId: updated.organizationId,
+        title: updated.title,
+        content: updated.content,
+        color: updated.color as NoteView['color'],
+        updatedAt: updated.updatedAt.toISOString(),
+      },
+    });
   }
 
-  const task = dataset.tasks.find((t) => t.id === body.taskId);
-  if (!task) {
+  const taskRow = await prisma.task.findFirst({
+    where: { id: body.taskId, organizationId: body.organizationId },
+  });
+  if (!taskRow) {
     return NextResponse.json({ error: 'Task not found' }, { status: 404 });
   }
 
-  if (body.status) {
-    task.status = body.status;
-  }
-  return NextResponse.json({ task });
+  const updated = await prisma.task.update({
+    where: { id: taskRow.id },
+    data: {
+      ...(body.status ? { status: body.status } : {}),
+      completedAt: body.status === 'COMPLETED' ? new Date() : null,
+    },
+  });
+
+  return NextResponse.json({
+    task: {
+      id: updated.id,
+      organizationId: updated.organizationId,
+      title: updated.title,
+      description: updated.description ?? undefined,
+      priority: updated.priority as TaskView['priority'],
+      status: updated.status as TaskView['status'],
+      dueDate: updated.dueDate?.toISOString() ?? new Date().toISOString(),
+      assigneeEmail: updated.assigneeEmail,
+      listName: updated.listName,
+    },
+  });
 }
 
 export async function DELETE(req: NextRequest) {
@@ -106,15 +121,14 @@ export async function DELETE(req: NextRequest) {
     targetId: string;
   };
 
-  const dataset = getTenantDataset(body.organizationId);
-  if (!dataset) {
-    return NextResponse.json({ error: 'Tenant organization not found' }, { status: 404 });
-  }
-
   if (body.kind === 'NOTE') {
-    dataset.notes = dataset.notes.filter((n) => n.id !== body.targetId);
+    await prisma.note.deleteMany({
+      where: { id: body.targetId, organizationId: body.organizationId },
+    });
   } else {
-    dataset.tasks = dataset.tasks.filter((t) => t.id !== body.targetId);
+    await prisma.task.deleteMany({
+      where: { id: body.targetId, organizationId: body.organizationId },
+    });
   }
 
   return NextResponse.json({ deletedId: body.targetId });

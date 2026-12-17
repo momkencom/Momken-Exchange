@@ -4,6 +4,7 @@ import {
   type SMTPServerDataStream,
   type SMTPServerSession,
 } from 'smtp-server';
+import { randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import type { IngestedEmailEnvelope } from '../../../packages/types/src/index';
 import {
@@ -321,7 +322,7 @@ export class SmtpIngestionServer {
 
   private recordTransaction(entry: Omit<SmtpTransactionLogEntry, 'id' | 'timestampIso'>): void {
     this.recentTransactions.unshift({
-      id: `smtp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      id: `smtp_${Date.now()}_${randomUUID().slice(0, 6)}`,
       timestampIso: new Date().toISOString(),
       ...entry,
     });

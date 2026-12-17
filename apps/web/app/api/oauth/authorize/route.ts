@@ -3,12 +3,13 @@ import {
   issueAuthorizationCode,
   validateAuthorizeRequest,
 } from '@/apps/mcp-server/src/index';
-import { getTenantDataset } from '@/lib/exchange-store';
-import { resolveMcpIssuerOrigin } from '@/lib/mcp-adapter';
+import { getDefaultOrganizationId, getTenantDataset } from '@/lib/exchange-store';
+import { ensureOAuthClientsHydrated, resolveMcpIssuerOrigin } from '@/lib/mcp-adapter';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
+  await ensureOAuthClientsHydrated();
   const searchParams = req.nextUrl.searchParams;
   const accept = req.headers.get('accept') ?? '';
   const format = searchParams.get('format');
@@ -51,6 +52,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
+    await ensureOAuthClientsHydrated();
     const body = (await req.json()) as {
       decision: 'approve' | 'deny';
       client_id?: string;
@@ -97,8 +99,11 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ redirectTo: redirectTarget.toString(), denied: true });
     }
 
-    const orgId = body.organizationId ?? 'org_meridian';
-    const dataset = getTenantDataset(orgId);
+    const orgId = body.organizationId ?? (await getDefaultOrganizationId());
+    if (!orgId) {
+      return NextResponse.json({ error: 'No tenant organization initialized yet' }, { status: 404 });
+    }
+    const dataset = await getTenantDataset(orgId);
     if (!dataset) {
       return NextResponse.json({ error: 'Tenant organization not found' }, { status: 404 });
     }

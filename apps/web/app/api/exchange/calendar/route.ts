@@ -1,18 +1,23 @@
-import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
+import { prisma } from '@/packages/database/src/index';
 import { CreateCalendarEventSchema } from '@/packages/validators/src/index';
 import { checkCalendarFreeBusyConflicts } from '@/packages/mail-core/src/index';
-import { getTenantDataset } from '@/lib/exchange-store';
-import type { CalendarEventView } from '@/packages/types/src/index';
+import { getDefaultOrganizationId, getTenantDataset } from '@/lib/exchange-store';
+import { createCalendarEventDb } from '@/lib/exchange-mutations';
+
+export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
-  const orgId = req.nextUrl.searchParams.get('organizationId') ?? 'org_meridian';
+  const orgId = req.nextUrl.searchParams.get('organizationId') ?? (await getDefaultOrganizationId());
+  if (!orgId) {
+    return NextResponse.json({ error: 'Tenant organization not found' }, { status: 404 });
+  }
   const startAt = req.nextUrl.searchParams.get('startAt') ?? '';
   const endAt = req.nextUrl.searchParams.get('endAt') ?? '';
   const attendeesParam = req.nextUrl.searchParams.get('attendees') ?? '';
   const roomAddress = req.nextUrl.searchParams.get('roomAddress') ?? undefined;
 
-  const dataset = getTenantDataset(orgId);
+  const dataset = await getTenantDataset(orgId);
   if (!dataset) {
     return NextResponse.json({ error: 'Tenant organization not found' }, { status: 404 });
   }
@@ -44,60 +49,12 @@ export async function POST(req: NextRequest) {
   }
 
   const input = parsed.data;
-  const dataset = getTenantDataset(input.organizationId);
+  const dataset = await getTenantDataset(input.organizationId);
   if (!dataset) {
     return NextResponse.json({ error: 'Tenant organization not found' }, { status: 404 });
   }
 
-  const primaryMailbox = dataset.mailboxes[0];
-  const event: CalendarEventView = {
-    id: `evt_${crypto.randomUUID().slice(0, 8)}`,
-    organizationId: input.organizationId,
-    title: input.title,
-    description: input.description,
-    location: input.location,
-    roomAddress: input.roomAddress,
-    startAt: input.startAt,
-    endAt: input.endAt,
-    organizerEmail: primaryMailbox?.primaryAddress ?? 'organizer@vanguard-exchange.local',
-    showAs: input.showAs,
-    recurrence: input.recurrence,
-    attendees: [
-      {
-        email: primaryMailbox?.primaryAddress ?? 'organizer@vanguard-exchange.local',
-        displayName: primaryMailbox?.displayName ?? 'Organizer',
-        responseStatus: 'ACCEPTED',
-      },
-      ...input.attendeeEmails.map((email) => ({
-        email,
-        displayName: email.split('@')[0],
-        responseStatus: 'NEEDS_ACTION' as const,
-      })),
-      ...(input.roomAddress
-        ? [
-            {
-              email: input.roomAddress,
-              displayName: input.roomAddress.split('@')[0],
-              isResource: true,
-              responseStatus: 'ACCEPTED' as const,
-            },
-          ]
-        : []),
-    ],
-  };
-
-  dataset.events.push(event);
-  dataset.notifications.unshift({
-    id: `ntf_${crypto.randomUUID().slice(0, 8)}`,
-    organizationId: input.organizationId,
-    audience: 'USER',
-    category: 'CALENDAR',
-    title: event.title,
-    body: `Scheduled at ${event.location}`,
-    isRead: false,
-    createdAt: new Date().toISOString(),
-  });
-
+  const event = await createCalendarEventDb(input);
   return NextResponse.json({ event });
 }
 
@@ -109,12 +66,10 @@ export async function PATCH(req: NextRequest) {
     responseStatus: 'ACCEPTED' | 'TENTATIVE' | 'DECLINED';
   };
 
-  const dataset = getTenantDataset(body.organizationId);
-  if (!dataset) {
-    return NextResponse.json({ error: 'Tenant organization not found' }, { status: 404 });
-  }
-
-  const evt = dataset.events.find((e) => e.id === body.eventId);
+  const evt = await prisma.calendarEvent.findFirst({
+    where: { id: body.eventId, organizationId: body.organizationId },
+    include: { attendees: true },
+  });
   if (!evt) {
     return NextResponse.json({ error: 'Event not found in tenant' }, { status: 404 });
   }
@@ -123,10 +78,15 @@ export async function PATCH(req: NextRequest) {
     (a) => a.email.toLowerCase() === body.attendeeEmail.toLowerCase()
   );
   if (attendee) {
-    attendee.responseStatus = body.responseStatus;
+    await prisma.eventAttendee.update({
+      where: { id: attendee.id },
+      data: { responseStatus: body.responseStatus },
+    });
   }
 
-  return NextResponse.json({ event: evt });
+  const dataset = await getTenantDataset(body.organizationId);
+  const updatedEvent = dataset?.events.find((e) => e.id === evt.id);
+  return NextResponse.json({ event: updatedEvent });
 }
 
 export async function DELETE(req: NextRequest) {
@@ -135,14 +95,10 @@ export async function DELETE(req: NextRequest) {
     eventId: string;
   };
 
-  const dataset = getTenantDataset(body.organizationId);
-  if (!dataset) {
-    return NextResponse.json({ error: 'Tenant organization not found' }, { status: 404 });
-  }
-
-  const before = dataset.events.length;
-  dataset.events = dataset.events.filter((e) => e.id !== body.eventId);
-  if (dataset.events.length === before) {
+  const deleted = await prisma.calendarEvent.deleteMany({
+    where: { id: body.eventId, organizationId: body.organizationId },
+  });
+  if (deleted.count === 0) {
     return NextResponse.json({ error: 'Event not found in tenant' }, { status: 404 });
   }
 

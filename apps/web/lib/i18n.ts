@@ -496,6 +496,138 @@ export interface UiDictionary {
   oauthConsentInvalidTitle: string;
   oauthConsentInvalidHint: string;
   oauthConsentBackToAdmin: string;
+
+  // Real-Time SMTP Relay & DKIM Transmission Log Viewer
+  relayViewerTitle: string;
+  relayViewerSubtitle: string;
+  relayTabTransmissions: string;
+  relayTabIngestion: string;
+  relayLivePolling: string;
+  relayPolling3s: string;
+  relayPolling5s: string;
+  relayPolling10s: string;
+  relayPollingPaused: string;
+  relayTransmitTestBtn: string;
+  relayRefreshing: string;
+  relayRefreshBtn: string;
+  relayExportCsv: string;
+  relayExportJson: string;
+  relayKpiTotal: string;
+  relayKpiDkimRate: string;
+  relayKpiAvgLatency: string;
+  relayKpiTlsRate: string;
+  relaySearchPlaceholder: string;
+  relayFilterDirectionAll: string;
+  relayFilterDirectionOutbound: string;
+  relayFilterDirectionInbound: string;
+  relayFilterDirectionInternal: string;
+  relayFilterStatusAll: string;
+  relayFilterStatusDelivered: string;
+  relayFilterStatusQueued: string;
+  relayFilterStatusQuarantined: string;
+  relayFilterStatusRejected: string;
+  relayFilterDkimAll: string;
+  relayFilterDkimSigned: string;
+  relayFilterDkimPass: string;
+  relayFilterDkimFail: string;
+  relayFilterDkimNone: string;
+  relayFilterTimeAll: string;
+  relayFilterTime15m: string;
+  relayFilterTime1h: string;
+  relayFilterTime24h: string;
+  relayClearFilters: string;
+  relayThTimestamp: string;
+  relayThDirection: string;
+  relayThSenderRecipient: string;
+  relayThSubject: string;
+  relayThDkim: string;
+  relayThRelayHost: string;
+  relayThLatency: string;
+  relayThAction: string;
+  relayInspectBtn: string;
+  relayDrawerTitle: string;
+  relayDrawerClose: string;
+  relayDkimCardHeading: string;
+  relayDkimStatusSigned: string;
+  relayDkimStatusPass: string;
+  relayDkimStatusFail: string;
+  relayDkimStatusNone: string;
+  relayDkimSelectorLabel: string;
+  relayDkimDomainLabel: string;
+  relayDkimAlgoLabel: string;
+  relayDkimKeyLengthLabel: string;
+  relayDkimCanonLabel: string;
+  relayDkimSignatureHeaderLabel: string;
+  relayDkimDnsVerifiedBadge: string;
+  relayRouteHeading: string;
+  relayRouteHostLabel: string;
+  relayRouteTlsLabel: string;
+  relayRouteClientIpLabel: string;
+  relayRouteHeloLabel: string;
+  relayRouteDurationLabel: string;
+  relayTranscriptHeading: string;
+  relayTranscriptClientLabel: string;
+  relayTranscriptServerLabel: string;
+  relayCopyTranscriptBtn: string;
+  relayAuthResultsHeading: string;
+  relayTestModalTitle: string;
+  relayTestRecipientLabel: string;
+  relayTestScenarioLabel: string;
+  relayTestScenarioStandard: string;
+  relayTestScenarioRotate: string;
+  relayTestScenarioBounce: string;
+  relayTestSubjectLabel: string;
+  relayTestExecuteBtn: string;
+  relayTestTransmitting: string;
+  relayTestSuccessNotice: string;
+  relayNoTransmissionsFound: string;
+
+  // First-Time Setup Wizard, Deployment, Coolify & Multi-Auth API Keys
+  adminSetup: string;
+  adminShortSetup: string;
+  setupWizardTitle: string;
+  setupWizardSubtitle: string;
+  setupLaunchBtn: string;
+  setupStepChecks: string;
+  setupStepOrgAdmin: string;
+  setupStepDnsMail: string;
+  setupStepDeployMcp: string;
+  setupStepComplete: string;
+  setupChecksHeading: string;
+  setupChecksSubtitle: string;
+  setupOrgNameLabel: string;
+  setupDomainLabel: string;
+  setupAdminNameLabel: string;
+  setupAdminEmailLabel: string;
+  setupDkimSelectorLabel: string;
+  setupDmarcPolicyLabel: string;
+  setupLitigationHoldLabel: string;
+  setupGenerateMasterKeyLabel: string;
+  setupNextBtn: string;
+  setupBackBtn: string;
+  setupExecuteBootstrapBtn: string;
+  setupBootstrappingBtn: string;
+  setupSuccessHeading: string;
+  setupSuccessBody: string;
+  setupMasterKeyWarning: string;
+  setupOpenMailBtn: string;
+  setupOpenAdminBtn: string;
+  deployOneClickHeading: string;
+  deployCoolifyHeading: string;
+  deployComposeHeading: string;
+  deployGitHubActionsHeading: string;
+  deployCopyCommandBtn: string;
+  apiKeysHeading: string;
+  apiKeysSubtitle: string;
+  apiKeyNameLabel: string;
+  apiKeyCreateBtn: string;
+  apiKeyRevokeBtn: string;
+  apiKeyPrefixHeader: string;
+  apiKeyScopesHeader: string;
+  apiKeyCreatedHeader: string;
+  apiKeyLastUsedHeader: string;
+  multiAuthHeading: string;
+  multiAuthSubtitle: string;
 }
 
 export const UI_COPY: Record<Locale, UiDictionary> = {
@@ -983,6 +1115,138 @@ export const UI_COPY: Record<Locale, UiDictionary> = {
     oauthConsentInvalidHint:
       'Start an authorization flow from an MCP client or the Admin MCP & OAuth2 console with client_id, redirect_uri, and S256 code_challenge.',
     oauthConsentBackToAdmin: 'Open MCP & OAuth2 Console',
+
+    // Real-Time SMTP Relay & DKIM Transmission Log Viewer
+    relayViewerTitle: 'SMTP Relay & DKIM Transmission Logs',
+    relayViewerSubtitle:
+      'Real-time outbound relay telemetry, cryptographic DKIM-Signature verification, and RFC 5321 session transcripts.',
+    relayTabTransmissions: 'Relay & DKIM Transmissions',
+    relayTabIngestion: 'Inbound Pipeline Simulator',
+    relayLivePolling: 'Live',
+    relayPolling3s: '3s Live',
+    relayPolling5s: '5s Live',
+    relayPolling10s: '10s Live',
+    relayPollingPaused: 'Paused',
+    relayTransmitTestBtn: 'Transmit Relay Test',
+    relayRefreshing: 'Updating...',
+    relayRefreshBtn: 'Refresh',
+    relayExportCsv: 'Export CSV',
+    relayExportJson: 'Export JSON',
+    relayKpiTotal: 'Total Relayed Messages',
+    relayKpiDkimRate: 'DKIM Signing Rate',
+    relayKpiAvgLatency: 'Avg Transit Latency',
+    relayKpiTlsRate: 'TLS 1.3 Encryption',
+    relaySearchPlaceholder: 'Search by sender, recipient, message ID, DKIM selector, or host...',
+    relayFilterDirectionAll: 'All Directions',
+    relayFilterDirectionOutbound: 'Outbound Relay',
+    relayFilterDirectionInbound: 'Inbound Relay',
+    relayFilterDirectionInternal: 'Internal Relay',
+    relayFilterStatusAll: 'All Statuses',
+    relayFilterStatusDelivered: '250 Delivered',
+    relayFilterStatusQueued: '250 Queued',
+    relayFilterStatusQuarantined: 'Quarantined',
+    relayFilterStatusRejected: '550 Rejected',
+    relayFilterDkimAll: 'All DKIM',
+    relayFilterDkimSigned: 'DKIM Signed',
+    relayFilterDkimPass: 'DKIM Pass',
+    relayFilterDkimFail: 'DKIM Fail',
+    relayFilterDkimNone: 'DKIM None',
+    relayFilterTimeAll: 'All Records',
+    relayFilterTime15m: 'Last 15m',
+    relayFilterTime1h: 'Last 1h',
+    relayFilterTime24h: 'Last 24h',
+    relayClearFilters: 'Reset Filters',
+    relayThTimestamp: 'Timestamp (UTC)',
+    relayThDirection: 'Direction',
+    relayThSenderRecipient: 'Envelope Sender & Recipient',
+    relayThSubject: 'Subject',
+    relayThDkim: 'DKIM Status',
+    relayThRelayHost: 'Relay Host & TLS',
+    relayThLatency: 'Latency',
+    relayThAction: 'Details',
+    relayInspectBtn: 'Inspect',
+    relayDrawerTitle: 'Relay Transmission & Cryptographic Inspection',
+    relayDrawerClose: 'Close Inspector',
+    relayDkimCardHeading: 'DKIM-Signature Cryptographic Inspection',
+    relayDkimStatusSigned: 'DKIM Signed & Aligned (Outbound)',
+    relayDkimStatusPass: 'DKIM Signature Verified (Cryptographic Pass)',
+    relayDkimStatusFail: 'DKIM Signature Verification Failed',
+    relayDkimStatusNone: 'No DKIM Signature Present',
+    relayDkimSelectorLabel: 'DKIM Selector (s=)',
+    relayDkimDomainLabel: 'Signing Domain (d=)',
+    relayDkimAlgoLabel: 'Cryptographic Algorithm (a=)',
+    relayDkimKeyLengthLabel: 'Key Length & Format',
+    relayDkimCanonLabel: 'Canonicalization (c=)',
+    relayDkimSignatureHeaderLabel: 'Full DKIM-Signature Header',
+    relayDkimDnsVerifiedBadge: 'Verified in Tenant DNS',
+    relayRouteHeading: 'Relay Hop & TLS Security Negotiation',
+    relayRouteHostLabel: 'Target Relay Host',
+    relayRouteTlsLabel: 'Transport Security',
+    relayRouteClientIpLabel: 'Connecting Client IP',
+    relayRouteHeloLabel: 'HELO / EHLO Identifier',
+    relayRouteDurationLabel: 'Transit Duration',
+    relayTranscriptHeading: 'RFC 5321 SMTP Session Dialogue Transcript',
+    relayTranscriptClientLabel: 'Client (>)',
+    relayTranscriptServerLabel: 'Server (<)',
+    relayCopyTranscriptBtn: 'Copy Transcript',
+    relayAuthResultsHeading: 'Authentication-Results & Policy Headers',
+    relayTestModalTitle: 'Transmit Live Outbound SMTP Relay Test',
+    relayTestRecipientLabel: 'Target Recipient Address',
+    relayTestScenarioLabel: 'Relay Test Scenario',
+    relayTestScenarioStandard: 'Standard Outbound Relay with DKIM Signing',
+    relayTestScenarioRotate: 'Rotated Key Selector (vg2026-rot2)',
+    relayTestScenarioBounce: 'Bounce Simulation (550 User Unknown)',
+    relayTestSubjectLabel: 'Subject Line',
+    relayTestExecuteBtn: 'Transmit Relay Probe',
+    relayTestTransmitting: 'Transmitting over SMTP...',
+    relayTestSuccessNotice: 'Relay probe dispatched successfully',
+    relayNoTransmissionsFound: 'No matching relay transmissions found for this filter.',
+
+    adminSetup: 'Setup & Deploy',
+    adminShortSetup: 'Setup',
+    setupWizardTitle: 'Vanguard Exchange — First-Time Setup & Deployment',
+    setupWizardSubtitle: 'Configure your primary enterprise mail tenant, DNS authentication records, API credentials, and automated Coolify/Docker deployment.',
+    setupLaunchBtn: 'Setup & Deploy',
+    setupStepChecks: '1. System Preflight',
+    setupStepOrgAdmin: '2. Tenant & Admin',
+    setupStepDnsMail: '3. DNS, DKIM & Security',
+    setupStepDeployMcp: '4. Multi-Auth & Deploy',
+    setupStepComplete: '5. Ready & Keys',
+    setupChecksHeading: 'Infrastructure & Runtime Preflight Checks',
+    setupChecksSubtitle: 'Live readiness status across database, Redis cache, S3 storage, SMTP gateways, and MCP server.',
+    setupOrgNameLabel: 'Organization Display Name',
+    setupDomainLabel: 'Primary Mail Domain',
+    setupAdminNameLabel: 'Initial Administrator Name',
+    setupAdminEmailLabel: 'Administrator Email Address',
+    setupDkimSelectorLabel: 'Initial DKIM Selector (s=)',
+    setupDmarcPolicyLabel: 'DMARC Enforcement Policy',
+    setupLitigationHoldLabel: 'Enable Immutable Litigation Hold on Admin Mailbox',
+    setupGenerateMasterKeyLabel: 'Generate Master API Key (vgk_live_...) for API & MCP automation',
+    setupNextBtn: 'Continue',
+    setupBackBtn: 'Back',
+    setupExecuteBootstrapBtn: 'Initialize Vanguard Exchange',
+    setupBootstrappingBtn: 'Bootstrapping Tenant & Keys...',
+    setupSuccessHeading: 'Exchange Tenant Provisioned & Ready',
+    setupSuccessBody: 'Your organization, verified DNS/DKIM records, administrator mailbox, and MCP management keys are live.',
+    setupMasterKeyWarning: 'Save this master API key now — it grants full REST API and MCP server setup/management permissions across all authentication headers.',
+    setupOpenMailBtn: 'Open Webmail Workspace',
+    setupOpenAdminBtn: 'Go to Admin Control Center',
+    deployOneClickHeading: 'One-Click Quick Installer (Bash + Docker)',
+    deployCoolifyHeading: 'Coolify One-Click Compose Stack',
+    deployComposeHeading: 'Docker Compose Self-Hosted',
+    deployGitHubActionsHeading: 'GitHub Actions -> Coolify CI/CD',
+    deployCopyCommandBtn: 'Copy Snippet',
+    apiKeysHeading: 'Tenant API Keys & Multi-Authentication Access',
+    apiKeysSubtitle: 'Use OAuth 2.0 PKCE/Client Credentials, X-API-Key, Bearer token, HTTP Basic Auth, or Bootstrap Setup Token for full API and MCP management.',
+    apiKeyNameLabel: 'API Key Label / Runner Name',
+    apiKeyCreateBtn: 'Generate API Key',
+    apiKeyRevokeBtn: 'Revoke',
+    apiKeyPrefixHeader: 'Prefix',
+    apiKeyScopesHeader: 'Granted Scopes',
+    apiKeyCreatedHeader: 'Created',
+    apiKeyLastUsedHeader: 'Last Used',
+    multiAuthHeading: 'Supported Authentication Methods (REST API & MCP)',
+    multiAuthSubtitle: 'Connect AI agents, CI/CD pipelines, or custom apps via any standard auth scheme.',
   },
   ar: {
     brand: 'فانغارد إكستشينج',
@@ -1468,5 +1732,137 @@ export const UI_COPY: Record<Locale, UiDictionary> = {
     oauthConsentInvalidHint:
       'ابدأ تدفق التفويض من عميل MCP أو من لوحة MCP و OAuth2 في الإدارة مع client_id و redirect_uri و S256 code_challenge.',
     oauthConsentBackToAdmin: 'فتح لوحة MCP و OAuth2',
+
+    // Real-Time SMTP Relay & DKIM Transmission Log Viewer
+    relayViewerTitle: 'سجلات نقل SMTP وتواقيع DKIM',
+    relayViewerSubtitle:
+      'المراقبة الفورية لنقل البريد الصادر والتحقق التشفيري من تواقيع DKIM وسجلات جلسات RFC 5321.',
+    relayTabTransmissions: 'عمليات النقل وتواقيع DKIM',
+    relayTabIngestion: 'محاكي استقبال البريد',
+    relayLivePolling: 'مباشر',
+    relayPolling3s: '3 ثوانٍ',
+    relayPolling5s: '5 ثوانٍ',
+    relayPolling10s: '10 ثوانٍ',
+    relayPollingPaused: 'إيقاف مؤقت',
+    relayTransmitTestBtn: 'إرسال اختبار نقل',
+    relayRefreshing: 'جارٍ التحديث...',
+    relayRefreshBtn: 'تحديث',
+    relayExportCsv: 'تصدير CSV',
+    relayExportJson: 'تصدير JSON',
+    relayKpiTotal: 'إجمالي الرسائل المنقولة',
+    relayKpiDkimRate: 'نسبة توقيع DKIM',
+    relayKpiAvgLatency: 'متوسط زمن النقل',
+    relayKpiTlsRate: 'تشفير TLS 1.3',
+    relaySearchPlaceholder: 'ابحث بالمرسل، المستلم، المعرف، محدد DKIM، أو المضيف...',
+    relayFilterDirectionAll: 'كافة الاتجاهات',
+    relayFilterDirectionOutbound: 'نقل صادر',
+    relayFilterDirectionInbound: 'استقبال وارد',
+    relayFilterDirectionInternal: 'نقل داخلي',
+    relayFilterStatusAll: 'كافة الحالات',
+    relayFilterStatusDelivered: '250 تم التسليم',
+    relayFilterStatusQueued: '250 في الانتظار',
+    relayFilterStatusQuarantined: 'محجور',
+    relayFilterStatusRejected: '550 مرفوض',
+    relayFilterDkimAll: 'كافة تواقيع DKIM',
+    relayFilterDkimSigned: 'موقّع بـ DKIM',
+    relayFilterDkimPass: 'DKIM اجتاز',
+    relayFilterDkimFail: 'DKIM فشل',
+    relayFilterDkimNone: 'بدون DKIM',
+    relayFilterTimeAll: 'كل السجلات',
+    relayFilterTime15m: 'آخر 15 دقيقة',
+    relayFilterTime1h: 'آخر ساعة',
+    relayFilterTime24h: 'آخر 24 ساعة',
+    relayClearFilters: 'إعادة ضبط التصفية',
+    relayThTimestamp: 'الوقت (UTC)',
+    relayThDirection: 'الاتجاه',
+    relayThSenderRecipient: 'مرسل ومستلم المغلف',
+    relayThSubject: 'الموضوع',
+    relayThDkim: 'حالة DKIM',
+    relayThRelayHost: 'مضيف النقل و TLS',
+    relayThLatency: 'الزمن',
+    relayThAction: 'التفاصيل',
+    relayInspectBtn: 'فحص',
+    relayDrawerTitle: 'فحص النقل والتشفير',
+    relayDrawerClose: 'إغلاق الفحص',
+    relayDkimCardHeading: 'الفحص التشفيري لتوقيع DKIM',
+    relayDkimStatusSigned: 'موقّع ومحاذى بـ DKIM (صادر)',
+    relayDkimStatusPass: 'تم التحقق من توقيع DKIM (اجتياز تشفيري)',
+    relayDkimStatusFail: 'فشل التحقق من توقيع DKIM',
+    relayDkimStatusNone: 'لا يوجد توقيع DKIM',
+    relayDkimSelectorLabel: 'محدد DKIM (s=)',
+    relayDkimDomainLabel: 'نطاق التوقيع (d=)',
+    relayDkimAlgoLabel: 'الخوارزمية التشفيرية (a=)',
+    relayDkimKeyLengthLabel: 'طول المفتاح وصيغته',
+    relayDkimCanonLabel: 'التنسيق القياسي (c=)',
+    relayDkimSignatureHeaderLabel: 'ترويسة DKIM-Signature الكاملة',
+    relayDkimDnsVerifiedBadge: 'موثّق في سجلات DNS للمؤسسة',
+    relayRouteHeading: 'مسار القفزة والتفاوض الأمني لـ TLS',
+    relayRouteHostLabel: 'مضيف النقل الهدف',
+    relayRouteTlsLabel: 'أمان النقل',
+    relayRouteClientIpLabel: 'عنوان IP للعميل المتصل',
+    relayRouteHeloLabel: 'معرّف HELO / EHLO',
+    relayRouteDurationLabel: 'مدة النقل',
+    relayTranscriptHeading: 'سجل حوار جلسة SMTP وفق RFC 5321',
+    relayTranscriptClientLabel: 'العميل (>)',
+    relayTranscriptServerLabel: 'الخادم (<)',
+    relayCopyTranscriptBtn: 'نسخ السجل',
+    relayAuthResultsHeading: 'ترويسات نتائج المصادقة والسياسات',
+    relayTestModalTitle: 'إرسال اختبار نقل SMTP صادر حي',
+    relayTestRecipientLabel: 'عنوان المستلم الهدف',
+    relayTestScenarioLabel: 'سيناريو اختبار النقل',
+    relayTestScenarioStandard: 'نقل صادر قياسي مع توقيع DKIM',
+    relayTestScenarioRotate: 'محدد مفتاح مدوّر (vg2026-rot2)',
+    relayTestScenarioBounce: 'محاكاة الارتداد (550 مستخدم مجهول)',
+    relayTestSubjectLabel: 'عنوان الرسالة',
+    relayTestExecuteBtn: 'إرسال حزمة الاختبار',
+    relayTestTransmitting: 'جارٍ الإرسال عبر SMTP...',
+    relayTestSuccessNotice: 'تم إرسال حزمة الاختبار بنجاح',
+    relayNoTransmissionsFound: 'لم يتم العثور على عمليات نقل مطابقة لهذا الفلتر.',
+
+    adminSetup: 'التثبيت والنشر',
+    adminShortSetup: 'التثبيت',
+    setupWizardTitle: 'فانغارد إكستشينج — معالج الإعداد الأولي والنشر',
+    setupWizardSubtitle: 'قم بتكوين مؤسسة البريد الأساسية، وسجلات مصادقة النطاق DNS، ومفاتيح API، والنشر التلقائي عبر Coolify و Docker.',
+    setupLaunchBtn: 'الإعداد والنشر',
+    setupStepChecks: '١. فحص الجاهزية',
+    setupStepOrgAdmin: '٢. المؤسسة والمدير',
+    setupStepDnsMail: '٣. النطاق و DKIM والأمان',
+    setupStepDeployMcp: '٤. المصادقة والنشر',
+    setupStepComplete: '٥. الاكتمال والمفاتيح',
+    setupChecksHeading: 'فحوصات جاهزية البنية التحتية والتشغيل',
+    setupChecksSubtitle: 'حالة الاتصال الحية بقاعدة البيانات و Redis وتخزين S3 وبوابات SMTP وخادم MCP.',
+    setupOrgNameLabel: 'اسم المؤسسة الرسمي',
+    setupDomainLabel: 'نطاق البريد الإلكتروني الرئيسي',
+    setupAdminNameLabel: 'اسم المدير العام الأولي',
+    setupAdminEmailLabel: 'البريد الإلكتروني للمدير العام',
+    setupDkimSelectorLabel: 'محدد توقيع DKIM الأولي (s=)',
+    setupDmarcPolicyLabel: 'سياسة إنفاذ DMARC',
+    setupLitigationHoldLabel: 'تفعيل الحفظ القانوني الدائم على صندوق المدير',
+    setupGenerateMasterKeyLabel: 'توليد مفتاح API رئيسي (vgk_live_...) لأتمتة REST API و MCP',
+    setupNextBtn: 'التالي',
+    setupBackBtn: 'السابق',
+    setupExecuteBootstrapBtn: 'تهيئة وتشغيل فانغارد إكستشينج',
+    setupBootstrappingBtn: 'جارٍ تهيئة المؤسسة والمفاتيح...',
+    setupSuccessHeading: 'تم تجهيز المؤسسة بنجاح وجاهزة للعمل',
+    setupSuccessBody: 'أصبحت مؤسستك وسجلات DNS/DKIM وصندوق المدير ومفاتيح إدارة MCP جاهزة الآن.',
+    setupMasterKeyWarning: 'احفظ مفتاح API الرئيسي الآن — يمنح صلاحيات إعداد وإدارة كاملة عبر واجهات REST و MCP باستخدام أي طريقة مصادقة.',
+    setupOpenMailBtn: 'فتح بريد المستخدم',
+    setupOpenAdminBtn: 'الانتقال إلى لوحة الإدارة',
+    deployOneClickHeading: 'التثبيت التلقائي بضغطة زر (Bash + Docker)',
+    deployCoolifyHeading: 'حزمة Coolify الجاهزة للنشر الفوري',
+    deployComposeHeading: 'تشغيل Docker Compose الذاتي',
+    deployGitHubActionsHeading: 'النشر الآلي GitHub Actions -> Coolify',
+    deployCopyCommandBtn: 'نسخ الأمر',
+    apiKeysHeading: 'مفاتيح API والمصادقة المتعددة للوصول البرمجي',
+    apiKeysSubtitle: 'استخدم OAuth 2.0 PKCE أو X-API-Key أو Bearer أو HTTP Basic Auth أو رمز الإعداد الأولي لإدارة المنصة عبر API و MCP.',
+    apiKeyNameLabel: 'اسم المفتاح أو الخدمة',
+    apiKeyCreateBtn: 'توليد مفتاح API',
+    apiKeyRevokeBtn: 'إلغاء',
+    apiKeyPrefixHeader: 'البادئة',
+    apiKeyScopesHeader: 'الصلاحيات الممنوحة',
+    apiKeyCreatedHeader: 'تاريخ الإنشاء',
+    apiKeyLastUsedHeader: 'آخر استخدام',
+    multiAuthHeading: 'طرق المصادقة المدعومة (REST API و MCP)',
+    multiAuthSubtitle: 'اربط الوكلاء الذكيين وخطوط النشر عبر أي معيار مصادقة قياسي.',
   },
 };

@@ -51,12 +51,12 @@ export function OAuthConsentClient({
 }: OAuthConsentClientProps) {
   const t = UI_COPY[locale];
   const [selectedOrgId, setSelectedOrgId] = useState(
-    tenants[0]?.organizationId ?? 'org_meridian'
+    tenants[0]?.organizationId ?? ''
   );
   const currentTenant =
     tenants.find((item) => item.organizationId === selectedOrgId) ?? tenants[0];
   const [selectedMailbox, setSelectedMailbox] = useState(
-    tenants[0]?.mailboxes[0]?.primaryAddress ?? 'nadia.khoury@meridian-aero.com'
+    tenants[0]?.mailboxes[0]?.primaryAddress ?? ''
   );
   const [approvedScopes, setApprovedScopes] = useState<string[]>(requestedScopes);
   const [submitting, setSubmitting] = useState(false);
@@ -125,7 +125,11 @@ export function OAuthConsentClient({
     }
   };
 
-  if (validationError || !clientId || !redirectUri || !codeChallenge) {
+  if (validationError || !clientId || !redirectUri || !codeChallenge || tenants.length === 0) {
+    const emptyTenantNotice =
+      tenants.length === 0
+        ? 'No Exchange tenant is initialized yet. Complete the First-Time Setup Wizard before authorizing OAuth clients.'
+        : undefined;
     return (
       <div className="min-h-screen flex items-center justify-center p-4 bg-[#f5f5f5] dark:bg-[#141414] text-[#242424] dark:text-[#f5f5f5]">
         <div className="max-w-lg w-full rounded-xl border border-[#e0e0e0] dark:border-[#2e2e2e] bg-white dark:bg-[#1f1f1f] shadow-lg p-6 flex flex-col gap-4">
@@ -136,16 +140,16 @@ export function OAuthConsentClient({
             <div>
               <h1 className="text-base font-semibold">{t.oauthConsentInvalidTitle}</h1>
               <p className="text-xs text-[#616161] dark:text-[#adadad] mt-1">
-                {validationError ?? t.oauthConsentInvalidHint}
+                {emptyTenantNotice ?? validationError ?? t.oauthConsentInvalidHint}
               </p>
             </div>
           </div>
           <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#ededed] dark:border-[#292929]">
             <Link
-              href="/admin"
+              href={tenants.length === 0 ? '/setup' : '/admin'}
               className="px-4 py-2 rounded-md bg-[#0f6cbd] hover:bg-[#115ea3] text-white text-xs font-semibold inline-flex items-center gap-1.5"
             >
-              <span>{t.oauthConsentBackToAdmin}</span>
+              <span>{tenants.length === 0 ? t.adminSetup : t.oauthConsentBackToAdmin}</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </Link>
           </div>

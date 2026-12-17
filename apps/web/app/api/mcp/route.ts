@@ -2,10 +2,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import {
   MCP_PROTOCOL_VERSION,
   handleMcpJsonRpc,
-  verifyMcpBearerToken,
   type JsonRpcRequest,
 } from '@/apps/mcp-server/src/index';
 import {
+  authenticateAnyRequest,
   buildWwwAuthenticateHeader,
   createExchangeStoreMcpAdapter,
   resolveMcpIssuerOrigin,
@@ -15,7 +15,7 @@ export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
   const origin = resolveMcpIssuerOrigin(req);
-  const verified = verifyMcpBearerToken(req.headers.get('authorization'));
+  const verified = await authenticateAnyRequest(req);
 
   if (!verified.ok) {
     return NextResponse.json(
@@ -30,7 +30,7 @@ export async function GET(req: NextRequest) {
             origin,
             error: 'invalid_token',
             errorDescription: verified.error,
-            scope: 'mcp:tools mcp:mail.read',
+            scope: 'mcp:tools mcp:mail.read mcp:admin.read mcp:admin.write mcp:setup',
           }),
         },
       }
@@ -46,6 +46,7 @@ export async function GET(req: NextRequest) {
           endpoint: `${origin}/api/mcp`,
           protocolVersion: MCP_PROTOCOL_VERSION,
           tenant: verified.token.org,
+          authMethod: verified.authMethod,
         })}\n\n`;
         controller.enqueue(encoder.encode(endpointEvent));
         controller.close();
@@ -64,6 +65,7 @@ export async function GET(req: NextRequest) {
     protocolVersion: MCP_PROTOCOL_VERSION,
     transport: 'streamable-http',
     authenticated: true,
+    authMethod: verified.authMethod,
     organizationId: verified.token.org,
     subject: verified.token.sub,
     clientId: verified.token.clientId,
@@ -73,7 +75,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   const origin = resolveMcpIssuerOrigin(req);
-  const verified = verifyMcpBearerToken(req.headers.get('authorization'));
+  const verified = await authenticateAnyRequest(req);
 
   if (!verified.ok) {
     return NextResponse.json(
@@ -92,7 +94,7 @@ export async function POST(req: NextRequest) {
             origin,
             error: 'invalid_token',
             errorDescription: verified.error,
-            scope: 'mcp:tools mcp:mail.read',
+            scope: 'mcp:tools mcp:mail.read mcp:admin.read mcp:admin.write mcp:setup',
           }),
         },
       }

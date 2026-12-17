@@ -1,25 +1,28 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getExchangeStore, getTenantDataset } from '@/lib/exchange-store';
+import { getTenantDataset, listOrganizations } from '@/lib/exchange-store';
 import { NEST_DOMAIN_BOUNDARIES } from '@/apps/api/src/domain-boundaries';
 
-export async function GET(req: NextRequest) {
-  const store = getExchangeStore();
-  const orgId = req.nextUrl.searchParams.get('organizationId') ?? 'org_meridian';
-  const dataset = getTenantDataset(orgId);
+export const dynamic = 'force-dynamic';
 
-  if (!dataset) {
+export async function GET(req: NextRequest) {
+  const organizations = await listOrganizations();
+  const requestedOrgId = req.nextUrl.searchParams.get('organizationId')?.trim();
+  const targetOrgId = requestedOrgId || organizations[0]?.id;
+
+  if (!targetOrgId) {
     return NextResponse.json(
-      { error: `Organization '${orgId}' not found or access denied.` },
+      { error: 'System is not initialized yet. Run /setup first.', organizations: [] },
       { status: 404 }
     );
   }
 
-  const organizations = Object.values(store).map((entry) => ({
-    id: entry.organization.id,
-    name: entry.organization.name,
-    primaryDomain: entry.organization.primaryDomain,
-    plan: entry.organization.plan,
-  }));
+  const dataset = await getTenantDataset(targetOrgId);
+  if (!dataset) {
+    return NextResponse.json(
+      { error: `Organization '${targetOrgId}' not found or access denied.` },
+      { status: 404 }
+    );
+  }
 
   return NextResponse.json({
     organizations,

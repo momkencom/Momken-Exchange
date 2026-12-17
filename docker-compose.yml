@@ -142,17 +142,27 @@ services:
       dockerfile: infrastructure/docker/web.Dockerfile
     restart: unless-stopped
     depends_on:
+      postgres:
+        condition: service_healthy
       api:
         condition: service_healthy
     environment:
       NODE_ENV: production
       PORT: 3000
       HOSTNAME: 0.0.0.0
+      DATABASE_PROVIDER: postgresql
+      DATABASE_URL: postgresql://${POSTGRES_USER:-exchange}:${POSTGRES_PASSWORD:-exchange_dev_secret}@postgres:5432/${POSTGRES_DB:-vanguard_exchange}?schema=public
+      REDIS_URL: redis://redis:6379
+      S3_ENDPOINT: http://minio:9000
+      S3_BUCKET: ${S3_BUCKET:-exchange-attachments}
       APP_URL: ${SERVICE_URL_WEB:-${APP_URL:-http://localhost:3000}}
       WEB_ORIGIN: ${SERVICE_URL_WEB:-${APP_URL:-http://localhost:3000}}
       API_INTERNAL_URL: http://api:4000/api/v1
       INGEST_SHARED_SECRET: ${INGEST_SHARED_SECRET:?Set INGEST_SHARED_SECRET to at least 32 characters}
       ACCESS_TOKEN_SECRET: ${ACCESS_TOKEN_SECRET:?Set ACCESS_TOKEN_SECRET to at least 32 characters}
+      MFA_ENCRYPTION_KEY: ${MFA_ENCRYPTION_KEY:-}
+      SETUP_BOOTSTRAP_TOKEN: ${SETUP_BOOTSTRAP_TOKEN:-}
+      VANGUARD_API_KEY: ${VANGUARD_API_KEY:-}
       MCP_OAUTH_ISSUER: ${SERVICE_URL_WEB:-${APP_URL:-http://localhost:3000}}
       MCP_OAUTH_CLIENT_ID: ${MCP_OAUTH_CLIENT_ID:-vanguard-mcp-public}
       MCP_OAUTH_CLIENT_SECRET: ${MCP_OAUTH_CLIENT_SECRET:-}

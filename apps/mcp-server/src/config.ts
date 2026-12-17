@@ -8,6 +8,8 @@ export const SUPPORTED_MCP_SCOPES = [
   'mcp:contacts.read',
   'mcp:tasks.read',
   'mcp:admin.read',
+  'mcp:admin.write',
+  'mcp:setup',
 ] as const;
 
 export type McpScope = (typeof SUPPORTED_MCP_SCOPES)[number];

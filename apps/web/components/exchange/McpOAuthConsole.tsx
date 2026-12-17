@@ -77,6 +77,18 @@ const DEFAULT_TOOL_ARGS: Record<string, string> = {
   search_directory_contacts: '{\n  "query": ""\n}',
   list_tasks: '{}',
   get_tenant_security_summary: '{}',
+  get_system_setup_status: '{}',
+  bootstrap_system_tenant:
+    '{\n  "organizationName": "Orbital Cloud Systems",\n  "primaryDomain": "orbital-cloud.io",\n  "adminDisplayName": "Orbital Postmaster",\n  "adminEmail": "postmaster@orbital-cloud.io",\n  "plan": "ENTERPRISE",\n  "dkimSelector": "vg2026",\n  "dmarcPolicy": "quarantine",\n  "generateMasterApiKey": true\n}',
+  list_mailboxes: '{}',
+  provision_mailbox:
+    '{\n  "displayName": "Security Response Desk",\n  "localPart": "soc-desk",\n  "domainName": "meridian-aero.com",\n  "type": "SHARED",\n  "quotaMb": 51200\n}',
+  add_accepted_domain: '{\n  "domainName": "mail-eu.meridian-aero.com"\n}',
+  verify_domain_dns: '{\n  "domainId": "dom_meridian_1"\n}',
+  rotate_domain_dkim: '{\n  "domainId": "dom_meridian_1"\n}',
+  update_tenant_policy: '{\n  "enforceMfa": true,\n  "retentionDays": 2555\n}',
+  manage_transport_rules: '{\n  "action": "list"\n}',
+  manage_api_keys: '{\n  "action": "list"\n}',
 };
 
 export function McpOAuthConsole({
@@ -107,7 +119,8 @@ export function McpOAuthConsole({
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
-  // Tool runner state
+  // Tool runner & alternative auth state
+  const [manualApiKey, setManualApiKey] = useState<string>('');
   const [selectedMethod, setSelectedMethod] = useState<string>('list_mail_messages');
   const [argsJson, setArgsJson] = useState<string>(DEFAULT_TOOL_ARGS.list_mail_messages);
   const [callingTool, setCallingTool] = useState(false);
@@ -349,7 +362,14 @@ export function McpOAuthConsole({
       const headers: Record<string, string> = {
         'content-type': 'application/json',
       };
-      if (accessToken) {
+      const trimmedApiKey = manualApiKey.trim();
+      if (trimmedApiKey) {
+        if (trimmedApiKey.startsWith('setup_') || trimmedApiKey.startsWith('vanguard-bootstrap')) {
+          headers['x-setup-token'] = trimmedApiKey;
+        } else {
+          headers['x-api-key'] = trimmedApiKey;
+        }
+      } else if (accessToken) {
         headers.authorization = `Bearer ${accessToken}`;
       }
 
@@ -706,24 +726,49 @@ export function McpOAuthConsole({
           </div>
         )}
 
-        <div className="rounded-lg border border-[#ededed] dark:border-[#292929] bg-[#fafafa] dark:bg-[#181818] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-          {accessToken ? (
-            <>
+        <div className="rounded-lg border border-[#ededed] dark:border-[#292929] bg-[#fafafa] dark:bg-[#181818] px-3.5 py-2.5 flex flex-col gap-2 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            {manualApiKey.trim() ? (
               <div className="flex items-center gap-2 min-w-0">
-                <span className="px-2 py-0.5 rounded bg-[#dff6dd] dark:bg-[#132a13] text-[#107c10] dark:text-[#6ccb5f] font-semibold text-[11px] shrink-0">
-                  {t.mcpActiveTokenBadge}
+                <span className="px-2 py-0.5 rounded bg-[#ebf3fc] dark:bg-[#132b45] text-[#0f6cbd] dark:text-[#62abf5] font-semibold text-[11px] shrink-0">
+                  API Key / Setup Token Override
                 </span>
-                <span dir="ltr" className="font-mono text-[11px] truncate text-[#616161] dark:text-[#adadad]">
-                  {defaultActorEmail} · {organizationId} · {grantedScope}
-                </span>
+                <code dir="ltr" className="font-mono text-[11px] truncate text-[#616161] dark:text-[#adadad]">
+                  {manualApiKey.trim().slice(0, 14)}…
+                </code>
               </div>
-              <code dir="ltr" className="text-[11px] font-mono text-[#616161] dark:text-[#adadad]">
-                {accessToken.slice(0, 22)}…{accessToken.slice(-10)}
-              </code>
-            </>
-          ) : (
-            <span className="text-[#616161] dark:text-[#adadad]">{t.mcpNoActiveToken}</span>
-          )}
+            ) : accessToken ? (
+              <>
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="px-2 py-0.5 rounded bg-[#dff6dd] dark:bg-[#132a13] text-[#107c10] dark:text-[#6ccb5f] font-semibold text-[11px] shrink-0">
+                    {t.mcpActiveTokenBadge}
+                  </span>
+                  <span dir="ltr" className="font-mono text-[11px] truncate text-[#616161] dark:text-[#adadad]">
+                    {defaultActorEmail} · {organizationId} · {grantedScope}
+                  </span>
+                </div>
+                <code dir="ltr" className="text-[11px] font-mono text-[#616161] dark:text-[#adadad]">
+                  {accessToken.slice(0, 22)}…{accessToken.slice(-10)}
+                </code>
+              </>
+            ) : (
+              <span className="text-[#616161] dark:text-[#adadad]">{t.mcpNoActiveToken}</span>
+            )}
+          </div>
+
+          <label className="flex flex-wrap items-center gap-2 pt-1 border-t border-[#ededed] dark:border-[#292929]">
+            <span className="text-[11px] text-[#616161] dark:text-[#adadad] shrink-0">
+              Optional API Key / Setup Token:
+            </span>
+            <input
+              dir="ltr"
+              type="password"
+              value={manualApiKey}
+              onChange={(e) => setManualApiKey(e.target.value)}
+              placeholder="vgk_live_... or setup_... / SETUP_BOOTSTRAP_TOKEN"
+              className="flex-1 min-w-[220px] px-2.5 py-1 rounded border border-[#d1d1d1] dark:border-[#3d3d3d] bg-white dark:bg-[#242424] text-[11px] font-mono"
+            />
+          </label>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">

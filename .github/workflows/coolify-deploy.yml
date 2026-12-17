@@ -8,6 +8,11 @@ on:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      verify_compose_only:
+        description: 'Only validate & build without triggering Coolify webhook'
+        required: false
+        default: 'false'
 
 permissions:
   contents: read
@@ -49,19 +54,24 @@ jobs:
       ACCESS_TOKEN_SECRET: ci-only-access-token-secret-at-least-32-chars
       INGEST_SHARED_SECRET: ci-only-ingest-hmac-secret-at-least-32-chars
       POSTGRES_PASSWORD: ci-only-postgres-password
+      SERVICE_PASSWORD_POSTGRES: ci-only-postgres-password
+      SERVICE_PASSWORD_64_TOKEN: ci-only-access-token-secret-at-least-32-chars
+      SERVICE_PASSWORD_64_INGEST: ci-only-ingest-hmac-secret-at-least-32-chars
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Validate Coolify Docker Compose configuration
-        run: docker compose config -q
+      - name: Validate standard & Coolify Docker Compose configurations
+        run: |
+          docker compose -f docker-compose.yml config -q
+          docker compose -f docker-compose.coolify.yml config -q
 
       - name: Build production container images (web, mail-server, worker, mcp-server)
         run: docker compose build web mail-server worker mcp-server
 
   deploy-coolify:
     needs: [validate-and-test, docker-compose-verify]
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.verify_compose_only != 'true'))
     runs-on: ubuntu-latest
     steps:
       - name: Trigger Coolify deployment webhook

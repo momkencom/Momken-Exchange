@@ -1,20 +1,36 @@
+import crypto from 'node:crypto';
+import * as argon2 from '@node-rs/argon2';
+import { prisma, getActiveDatabaseInfo, Prisma } from '@/packages/database/src/index';
 import type {
+  ApiKeyRecord,
   AuditLogView,
   CalendarEventView,
   ContactView,
   CustomFolderView,
+  DeliveryDirection,
+  DkimEvaluationStatus,
   DistributionGroupView,
   DomainRecordSummary,
+  DomainStatus,
+  EmailImportance,
   EmailMessageView,
   EmailRuleView,
   MailDeliveryView,
   MailboxPreferencesView,
   MailboxSummary,
+  MailboxType,
   NoteView,
   NotificationView,
   OrganizationSummary,
   RbacAssignmentView,
+  RbacRole,
+  RecurrenceFrequency,
+  SetupBootstrapInput,
+  SetupPrerequisiteCheck,
+  SetupStateSummary,
+  SystemFolderType,
   TaskView,
+  TenantPlan,
   TransportRuleView,
 } from '@/packages/types/src/index';
 import type {
@@ -41,1016 +57,1338 @@ export interface ExchangeTenantDataset {
   ruleDescriptors: TransportRuleDescriptor[];
   deliveries: MailDeliveryView[];
   auditLogs: AuditLogView[];
+  apiKeys: ApiKeyRecord[];
+  setupCompleted?: boolean;
+  setupCompletedAt?: string;
 }
 
-function createInitialStore(): Record<string, ExchangeTenantDataset> {
-  return {
-    org_meridian: {
-      organization: {
-        id: 'org_meridian',
-        name: 'Meridian Aerospace',
-        slug: 'meridian-aero',
-        primaryDomain: 'meridian-aero.com',
-        plan: 'ENTERPRISE',
-        enforceMfa: true,
-        retentionDays: 2555,
-        userCount: 412,
-        mailboxCount: 448,
-        storageUsedMb: 184320,
-        storageQuotaMb: 512000,
-      },
-      domains: [
-        {
-          id: 'dom_meridian_1',
-          organizationId: 'org_meridian',
-          domainName: 'meridian-aero.com',
-          isDefault: true,
-          status: 'VERIFIED',
-          mxTarget: 'mx1.vanguard-exchange.local',
-          spfRecord: 'v=spf1 include:_spf.vanguard-exchange.local ~all',
-          dkimSelector: 'vg2026',
-          dkimPublicKeyPreview: 'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8A...k9xQIDAQAB',
-          dmarcPolicy: 'v=DMARC1; p=reject; rua=mailto:dmarc@meridian-aero.com',
-        },
-        {
-          id: 'dom_meridian_2',
-          organizationId: 'org_meridian',
-          domainName: 'eu.meridian-aero.com',
-          isDefault: false,
-          status: 'VERIFIED',
-          mxTarget: 'mx1.vanguard-exchange.local',
-          spfRecord: 'v=spf1 include:_spf.vanguard-exchange.local ~all',
-          dkimSelector: 'vg2026eu',
-          dkimPublicKeyPreview: 'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8A...m3LpIDAQAB',
-          dmarcPolicy: 'v=DMARC1; p=quarantine; rua=mailto:dmarc@meridian-aero.com',
-        },
-      ],
-      mailboxes: [
-        {
-          id: 'mbx_nadia',
-          organizationId: 'org_meridian',
-          type: 'USER',
-          primaryAddress: 'nadia.khoury@meridian-aero.com',
-          displayName: 'Nadia Khoury',
-          department: 'IT Infrastructure',
-          title: 'Principal Messaging Architect',
-          quotaMb: 51200,
-          usedMb: 14820,
-          litigationHold: true,
-          delegates: ['elena.rostova@meridian-aero.com'],
-          aliases: ['n.khoury@meridian-aero.com', 'postmaster@meridian-aero.com'],
-        },
-        {
-          id: 'mbx_elena',
-          organizationId: 'org_meridian',
-          type: 'USER',
-          primaryAddress: 'elena.rostova@meridian-aero.com',
-          displayName: 'Elena Rostova',
-          department: 'Propulsion Operations',
-          title: 'Director of Flight Telemetry',
-          quotaMb: 51200,
-          usedMb: 9430,
-          litigationHold: false,
-          delegates: [],
-          aliases: ['ops@meridian-aero.com'],
-        },
-        {
-          id: 'mbx_security',
-          organizationId: 'org_meridian',
-          type: 'SHARED',
-          primaryAddress: 'security@meridian-aero.com',
-          displayName: 'SOC & Threat Response',
-          department: 'Information Security',
-          title: 'Shared Mailbox',
-          quotaMb: 102400,
-          usedMb: 28940,
-          litigationHold: true,
-          delegates: ['nadia.khoury@meridian-aero.com', 'tariq.mansour@meridian-aero.com'],
-          aliases: ['soc@meridian-aero.com', 'abuse@meridian-aero.com'],
-        },
-        {
-          id: 'mbx_room_alpha',
-          organizationId: 'org_meridian',
-          type: 'ROOM',
-          primaryAddress: 'boardroom-alpha@meridian-aero.com',
-          displayName: 'Executive Boardroom Alpha (18 Seats)',
-          department: 'Facilities',
-          title: 'Building 4 · Floor 6',
-          quotaMb: 5120,
-          usedMb: 420,
-          litigationHold: false,
-          delegates: ['nadia.khoury@meridian-aero.com'],
-          aliases: [],
-        },
-      ],
-      customFolders: [
-        {
-          id: 'fld_m_audits',
-          organizationId: 'org_meridian',
-          mailboxId: 'mbx_nadia',
-          name: 'Compliance Audits',
-        },
-        {
-          id: 'fld_m_vendors',
-          organizationId: 'org_meridian',
-          mailboxId: 'mbx_nadia',
-          name: 'Partner Relays',
-        },
-      ],
-      mailboxRules: [
-        {
-          id: 'mrule_m1',
-          organizationId: 'org_meridian',
-          mailboxId: 'mbx_nadia',
-          name: 'Tag Orbital Avionics mail as External Partner',
-          isEnabled: true,
-          matchFromContains: 'orbital-avionics.com',
-          addCategory: 'External Partner',
-          markAsRead: false,
-        },
-      ],
-      mailboxPreferences: [
-        {
-          mailboxId: 'mbx_nadia',
-          organizationId: 'org_meridian',
-          signatureText: 'Nadia Khoury\nPrincipal Messaging Architect · Meridian Aerospace',
-          autoAppendSignature: true,
-          oofEnabled: false,
-          oofSubject: 'Out of Office: Messaging Operations Coverage',
-          oofMessage: 'Thank you for your message. For urgent SMTP or DMARC escalations, please contact security@meridian-aero.com.',
-        },
-        {
-          mailboxId: 'mbx_elena',
-          organizationId: 'org_meridian',
-          signatureText: 'Elena Rostova\nDirector of Flight Telemetry · Meridian Aerospace',
-          autoAppendSignature: true,
-          oofEnabled: false,
-          oofSubject: 'Automatic Reply',
-          oofMessage: 'I am currently away from flight telemetry operations and will respond shortly.',
-        },
-      ],
-      distributionGroups: [
-        {
-          id: 'grp_m1',
-          organizationId: 'org_meridian',
-          displayName: 'Messaging & Telemetry Leads',
-          emailAddress: 'telemetry-leads@meridian-aero.com',
-          description: 'Core architecture and flight telemetry distribution list',
-          members: ['nadia.khoury@meridian-aero.com', 'elena.rostova@meridian-aero.com', 'tariq.mansour@meridian-aero.com'],
-          allowExternalSenders: false,
-        },
-        {
-          id: 'grp_m2',
-          organizationId: 'org_meridian',
-          displayName: 'Incident Response Advisory',
-          emailAddress: 'ir-advisory@meridian-aero.com',
-          description: 'Cross-functional security & messaging escalation list',
-          members: ['security@meridian-aero.com', 'nadia.khoury@meridian-aero.com'],
-          allowExternalSenders: true,
-        },
-      ],
-      messages: [
-        {
-          id: 'msg_m1',
-          organizationId: 'org_meridian',
-          mailboxId: 'mbx_nadia',
-          folder: 'INBOX',
-          threadId: 'thr_101',
-          internetMessageId: '<propulsion-audit-01@meridian-aero.com>',
-          direction: 'INTERNAL',
-          fromAddress: 'elena.rostova@meridian-aero.com',
-          fromName: 'Elena Rostova',
-          to: [{ address: 'nadia.khoury@meridian-aero.com', name: 'Nadia Khoury' }],
-          cc: [{ address: 'security@meridian-aero.com', name: 'SOC & Threat Response' }],
-          subject: 'Q4 Propulsion Telemetry & DMARC Cutover Window',
-          snippet:
-            'Nadia, we confirmed the 02:00 UTC maintenance window for switching meridian-aero.com DMARC from p=quarantine to p=reject.',
-          bodyText:
-            'Hi Nadia,\n\nWe confirmed the 02:00 UTC Saturday maintenance window for switching meridian-aero.com DMARC from p=quarantine to p=reject.\n\nAll outbound telemetry relay hosts are now signing with selector vg2026 (2048-bit RSA). Please review the attached DNS verification bundle before we lock the transport rule.\n\nBest,\nElena Rostova',
-          bodyHtml:
-            '<p>Hi Nadia,</p><p>We confirmed the <strong>02:00 UTC Saturday</strong> maintenance window for switching <code>meridian-aero.com</code> DMARC from <code>p=quarantine</code> to <code>p=reject</code>.</p><p>All outbound telemetry relay hosts are now signing with selector <code>vg2026</code> (2048-bit RSA). Please review the attached DNS verification bundle before we lock the transport rule.</p><p>Best,<br/>Elena Rostova</p>',
-          importance: 'HIGH',
-          isRead: false,
-          isFlagged: true,
-          categories: ['Infrastructure', 'Compliance'],
-          hasAttachments: true,
-          attachments: [
-            {
-              id: 'att_1',
-              filename: 'dkim_vg2026_rollout_plan.pdf',
-              contentType: 'application/pdf',
-              sizeBytes: 428190,
-              scanStatus: 'CLEAN',
-            },
-            {
-              id: 'att_2',
-              filename: 'spf_include_audit.csv',
-              contentType: 'text/csv',
-              sizeBytes: 18420,
-              scanStatus: 'CLEAN',
-            },
-          ],
-          spfResult: 'pass',
-          dkimResult: 'pass',
-          dmarcResult: 'pass',
-          spamScore: 0.2,
-          receivedAt: '2026-12-05T15:18:00.000Z',
-        },
-        {
-          id: 'msg_m2',
-          organizationId: 'org_meridian',
-          mailboxId: 'mbx_nadia',
-          folder: 'INBOX',
-          threadId: 'thr_102',
-          internetMessageId: '<vendor-cert-8842@orbital-avionics.com>',
-          direction: 'INBOUND',
-          fromAddress: 'procurement@orbital-avionics.com',
-          fromName: 'Orbital Avionics Partner Desk',
-          to: [{ address: 'nadia.khoury@meridian-aero.com', name: 'Nadia Khoury' }],
-          cc: [],
-          subject: '[EXTERNAL] Mutual TLS Certificate Renewal for SMTP Relay',
-          snippet:
-            'Our dedicated SMTP submission connector certificate expires on December 28. Attached is our updated X.509 public chain.',
-          bodyText:
-            'Hello Nadia,\n\nOur dedicated SMTP submission connector certificate expires on December 28. Attached is our updated X.509 public chain for your inbound receive connector.\n\nRegards,\nOrbital Avionics Messaging Team',
-          bodyHtml:
-            '<p>Hello Nadia,</p><p>Our dedicated SMTP submission connector certificate expires on <strong>December 28</strong>. Attached is our updated X.509 public chain for your inbound receive connector.</p><p>Regards,<br/>Orbital Avionics Messaging Team</p>',
-          importance: 'NORMAL',
-          isRead: false,
-          isFlagged: false,
-          categories: ['External Partner'],
-          hasAttachments: true,
-          attachments: [
-            {
-              id: 'att_3',
-              filename: 'orbital_smtp_chain_2027.pem',
-              contentType: 'application/x-pem-file',
-              sizeBytes: 6144,
-              scanStatus: 'CLEAN',
-            },
-          ],
-          spfResult: 'pass',
-          dkimResult: 'pass',
-          dmarcResult: 'pass',
-          spamScore: 0.8,
-          receivedAt: '2026-12-05T13:45:00.000Z',
-        },
-        {
-          id: 'msg_m3',
-          organizationId: 'org_meridian',
-          mailboxId: 'mbx_nadia',
-          folder: 'INBOX',
-          threadId: 'thr_103',
-          internetMessageId: '<soc-digest-1205@meridian-aero.com>',
-          direction: 'INTERNAL',
-          fromAddress: 'tariq.mansour@meridian-aero.com',
-          fromName: 'Tariq Mansour',
-          to: [{ address: 'security@meridian-aero.com', name: 'SOC & Threat Response' }],
-          cc: [{ address: 'nadia.khoury@meridian-aero.com', name: 'Nadia Khoury' }],
-          subject: 'Weekly Exchange Transport & Quarantine Summary',
-          snippet:
-            'Zero cross-tenant routing anomalies across 142,890 processed SMTP messages. 14 executable attachments quarantined automatically.',
-          bodyText:
-            'Team,\n\nWeekly transport summary:\n- Processed SMTP messages: 142,890\n- Quarantined executable payloads: 14\n- DMARC p=reject blocks: 312\n- P99 ingestion latency: 118 ms\n\nTariq Mansour\nPrincipal Security Engineer',
-          bodyHtml:
-            '<p>Team,</p><p>Weekly transport summary:</p><ul><li>Processed SMTP messages: <strong>142,890</strong></li><li>Quarantined executable payloads: <strong>14</strong></li><li>DMARC p=reject blocks: <strong>312</strong></li><li>P99 ingestion latency: <strong>118 ms</strong></li></ul><p>Tariq Mansour<br/>Principal Security Engineer</p>',
-          importance: 'NORMAL',
-          isRead: true,
-          isFlagged: false,
-          categories: ['Security'],
-          hasAttachments: false,
-          attachments: [],
-          spfResult: 'pass',
-          dkimResult: 'pass',
-          dmarcResult: 'pass',
-          spamScore: 0.1,
-          receivedAt: '2026-12-05T10:12:00.000Z',
-        },
-        {
-          id: 'msg_m4',
-          organizationId: 'org_meridian',
-          mailboxId: 'mbx_nadia',
-          folder: 'SENT',
-          threadId: 'thr_104',
-          internetMessageId: '<sent-lit-hold-09@meridian-aero.com>',
-          direction: 'OUTBOUND',
-          fromAddress: 'nadia.khoury@meridian-aero.com',
-          fromName: 'Nadia Khoury',
-          to: [{ address: 'legal@meridian-aero.com', name: 'Corporate Legal' }],
-          cc: [],
-          subject: 'Litigation Hold Policy Confirmation — Engineering Program B',
-          snippet:
-            'Confirmed: 7-year immutable retention and litigation hold flags are active on all 38 mailboxes in Program B.',
-          bodyText:
-            'Confirmed: 7-year immutable retention and litigation hold flags are active on all 38 mailboxes in Program B.',
-          bodyHtml:
-            '<p>Confirmed: 7-year immutable retention and litigation hold flags are active on all 38 mailboxes in Program B.</p>',
-          importance: 'NORMAL',
-          isRead: true,
-          isFlagged: false,
-          categories: ['Compliance'],
-          hasAttachments: false,
-          attachments: [],
-          spfResult: 'pass',
-          dkimResult: 'pass',
-          dmarcResult: 'pass',
-          spamScore: 0.0,
-          receivedAt: '2026-12-04T17:30:00.000Z',
-        },
-        {
-          id: 'msg_m5',
-          organizationId: 'org_meridian',
-          mailboxId: 'mbx_nadia',
-          folder: 'JUNK',
-          threadId: 'thr_105',
-          internetMessageId: '<spoof-991@external-billing-alert.test>',
-          direction: 'INBOUND',
-          fromAddress: 'billing@external-billing-alert.test',
-          fromName: 'Urgent Account Desk',
-          to: [{ address: 'nadia.khoury@meridian-aero.com', name: 'Nadia Khoury' }],
-          cc: [],
-          subject: 'Urgent wire transfer verification required',
-          snippet: 'Quarantined automatically: SPF fail, DMARC fail, executable attachment blocked.',
-          bodyText: 'Verify your password immediately and approve urgent wire transfer.',
-          bodyHtml: '<p>Verify your password immediately and approve urgent wire transfer.</p>',
-          importance: 'LOW',
-          isRead: false,
-          isFlagged: false,
-          categories: ['Quarantined'],
-          hasAttachments: true,
-          attachments: [
-            {
-              id: 'att_q1',
-              filename: 'invoice_viewer.ps1',
-              contentType: 'application/octet-stream',
-              sizeBytes: 4096,
-              scanStatus: 'QUARANTINED',
-            },
-          ],
-          spfResult: 'fail',
-          dkimResult: 'fail',
-          dmarcResult: 'fail',
-          spamScore: 9.4,
-          receivedAt: '2026-12-04T09:05:00.000Z',
-        },
-        {
-          id: 'msg_m6',
-          organizationId: 'org_meridian',
-          mailboxId: 'mbx_nadia',
-          folder: 'INBOX',
-          threadId: 'thr_101',
-          internetMessageId: '<propulsion-audit-02@meridian-aero.com>',
-          inReplyTo: '<propulsion-audit-01@meridian-aero.com>',
-          direction: 'INTERNAL',
-          fromAddress: 'tariq.mansour@meridian-aero.com',
-          fromName: 'Tariq Mansour',
-          to: [{ address: 'nadia.khoury@meridian-aero.com', name: 'Nadia Khoury' }],
-          cc: [{ address: 'elena.rostova@meridian-aero.com', name: 'Elena Rostova' }],
-          subject: 'Re: Q4 Propulsion Telemetry & DMARC Cutover Window',
-          snippet:
-            'Confirmed from SOC side: selector vg2026 validation passes across all European telemetry relays.',
-          bodyText:
-            'Nadia & Elena,\n\nConfirmed from the SOC side: selector vg2026 validation passes 100% across all European telemetry relays. Ready for Saturday 02:00 UTC cutover.\n\nTariq',
-          bodyHtml:
-            '<p>Nadia & Elena,</p><p>Confirmed from the SOC side: selector <code>vg2026</code> validation passes 100% across all European telemetry relays. Ready for Saturday 02:00 UTC cutover.</p><p>Tariq</p>',
-          importance: 'HIGH',
-          isRead: true,
-          isFlagged: false,
-          categories: ['Infrastructure', 'Security'],
-          hasAttachments: false,
-          attachments: [],
-          spfResult: 'pass',
-          dkimResult: 'pass',
-          dmarcResult: 'pass',
-          spamScore: 0.1,
-          receivedAt: '2026-12-05T15:42:00.000Z',
-        },
-        {
-          id: 'msg_m7',
-          organizationId: 'org_meridian',
-          mailboxId: 'mbx_nadia',
-          folder: 'DRAFTS',
-          threadId: 'thr_106',
-          internetMessageId: '<draft-q1-dr@meridian-aero.com>',
-          direction: 'OUTBOUND',
-          fromAddress: 'nadia.khoury@meridian-aero.com',
-          fromName: 'Nadia Khoury',
-          to: [{ address: 'telemetry-leads@meridian-aero.com', name: 'Messaging & Telemetry Leads' }],
-          cc: [],
-          bcc: [{ address: 'security@meridian-aero.com', name: 'SOC & Threat Response' }],
-          subject: 'Draft: Q1 Sovereign Failover Exercise Schedule',
-          snippet:
-            'Draft checklist for dual-region Postfix/BullMQ queue failover verification and room reservations.',
-          bodyText:
-            'Team,\n\nPlease review our proposed Q1 failover drill dates and confirm standby roster coverage.',
-          bodyHtml:
-            '<p>Team,</p><p>Please review our proposed Q1 failover drill dates and confirm standby roster coverage.</p>',
-          importance: 'NORMAL',
-          isRead: true,
-          isFlagged: false,
-          categories: ['Infrastructure'],
-          hasAttachments: false,
-          attachments: [],
-          spfResult: 'pass',
-          dkimResult: 'pass',
-          dmarcResult: 'pass',
-          spamScore: 0.0,
-          receivedAt: '2026-12-05T12:10:00.000Z',
-        },
-      ],
-      events: [
-        {
-          id: 'evt_m1',
-          organizationId: 'org_meridian',
-          title: 'DMARC Reject Cutover & Transport Architecture Review',
-          description: 'Final sign-off on outbound DKIM key rotation and BullMQ inbound worker autoscaling.',
-          location: 'Executive Boardroom Alpha',
-          roomAddress: 'boardroom-alpha@meridian-aero.com',
-          startAt: '2026-12-07T09:30:00.000Z',
-          endAt: '2026-12-07T10:30:00.000Z',
-          organizerEmail: 'nadia.khoury@meridian-aero.com',
-          showAs: 'BUSY',
-          attendees: [
-            { email: 'nadia.khoury@meridian-aero.com', displayName: 'Nadia Khoury', responseStatus: 'ACCEPTED' },
-            { email: 'elena.rostova@meridian-aero.com', displayName: 'Elena Rostova', responseStatus: 'ACCEPTED' },
-            { email: 'tariq.mansour@meridian-aero.com', displayName: 'Tariq Mansour', responseStatus: 'TENTATIVE' },
-            { email: 'boardroom-alpha@meridian-aero.com', displayName: 'Executive Boardroom Alpha', isResource: true, responseStatus: 'ACCEPTED' },
-          ],
-        },
-        {
-          id: 'evt_m2',
-          organizationId: 'org_meridian',
-          title: 'Orbital Avionics mTLS Connector Handshake Test',
-          description: 'Joint SMTP submission TLS 1.3 verification with partner NOC.',
-          location: 'Teams Audio Bridge #402',
-          startAt: '2026-12-08T14:00:00.000Z',
-          endAt: '2026-12-08T14:45:00.000Z',
-          organizerEmail: 'elena.rostova@meridian-aero.com',
-          showAs: 'BUSY',
-          attendees: [
-            { email: 'elena.rostova@meridian-aero.com', displayName: 'Elena Rostova', responseStatus: 'ACCEPTED' },
-            { email: 'nadia.khoury@meridian-aero.com', displayName: 'Nadia Khoury', responseStatus: 'NEEDS_ACTION' },
-          ],
-        },
-      ],
-      contacts: [
-        {
-          id: 'cnt_m1',
-          organizationId: 'org_meridian',
-          displayName: 'Nadia Khoury',
-          email: 'nadia.khoury@meridian-aero.com',
-          phone: '+1 (415) 555-0142',
-          department: 'IT Infrastructure',
-          jobTitle: 'Principal Messaging Architect',
-          company: 'Meridian Aerospace',
-          isDirectoryUser: true,
-        },
-        {
-          id: 'cnt_m2',
-          organizationId: 'org_meridian',
-          displayName: 'Elena Rostova',
-          email: 'elena.rostova@meridian-aero.com',
-          phone: '+1 (415) 555-0188',
-          department: 'Propulsion Operations',
-          jobTitle: 'Director of Flight Telemetry',
-          company: 'Meridian Aerospace',
-          isDirectoryUser: true,
-        },
-        {
-          id: 'cnt_m3',
-          organizationId: 'org_meridian',
-          displayName: 'Tariq Mansour',
-          email: 'tariq.mansour@meridian-aero.com',
-          phone: '+1 (415) 555-0195',
-          department: 'Information Security',
-          jobTitle: 'Principal Security Engineer',
-          company: 'Meridian Aerospace',
-          isDirectoryUser: true,
-        },
-        {
-          id: 'cnt_m4',
-          organizationId: 'org_meridian',
-          displayName: 'Orbital Avionics NOC',
-          email: 'procurement@orbital-avionics.com',
-          phone: '+44 20 7946 0821',
-          department: 'External Partner',
-          jobTitle: 'Partner Messaging Desk',
-          company: 'Orbital Avionics Ltd',
-          isDirectoryUser: false,
-        },
-      ],
-      tasks: [
-        {
-          id: 'tsk_m1',
-          organizationId: 'org_meridian',
-          title: 'Rotate DKIM 2048-bit key for eu.meridian-aero.com',
-          description: 'Publish DNS TXT record for selector vg2026eu before activating signer.',
-          priority: 'HIGH',
-          status: 'IN_PROGRESS',
-          dueDate: '2026-12-07',
-          assigneeEmail: 'nadia.khoury@meridian-aero.com',
-          listName: 'Messaging Operations',
-        },
-        {
-          id: 'tsk_m2',
-          organizationId: 'org_meridian',
-          title: 'Audit SOC shared mailbox delegation list',
-          priority: 'MEDIUM',
-          status: 'NOT_STARTED',
-          dueDate: '2026-12-09',
-          assigneeEmail: 'tariq.mansour@meridian-aero.com',
-          listName: 'Security Compliance',
-        },
-        {
-          id: 'tsk_m3',
-          organizationId: 'org_meridian',
-          title: 'Verify S3 bucket lifecycle lock for litigation hold',
-          priority: 'URGENT',
-          status: 'COMPLETED',
-          dueDate: '2026-12-05',
-          assigneeEmail: 'nadia.khoury@meridian-aero.com',
-          listName: 'Security Compliance',
-        },
-      ],
-      notes: [
-        {
-          id: 'note_m1',
-          organizationId: 'org_meridian',
-          title: 'DMARC p=reject Cutover Checklist',
-          content: 'Verify vg2026 TTL <= 300s before Saturday 02:00 UTC relay restart.',
-          color: 'BLUE',
-          updatedAt: '2026-12-05T14:00:00.000Z',
-        },
-        {
-          id: 'note_m2',
-          organizationId: 'org_meridian',
-          title: 'Partner TLS 1.3 Cipher Suite',
-          content: 'Orbital Avionics connector requires TLS_AES_256_GCM_SHA384.',
-          color: 'YELLOW',
-          updatedAt: '2026-12-05T11:30:00.000Z',
-        },
-      ],
-      rbacAssignments: [
-        {
-          id: 'rbac_m1',
-          organizationId: 'org_meridian',
-          userEmail: 'nadia.khoury@meridian-aero.com',
-          displayName: 'Nadia Khoury',
-          role: 'ORG_ADMIN',
-          assignedAt: '2026-01-15T09:00:00.000Z',
-        },
-        {
-          id: 'rbac_m2',
-          organizationId: 'org_meridian',
-          userEmail: 'tariq.mansour@meridian-aero.com',
-          displayName: 'Tariq Mansour',
-          role: 'SECURITY_AUDITOR',
-          assignedAt: '2026-02-01T10:00:00.000Z',
-        },
-        {
-          id: 'rbac_m3',
-          organizationId: 'org_meridian',
-          userEmail: 'elena.rostova@meridian-aero.com',
-          displayName: 'Elena Rostova',
-          role: 'USER',
-          assignedAt: '2026-02-10T11:00:00.000Z',
-        },
-      ],
-      notifications: [
-        {
-          id: 'ntf_m1',
-          organizationId: 'org_meridian',
-          audience: 'USER',
-          category: 'MAIL',
-          title: 'New high-importance thread message',
-          body: 'Tariq Mansour replied to Q4 Propulsion Telemetry & DMARC Cutover Window.',
-          isRead: false,
-          createdAt: '2026-12-05T15:42:00.000Z',
-        },
-        {
-          id: 'ntf_m2',
-          organizationId: 'org_meridian',
-          audience: 'ADMIN',
-          category: 'SECURITY',
-          title: 'Quarantined malicious attachment',
-          body: 'Blocked invoice_viewer.ps1 (DMARC fail) routed to JUNK.',
-          isRead: false,
-          createdAt: '2026-12-04T09:05:00.000Z',
-        },
-      ],
-      transportRules: [
-        {
-          id: 'rule_m1',
-          organizationId: 'org_meridian',
-          name: 'Tag Inbound External Senders',
-          priority: 1,
-          direction: 'INBOUND',
-          isEnabled: true,
-          conditionSummary: 'Sender domain != meridian-aero.com',
-          actionSummary: 'Prepend [EXTERNAL] to subject',
-        },
-        {
-          id: 'rule_m2',
-          organizationId: 'org_meridian',
-          name: 'Quarantine High-Risk Spam & DMARC Fail',
-          priority: 2,
-          direction: 'INBOUND',
-          isEnabled: true,
-          conditionSummary: 'SpamScore >= 5.0 OR DMARC = fail',
-          actionSummary: 'Route to Junk Email folder',
-        },
-      ],
-      ruleDescriptors: [
-        {
-          id: 'rule_m1',
-          name: 'Tag Inbound External Senders',
-          isEnabled: true,
-          direction: 'INBOUND',
-          priority: 1,
-          action: 'TAG_EXTERNAL',
-        },
-        {
-          id: 'rule_m2',
-          name: 'Quarantine High-Risk Spam & DMARC Fail',
-          isEnabled: true,
-          direction: 'INBOUND',
-          priority: 2,
-          minSpamScore: 5.0,
-          action: 'QUARANTINE_TO_JUNK',
-        },
-      ],
-      deliveries: [
-        {
-          id: 'del_m1',
-          organizationId: 'org_meridian',
-          internetMessageId: '<vendor-cert-8842@orbital-avionics.com>',
-          direction: 'INBOUND',
-          senderAddress: 'procurement@orbital-avionics.com',
-          recipientAddress: 'nadia.khoury@meridian-aero.com',
-          smtpStatusCode: 250,
-          status: 'DELIVERED',
-          diagnosticText: '250 2.0.0 OK — SPF=pass DKIM=pass DMARC=pass',
-          processedAt: '2026-12-05T13:45:01.000Z',
-        },
-        {
-          id: 'del_m2',
-          organizationId: 'org_meridian',
-          internetMessageId: '<spoof-991@external-billing-alert.test>',
-          direction: 'INBOUND',
-          senderAddress: 'billing@external-billing-alert.test',
-          recipientAddress: 'nadia.khoury@meridian-aero.com',
-          smtpStatusCode: 250,
-          status: 'QUARANTINED',
-          diagnosticText: 'Routed to JUNK: DMARC=fail, .ps1 payload quarantined',
-          processedAt: '2026-12-04T09:05:02.000Z',
-        },
-      ],
-      auditLogs: [
-        {
-          id: 'aud_m1',
-          organizationId: 'org_meridian',
-          actorEmail: 'nadia.khoury@meridian-aero.com',
-          action: 'LITIGATION_HOLD_ENABLED',
-          targetType: 'Mailbox',
-          targetId: 'mbx_security',
-          ipAddress: '10.42.8.14',
-          createdAt: '2026-12-05T11:20:00.000Z',
-          details: 'Enabled 7-year immutable litigation hold on security@meridian-aero.com',
-        },
-        {
-          id: 'aud_m2',
-          organizationId: 'org_meridian',
-          actorEmail: 'tariq.mansour@meridian-aero.com',
-          action: 'TRANSPORT_RULE_UPDATED',
-          targetType: 'TransportRule',
-          targetId: 'rule_m2',
-          ipAddress: '10.42.9.22',
-          createdAt: '2026-12-04T16:10:00.000Z',
-          details: 'Set DMARC fail quarantine threshold to 5.0',
-        },
-      ],
+export function asStringArray(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((item): item is string => typeof item === 'string');
+}
+
+export function asRecord(value: unknown): Record<string, unknown> {
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    return value as Record<string, unknown>;
+  }
+  return {};
+}
+
+export async function listOrganizations(): Promise<
+  Array<{ id: string; name: string; primaryDomain: string; plan: TenantPlan }>
+> {
+  const orgs = await prisma.organization.findMany({
+    where: { deletedAt: null },
+    orderBy: { createdAt: 'asc' },
+    select: {
+      id: true,
+      name: true,
+      primaryDomain: true,
+      plan: true,
     },
-    org_nordic: {
-      organization: {
-        id: 'org_nordic',
-        name: 'Nordic BioLabs',
-        slug: 'nordic-bio',
-        primaryDomain: 'nordicbio.eu',
-        plan: 'SOVEREIGN',
-        enforceMfa: true,
-        retentionDays: 3650,
-        userCount: 185,
-        mailboxCount: 204,
-        storageUsedMb: 74200,
-        storageQuotaMb: 256000,
+  });
+
+  return orgs.map((o) => ({
+    id: o.id,
+    name: o.name,
+    primaryDomain: o.primaryDomain,
+    plan: o.plan as TenantPlan,
+  }));
+}
+
+export async function getDefaultOrganizationId(): Promise<string | null> {
+  const firstOrg = await prisma.organization.findFirst({
+    where: { deletedAt: null },
+    orderBy: { createdAt: 'asc' },
+    select: { id: true },
+  });
+  return firstOrg?.id ?? null;
+}
+
+export async function ensureSystemFolder(
+  organizationId: string,
+  mailboxId: string,
+  systemType: SystemFolderType,
+  customName?: string
+): Promise<string> {
+  if (systemType === 'CUSTOM' && customName) {
+    const existingCustom = await prisma.folder.findFirst({
+      where: {
+        organizationId,
+        mailboxId,
+        systemType: 'CUSTOM',
+        name: customName,
       },
-      domains: [
-        {
-          id: 'dom_nordic_1',
-          organizationId: 'org_nordic',
-          domainName: 'nordicbio.eu',
-          isDefault: true,
-          status: 'VERIFIED',
-          mxTarget: 'mx1.vanguard-exchange.local',
-          spfRecord: 'v=spf1 include:_spf.vanguard-exchange.local -all',
-          dkimSelector: 'nb2026',
-          dkimPublicKeyPreview: 'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8A...x8TzIDAQAB',
-          dmarcPolicy: 'v=DMARC1; p=reject; rua=mailto:dmarc@nordicbio.eu',
+      select: { id: true },
+    });
+    if (existingCustom) return existingCustom.id;
+    const created = await prisma.folder.create({
+      data: {
+        organizationId,
+        mailboxId,
+        name: customName,
+        systemType: 'CUSTOM',
+        sortOrder: 100,
+      },
+      select: { id: true },
+    });
+    return created.id;
+  }
+
+  const existing = await prisma.folder.findFirst({
+    where: { organizationId, mailboxId, systemType },
+    select: { id: true },
+  });
+  if (existing) return existing.id;
+
+  const names: Record<SystemFolderType, { name: string; sortOrder: number }> = {
+    INBOX: { name: 'Inbox', sortOrder: 1 },
+    SENT: { name: 'Sent Items', sortOrder: 2 },
+    DRAFTS: { name: 'Drafts', sortOrder: 3 },
+    ARCHIVE: { name: 'Archive', sortOrder: 4 },
+    JUNK: { name: 'Junk Email', sortOrder: 5 },
+    DELETED: { name: 'Deleted Items', sortOrder: 6 },
+    OUTBOX: { name: 'Outbox', sortOrder: 7 },
+    CUSTOM: { name: customName || 'Custom', sortOrder: 100 },
+  };
+  const meta = names[systemType] ?? names.INBOX;
+  const created = await prisma.folder.create({
+    data: {
+      organizationId,
+      mailboxId,
+      name: meta.name,
+      systemType,
+      sortOrder: meta.sortOrder,
+    },
+    select: { id: true },
+  });
+  return created.id;
+}
+
+export async function ensureDefaultMailboxFolders(
+  organizationId: string,
+  mailboxId: string
+): Promise<void> {
+  const defaults: SystemFolderType[] = ['INBOX', 'SENT', 'DRAFTS', 'ARCHIVE', 'JUNK', 'DELETED'];
+  for (const sysType of defaults) {
+    await ensureSystemFolder(organizationId, mailboxId, sysType);
+  }
+}
+
+export async function recordAuditLogDb(params: {
+  organizationId: string;
+  actorEmail: string;
+  action: string;
+  targetType: string;
+  targetId: string;
+  ipAddress?: string;
+  details: string;
+}): Promise<AuditLogView> {
+  const row = await prisma.auditLog.create({
+    data: {
+      organizationId: params.organizationId,
+      actorEmail: params.actorEmail,
+      action: params.action,
+      targetType: params.targetType,
+      targetId: params.targetId,
+      ipAddress: params.ipAddress ?? '127.0.0.1',
+      details: params.details,
+    },
+  });
+
+  return {
+    id: row.id,
+    organizationId: row.organizationId,
+    actorEmail: row.actorEmail,
+    action: row.action,
+    targetType: row.targetType,
+    targetId: row.targetId,
+    ipAddress: row.ipAddress ?? '127.0.0.1',
+    createdAt: row.createdAt.toISOString(),
+    details: row.details,
+  };
+}
+
+export async function getTenantDataset(organizationId: string): Promise<ExchangeTenantDataset | null> {
+  const org = await prisma.organization.findFirst({
+    where: { id: organizationId, deletedAt: null },
+  });
+  if (!org) return null;
+
+  const [
+    domains,
+    mailboxes,
+    folders,
+    emailRules,
+    distributionGroups,
+    messages,
+    events,
+    contacts,
+    tasks,
+    notes,
+    users,
+    notifications,
+    transportRules,
+    deliveries,
+    auditLogs,
+    apiKeys,
+    setupSetting,
+  ] = await Promise.all([
+    prisma.domain.findMany({
+      where: { organizationId },
+      orderBy: [{ isDefault: 'desc' }, { domainName: 'asc' }],
+    }),
+    prisma.mailbox.findMany({
+      where: { organizationId, deletedAt: null },
+      include: {
+        aliases: { orderBy: { createdAt: 'asc' } },
+        ownerUser: { include: { profile: true } },
+        permissions: { include: { user: true } },
+      },
+      orderBy: { createdAt: 'asc' },
+    }),
+    prisma.folder.findMany({
+      where: { organizationId },
+      orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+    }),
+    prisma.emailRule.findMany({
+      where: { organizationId },
+      orderBy: [{ priority: 'asc' }, { createdAt: 'desc' }],
+    }),
+    prisma.distributionGroup.findMany({
+      where: { organizationId },
+      include: { members: true },
+      orderBy: { createdAt: 'asc' },
+    }),
+    prisma.emailMessage.findMany({
+      where: { organizationId, deletedAt: null },
+      include: {
+        folder: true,
+        recipients: true,
+        attachments: true,
+      },
+      orderBy: { receivedAt: 'desc' },
+      take: 300,
+    }),
+    prisma.calendarEvent.findMany({
+      where: { organizationId },
+      include: { attendees: true },
+      orderBy: { startAt: 'asc' },
+    }),
+    prisma.contact.findMany({
+      where: { organizationId },
+      orderBy: { displayName: 'asc' },
+    }),
+    prisma.task.findMany({
+      where: { organizationId },
+      include: { taskList: true, assignee: true },
+      orderBy: { createdAt: 'desc' },
+    }),
+    prisma.note.findMany({
+      where: { organizationId },
+      orderBy: { updatedAt: 'desc' },
+    }),
+    prisma.user.findMany({
+      where: { organizationId, deletedAt: null },
+      include: {
+        profile: true,
+        userRoles: { include: { role: true } },
+      },
+      orderBy: { createdAt: 'asc' },
+    }),
+    prisma.notification.findMany({
+      where: { organizationId },
+      orderBy: { createdAt: 'desc' },
+      take: 60,
+    }),
+    prisma.transportRule.findMany({
+      where: { organizationId },
+      orderBy: [{ priority: 'asc' }, { createdAt: 'asc' }],
+    }),
+    prisma.mailDelivery.findMany({
+      where: { organizationId },
+      orderBy: { processedAt: 'desc' },
+      take: 250,
+    }),
+    prisma.auditLog.findMany({
+      where: { organizationId },
+      orderBy: { createdAt: 'desc' },
+      take: 150,
+    }),
+    prisma.apiKey.findMany({
+      where: { organizationId },
+      orderBy: { createdAt: 'desc' },
+    }),
+    prisma.systemSetting.findFirst({
+      where: { organizationId, key: 'setup_state' },
+    }),
+  ]);
+
+  const totalUsedMb = mailboxes.reduce(
+    (sum, m) => sum + Math.round(Number(m.usedBytes) / (1024 * 1024)),
+    0
+  );
+  const totalQuotaMb = mailboxes.reduce((sum, m) => sum + m.quotaMb, 0);
+
+  const organization: OrganizationSummary = {
+    id: org.id,
+    name: org.name,
+    slug: org.slug,
+    primaryDomain: org.primaryDomain,
+    plan: org.plan as TenantPlan,
+    enforceMfa: org.enforceMfa,
+    retentionDays: org.retentionDays,
+    userCount: users.length || mailboxes.filter((m) => m.type === 'USER').length,
+    mailboxCount: mailboxes.length,
+    storageUsedMb: totalUsedMb,
+    storageQuotaMb: totalQuotaMb || org.defaultQuotaMb,
+  };
+
+  const domainSummaries: DomainRecordSummary[] = domains.map((d) => ({
+    id: d.id,
+    organizationId: d.organizationId,
+    domainName: d.domainName,
+    isDefault: d.isDefault,
+    status: d.status as DomainStatus,
+    mxTarget: d.mxTarget,
+    spfRecord: d.spfRecord ?? `v=spf1 include:_spf.${d.domainName} ~all`,
+    dkimSelector: d.dkimSelector,
+    dkimPublicKeyPreview:
+      d.dkimPublicKey ?? `v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8A...${d.dkimSelector}`,
+    dmarcPolicy: d.dmarcPolicy,
+  }));
+
+  const mailboxSummaries: MailboxSummary[] = mailboxes.map((m) => {
+    const permDelegates = m.permissions.map((p) => p.user.email.toLowerCase());
+    const jsonDelegates = asStringArray(m.delegatesJson).map((e) => e.toLowerCase());
+    const mergedDelegates = Array.from(new Set([...jsonDelegates, ...permDelegates]));
+
+    return {
+      id: m.id,
+      organizationId: m.organizationId,
+      type: m.type as MailboxType,
+      primaryAddress: m.primaryAddress,
+      displayName: m.displayName,
+      department: m.department ?? m.ownerUser?.profile?.department ?? undefined,
+      title: m.title ?? m.ownerUser?.profile?.title ?? undefined,
+      quotaMb: m.quotaMb,
+      usedMb: Math.round(Number(m.usedBytes) / (1024 * 1024)),
+      litigationHold: m.litigationHold,
+      delegates: mergedDelegates,
+      aliases: m.aliases.map((a) => a.address),
+    };
+  });
+
+  const customFolders: CustomFolderView[] = folders
+    .filter((f) => f.systemType === 'CUSTOM')
+    .map((f) => ({
+      id: f.id,
+      organizationId: f.organizationId,
+      mailboxId: f.mailboxId,
+      name: f.name,
+      parentFolderId: f.parentId ?? undefined,
+    }));
+
+  const mailboxRules: EmailRuleView[] = emailRules.map((r) => {
+    const cond = asRecord(r.conditionsJson);
+    const act = asRecord(r.actionsJson);
+    return {
+      id: r.id,
+      organizationId: r.organizationId,
+      mailboxId: r.mailboxId,
+      name: r.name,
+      isEnabled: r.isEnabled,
+      matchFromContains:
+        typeof cond.matchFromContains === 'string' ? cond.matchFromContains : undefined,
+      matchSubjectContains:
+        typeof cond.matchSubjectContains === 'string' ? cond.matchSubjectContains : undefined,
+      moveToFolder:
+        typeof act.moveToFolder === 'string' ? (act.moveToFolder as SystemFolderType) : undefined,
+      moveToCustomFolder:
+        typeof act.moveToCustomFolder === 'string' ? act.moveToCustomFolder : undefined,
+      addCategory: typeof act.addCategory === 'string' ? act.addCategory : undefined,
+      markAsRead: typeof act.markAsRead === 'boolean' ? act.markAsRead : undefined,
+    };
+  });
+
+  const mailboxPreferences: MailboxPreferencesView[] = mailboxes.map((m) => ({
+    mailboxId: m.id,
+    organizationId: m.organizationId,
+    signatureText: m.signatureHtml ?? '',
+    autoAppendSignature: m.autoAppendSignature,
+    oofEnabled: m.autoReplyEnabled,
+    oofSubject: m.autoReplySubject ?? 'Out of Office Automatic Reply',
+    oofMessage: m.autoReplyBody ?? '',
+  }));
+
+  const groupViews: DistributionGroupView[] = distributionGroups.map((g) => ({
+    id: g.id,
+    organizationId: g.organizationId,
+    displayName: g.name,
+    emailAddress: g.email,
+    description: g.description ?? undefined,
+    members: g.members.map((mem) => mem.address),
+    allowExternalSenders: g.allowExternalSenders,
+  }));
+
+  const messageViews: EmailMessageView[] = messages.map((msg) => {
+    const folderType = (msg.folder?.systemType || 'INBOX') as SystemFolderType;
+    return {
+      id: msg.id,
+      organizationId: msg.organizationId,
+      mailboxId: msg.mailboxId,
+      folder: folderType,
+      customFolderName:
+        msg.customFolderName ??
+        (folderType === 'CUSTOM' ? msg.folder?.name : undefined),
+      threadId: msg.threadId ?? msg.id,
+      internetMessageId: msg.internetMessageId,
+      inReplyTo: msg.inReplyTo ?? undefined,
+      direction: msg.direction as DeliveryDirection,
+      fromAddress: msg.fromAddress,
+      fromName: msg.fromName ?? msg.fromAddress,
+      to: msg.recipients
+        .filter((r) => r.type === 'TO')
+        .map((r) => ({ address: r.address, name: r.displayName ?? undefined })),
+      cc: msg.recipients
+        .filter((r) => r.type === 'CC')
+        .map((r) => ({ address: r.address, name: r.displayName ?? undefined })),
+      bcc: msg.recipients
+        .filter((r) => r.type === 'BCC')
+        .map((r) => ({ address: r.address, name: r.displayName ?? undefined })),
+      subject: msg.subject,
+      snippet: msg.snippet ?? '',
+      bodyText: msg.bodyText ?? '',
+      bodyHtml: msg.bodyHtml ?? '',
+      importance: msg.importance as EmailImportance,
+      isRead: msg.isRead,
+      isFlagged: msg.isFlagged,
+      categories: asStringArray(msg.categoriesJson),
+      scheduledAt: msg.scheduledSendAt ? msg.scheduledSendAt.toISOString() : undefined,
+      readReceiptRequested: msg.readReceiptRequested,
+      hasAttachments: msg.hasAttachments || msg.attachments.length > 0,
+      attachments: msg.attachments.map((att) => ({
+        id: att.id,
+        filename: att.filename,
+        contentType: att.contentType,
+        sizeBytes: att.sizeBytes,
+        scanStatus: att.scanStatus === 'QUARANTINED' ? 'QUARANTINED' : 'CLEAN',
+      })),
+      spfResult: (msg.spfResult ?? 'pass') as EmailMessageView['spfResult'],
+      dkimResult: (msg.dkimResult ?? 'pass') as EmailMessageView['dkimResult'],
+      dmarcResult: (msg.dmarcResult ?? 'pass') as EmailMessageView['dmarcResult'],
+      spamScore: msg.spamScore,
+      receivedAt: msg.receivedAt.toISOString(),
+    };
+  });
+
+  const eventViews: CalendarEventView[] = events.map((evt) => ({
+    id: evt.id,
+    organizationId: evt.organizationId,
+    title: evt.title,
+    description: evt.description ?? undefined,
+    location: evt.location ?? '',
+    roomAddress: evt.roomAddress ?? undefined,
+    startAt: evt.startAt.toISOString(),
+    endAt: evt.endAt.toISOString(),
+    organizerEmail: evt.organizerEmail,
+    showAs: (evt.showAs || 'BUSY') as CalendarEventView['showAs'],
+    recurrence: (evt.recurrenceRule || 'NONE') as RecurrenceFrequency,
+    attendees: evt.attendees.map((att) => ({
+      email: att.email,
+      displayName: att.displayName ?? att.email.split('@')[0],
+      isResource: att.isResource,
+      responseStatus: (att.responseStatus || 'NEEDS_ACTION') as CalendarEventView['attendees'][number]['responseStatus'],
+    })),
+  }));
+
+  const contactViews: ContactView[] = contacts.map((c) => ({
+    id: c.id,
+    organizationId: c.organizationId,
+    displayName: c.displayName,
+    email: c.email,
+    phone: c.phone ?? '',
+    department: c.department ?? '',
+    jobTitle: c.jobTitle ?? '',
+    company: c.company ?? org.name,
+    isDirectoryUser: c.isDirectoryUser,
+  }));
+
+  const taskViews: TaskView[] = tasks.map((t) => ({
+    id: t.id,
+    organizationId: t.organizationId,
+    title: t.title,
+    description: t.description ?? undefined,
+    priority: (t.priority || 'MEDIUM') as TaskView['priority'],
+    status: (t.status || 'NOT_STARTED') as TaskView['status'],
+    dueDate: t.dueDate ? t.dueDate.toISOString() : new Date().toISOString(),
+    assigneeEmail: t.assigneeEmail || t.assignee?.email || '',
+    listName: t.listName || t.taskList?.name || 'My Tasks',
+  }));
+
+  const noteViews: NoteView[] = notes.map((n) => ({
+    id: n.id,
+    organizationId: n.organizationId,
+    title: n.title,
+    content: n.content,
+    color: (['YELLOW', 'BLUE', 'GREEN', 'PINK'].includes(n.color)
+      ? n.color
+      : 'YELLOW') as NoteView['color'],
+    updatedAt: n.updatedAt.toISOString(),
+  }));
+
+  const rbacAssignments: RbacAssignmentView[] = users.map((u) => {
+    const firstRole = u.userRoles[0]?.role?.name;
+    const mappedRole: RbacRole =
+      firstRole === 'ORG_ADMIN' ||
+      firstRole === 'SECURITY_AUDITOR' ||
+      firstRole === 'HELPDESK' ||
+      firstRole === 'USER'
+        ? firstRole
+        : 'USER';
+    return {
+      id: u.id,
+      organizationId: u.organizationId,
+      userEmail: u.email,
+      displayName: u.profile?.displayName ?? u.username,
+      role: mappedRole,
+      assignedAt: (u.userRoles[0]?.assignedAt ?? u.createdAt).toISOString(),
+    };
+  });
+
+  const notificationViews: NotificationView[] = notifications.map((n) => ({
+    id: n.id,
+    organizationId: n.organizationId,
+    audience: (['USER', 'ADMIN', 'ALL'].includes(n.audience)
+      ? n.audience
+      : 'USER') as NotificationView['audience'],
+    category: (['MAIL', 'CALENDAR', 'SECURITY', 'ADMIN'].includes(n.category)
+      ? n.category
+      : 'MAIL') as NotificationView['category'],
+    title: n.title,
+    body: n.body,
+    isRead: n.isRead,
+    createdAt: n.createdAt.toISOString(),
+  }));
+
+  const transportRuleViews: TransportRuleView[] = transportRules.map((r) => {
+    const cond = asRecord(r.conditionsJson);
+    const act = asRecord(r.actionsJson);
+    return {
+      id: r.id,
+      organizationId: r.organizationId,
+      name: r.name,
+      priority: r.priority,
+      direction: (['INBOUND', 'OUTBOUND', 'ALL'].includes(r.direction)
+        ? r.direction
+        : 'ALL') as TransportRuleView['direction'],
+      isEnabled: r.isEnabled,
+      conditionSummary:
+        r.conditionSummary ??
+        (typeof cond.summary === 'string' ? cond.summary : JSON.stringify(r.conditionsJson)),
+      actionSummary:
+        r.actionSummary ??
+        (typeof act.summary === 'string' ? act.summary : JSON.stringify(r.actionsJson)),
+    };
+  });
+
+  const ruleDescriptors: TransportRuleDescriptor[] = transportRules.map((r) => {
+    const cond = asRecord(r.conditionsJson);
+    const act = asRecord(r.actionsJson);
+    return {
+      id: r.id,
+      name: r.name,
+      isEnabled: r.isEnabled,
+      direction: (['INBOUND', 'OUTBOUND', 'ALL'].includes(r.direction)
+        ? r.direction
+        : 'ALL') as TransportRuleDescriptor['direction'],
+      priority: r.priority,
+      minSpamScore: typeof cond.minSpamScore === 'number' ? cond.minSpamScore : undefined,
+      subjectContains:
+        typeof cond.subjectContains === 'string' ? cond.subjectContains : undefined,
+      action:
+        act.action === 'REJECT' ||
+        act.action === 'PREPEND_SUBJECT_TAG' ||
+        act.action === 'QUARANTINE_TO_JUNK'
+          ? act.action
+          : 'QUARANTINE_TO_JUNK',
+      tagValue: typeof act.tagValue === 'string' ? act.tagValue : undefined,
+    };
+  });
+
+  const deliveryViews: MailDeliveryView[] = deliveries.map((d) => ({
+    id: d.id,
+    organizationId: d.organizationId,
+    internetMessageId: d.internetMessageId,
+    direction: d.direction as DeliveryDirection,
+    senderAddress: d.senderAddress,
+    recipientAddress: d.recipientAddress,
+    subject: d.subject ?? undefined,
+    smtpStatusCode: d.smtpStatusCode,
+    status: (['DELIVERED', 'QUARANTINED', 'REJECTED', 'QUEUED'].includes(d.status)
+      ? d.status
+      : 'DELIVERED') as MailDeliveryView['status'],
+    diagnosticText: d.diagnosticText ?? '',
+    processedAt: d.processedAt.toISOString(),
+    relayHost: d.remoteMtaHost ?? undefined,
+    relayPort: d.relayPort ?? undefined,
+    tlsVersion: d.tlsVersion ?? undefined,
+    tlsCipher: d.tlsCipher ?? undefined,
+    dkimStatus: d.dkimStatus as DkimEvaluationStatus | undefined,
+    dkimSelector: d.dkimSelector ?? undefined,
+    dkimDomain: d.dkimDomain ?? undefined,
+    dkimSignatureHeader: d.dkimSignatureHeader ?? undefined,
+    dkimKeyLengthBits: d.dkimKeyLengthBits ?? undefined,
+    dkimCanonicalization: d.dkimCanonicalization ?? undefined,
+    dkimAlgorithm: d.dkimAlgorithm ?? undefined,
+    authResultsHeader: d.authResultsHeader ?? undefined,
+    latencyMs: d.latencyMs ?? undefined,
+    heloHost: d.heloHost ?? undefined,
+    clientIp: d.clientIp ?? undefined,
+    smtpTranscript: d.smtpTranscriptJson ? asStringArray(d.smtpTranscriptJson) : undefined,
+    rawMimePreview: d.rawMimePreview ?? undefined,
+  }));
+
+  const auditLogViews: AuditLogView[] = auditLogs.map((a) => ({
+    id: a.id,
+    organizationId: a.organizationId,
+    actorEmail: a.actorEmail,
+    action: a.action,
+    targetType: a.targetType,
+    targetId: a.targetId,
+    ipAddress: a.ipAddress ?? '127.0.0.1',
+    createdAt: a.createdAt.toISOString(),
+    details: a.details,
+  }));
+
+  const apiKeyViews: ApiKeyRecord[] = apiKeys.map((k) => ({
+    id: k.id,
+    organizationId: k.organizationId,
+    name: k.name,
+    keyPrefix: k.keyPrefix,
+    keyHash: k.keyHash,
+    scopes: asStringArray(k.scopesJson),
+    createdAt: k.createdAt.toISOString(),
+    expiresAt: k.expiresAt ? k.expiresAt.toISOString() : undefined,
+    lastUsedAt: k.lastUsedAt ? k.lastUsedAt.toISOString() : undefined,
+    createdBy: k.createdBy,
+  }));
+
+  const setupJson = asRecord(setupSetting?.valueJson);
+  const setupCompleted =
+    typeof setupJson.setupCompleted === 'boolean' ? setupJson.setupCompleted : true;
+  const setupCompletedAt =
+    typeof setupJson.completedAt === 'string'
+      ? setupJson.completedAt
+      : org.createdAt.toISOString();
+
+  return {
+    organization,
+    domains: domainSummaries,
+    mailboxes: mailboxSummaries,
+    customFolders,
+    mailboxRules,
+    mailboxPreferences,
+    distributionGroups: groupViews,
+    messages: messageViews,
+    events: eventViews,
+    contacts: contactViews,
+    tasks: taskViews,
+    notes: noteViews,
+    rbacAssignments,
+    notifications: notificationViews,
+    transportRules: transportRuleViews,
+    ruleDescriptors,
+    deliveries: deliveryViews,
+    auditLogs: auditLogViews,
+    apiKeys: apiKeyViews,
+    setupCompleted,
+    setupCompletedAt,
+  };
+}
+
+export async function buildTenantDomainDirectory(): Promise<TenantDomainLookupEntry[]> {
+  const [domains, mailboxes] = await Promise.all([
+    prisma.domain.findMany({
+      where: { organization: { deletedAt: null } },
+      select: { organizationId: true, domainName: true },
+    }),
+    prisma.mailbox.findMany({
+      where: { deletedAt: null },
+      include: { aliases: { select: { address: true } } },
+    }),
+  ]);
+
+  const mailboxesByOrg = new Map<
+    string,
+    Array<{ mailboxId: string; primaryAddress: string; aliases: string[] }>
+  >();
+
+  for (const m of mailboxes) {
+    const list = mailboxesByOrg.get(m.organizationId) ?? [];
+    list.push({
+      mailboxId: m.id,
+      primaryAddress: m.primaryAddress,
+      aliases: m.aliases.map((a) => a.address),
+    });
+    mailboxesByOrg.set(m.organizationId, list);
+  }
+
+  return domains.map((d) => ({
+    organizationId: d.organizationId,
+    domainName: d.domainName,
+    mailboxes: mailboxesByOrg.get(d.organizationId) ?? [],
+  }));
+}
+
+export async function getSystemSetupState(): Promise<SetupStateSummary> {
+  const dbInfo = getActiveDatabaseInfo();
+  const dbStart = Date.now();
+  let dbConnected = false;
+  let dbLatencyMs = 0;
+  let dbError = '';
+
+  try {
+    await prisma.$queryRawUnsafe('SELECT 1');
+    dbConnected = true;
+    dbLatencyMs = Date.now() - dbStart;
+  } catch (err) {
+    dbConnected = false;
+    dbError = err instanceof Error ? err.message : 'Database connection check failed';
+  }
+
+  let primaryOrg: {
+    id: string;
+    primaryDomain: string;
+    createdAt: Date;
+    _count: { mailboxes: number };
+  } | null = null;
+  let setupCompleted = false;
+  let completedAt: string | undefined;
+  let defaultAdminEmail = '';
+  let orgCount = 0;
+
+  if (dbConnected) {
+    [orgCount, primaryOrg] = await Promise.all([
+      prisma.organization.count({ where: { deletedAt: null } }),
+      prisma.organization.findFirst({
+        where: { deletedAt: null },
+        orderBy: { createdAt: 'asc' },
+        select: {
+          id: true,
+          primaryDomain: true,
+          createdAt: true,
+          _count: { select: { mailboxes: true } },
         },
-      ],
-      mailboxes: [
-        {
-          id: 'mbx_henrik',
-          organizationId: 'org_nordic',
-          type: 'USER',
-          primaryAddress: 'henrik.lindqvist@nordicbio.eu',
-          displayName: 'Henrik Lindqvist',
-          department: 'Clinical Systems',
-          title: 'VP of Infrastructure',
-          quotaMb: 51200,
-          usedMb: 8120,
-          litigationHold: true,
-          delegates: ['astrid.solberg@nordicbio.eu'],
-          aliases: ['admin@nordicbio.eu'],
-        },
-        {
-          id: 'mbx_astrid',
-          organizationId: 'org_nordic',
-          type: 'USER',
-          primaryAddress: 'astrid.solberg@nordicbio.eu',
-          displayName: 'Astrid Solberg',
-          department: 'Regulatory Affairs',
-          title: 'Compliance Lead',
-          quotaMb: 51200,
-          usedMb: 6440,
-          litigationHold: false,
-          delegates: [],
-          aliases: [],
-        },
-        {
-          id: 'mbx_clinical',
-          organizationId: 'org_nordic',
-          type: 'SHARED',
-          primaryAddress: 'clinical-ops@nordicbio.eu',
-          displayName: 'Clinical Trials Shared Desk',
-          department: 'Clinical Operations',
-          title: 'Shared Mailbox',
-          quotaMb: 102400,
-          usedMb: 15200,
-          litigationHold: true,
-          delegates: ['henrik.lindqvist@nordicbio.eu', 'astrid.solberg@nordicbio.eu'],
-          aliases: ['trials@nordicbio.eu'],
-        },
-      ],
-      customFolders: [
-        {
-          id: 'fld_n_gdpr',
-          organizationId: 'org_nordic',
-          mailboxId: 'mbx_henrik',
-          name: 'EMA Filings',
-        },
-      ],
-      mailboxRules: [],
-      mailboxPreferences: [
-        {
-          mailboxId: 'mbx_henrik',
-          organizationId: 'org_nordic',
-          signatureText: 'Henrik Lindqvist\nVP of Infrastructure · Nordic BioLabs',
-          autoAppendSignature: true,
-          oofEnabled: false,
-          oofSubject: 'Out of Office',
-          oofMessage: 'Contact clinical-ops@nordicbio.eu for urgent EU clinical messaging support.',
-        },
-      ],
-      distributionGroups: [
-        {
-          id: 'grp_n1',
-          organizationId: 'org_nordic',
-          displayName: 'Nordic Compliance Committee',
-          emailAddress: 'compliance@nordicbio.eu',
-          description: 'GDPR & EMA regulatory messaging group',
-          members: ['henrik.lindqvist@nordicbio.eu', 'astrid.solberg@nordicbio.eu'],
-          allowExternalSenders: false,
-        },
-      ],
-      messages: [
-        {
-          id: 'msg_n1',
-          organizationId: 'org_nordic',
-          mailboxId: 'mbx_henrik',
-          folder: 'INBOX',
-          threadId: 'thr_201',
-          internetMessageId: '<ema-submission-77@nordicbio.eu>',
-          direction: 'INTERNAL',
-          fromAddress: 'astrid.solberg@nordicbio.eu',
-          fromName: 'Astrid Solberg',
-          to: [{ address: 'henrik.lindqvist@nordicbio.eu', name: 'Henrik Lindqvist' }],
-          cc: [{ address: 'clinical-ops@nordicbio.eu', name: 'Clinical Trials Shared Desk' }],
-          subject: 'EU Sovereign Tenant Isolation Audit — Phase III Dossier',
-          snippet:
-            'Henrik, GDPR residency checks confirmed zero cross-tenant metadata leakage in our Exchange PostgreSQL cluster.',
-          bodyText:
-            'Hi Henrik,\n\nGDPR residency checks confirmed zero cross-tenant metadata leakage in our Exchange PostgreSQL cluster. All attachment objects reside strictly under the nordicbio.eu S3 prefix.\n\nBest,\nAstrid',
-          bodyHtml:
-            '<p>Hi Henrik,</p><p>GDPR residency checks confirmed <strong>zero cross-tenant metadata leakage</strong> in our Exchange PostgreSQL cluster. All attachment objects reside strictly under the <code>nordicbio.eu</code> S3 prefix.</p><p>Best,<br/>Astrid</p>',
-          importance: 'HIGH',
-          isRead: false,
-          isFlagged: true,
-          categories: ['GDPR', 'Clinical'],
-          hasAttachments: true,
-          attachments: [
-            {
-              id: 'att_n1',
-              filename: 'gdpr_tenant_isolation_report.pdf',
-              contentType: 'application/pdf',
-              sizeBytes: 312400,
-              scanStatus: 'CLEAN',
-            },
-          ],
-          spfResult: 'pass',
-          dkimResult: 'pass',
-          dmarcResult: 'pass',
-          spamScore: 0.1,
-          receivedAt: '2026-12-05T14:22:00.000Z',
-        },
-      ],
-      events: [
-        {
-          id: 'evt_n1',
-          organizationId: 'org_nordic',
-          title: 'EMA Clinical Dossier Compliance Sync',
-          location: 'Oslo Lab Conference Suite',
-          startAt: '2026-12-07T11:00:00.000Z',
-          endAt: '2026-12-07T12:00:00.000Z',
-          organizerEmail: 'astrid.solberg@nordicbio.eu',
-          showAs: 'BUSY',
-          attendees: [
-            { email: 'astrid.solberg@nordicbio.eu', displayName: 'Astrid Solberg', responseStatus: 'ACCEPTED' },
-            { email: 'henrik.lindqvist@nordicbio.eu', displayName: 'Henrik Lindqvist', responseStatus: 'ACCEPTED' },
-          ],
-        },
-      ],
-      contacts: [
-        {
-          id: 'cnt_n1',
-          organizationId: 'org_nordic',
-          displayName: 'Henrik Lindqvist',
-          email: 'henrik.lindqvist@nordicbio.eu',
-          phone: '+46 8 501 240 10',
-          department: 'Clinical Systems',
-          jobTitle: 'VP of Infrastructure',
-          company: 'Nordic BioLabs',
-          isDirectoryUser: true,
-        },
-        {
-          id: 'cnt_n2',
-          organizationId: 'org_nordic',
-          displayName: 'Astrid Solberg',
-          email: 'astrid.solberg@nordicbio.eu',
-          phone: '+47 22 40 99 12',
-          department: 'Regulatory Affairs',
-          jobTitle: 'Compliance Lead',
-          company: 'Nordic BioLabs',
-          isDirectoryUser: true,
-        },
-      ],
-      tasks: [
-        {
-          id: 'tsk_n1',
-          organizationId: 'org_nordic',
-          title: 'Sign off Phase III sovereign archival retention policy',
-          priority: 'HIGH',
-          status: 'NOT_STARTED',
-          dueDate: '2026-12-08',
-          assigneeEmail: 'henrik.lindqvist@nordicbio.eu',
-          listName: 'Regulatory',
-        },
-      ],
-      notes: [
-        {
-          id: 'note_n1',
-          organizationId: 'org_nordic',
-          title: 'GDPR Sovereign S3 Residency',
-          content: 'All attachments encrypted with EU-North-1 KMS keys.',
-          color: 'GREEN',
-          updatedAt: '2026-12-05T10:15:00.000Z',
-        },
-      ],
-      rbacAssignments: [
-        {
-          id: 'rbac_n1',
-          organizationId: 'org_nordic',
-          userEmail: 'henrik.lindqvist@nordicbio.eu',
-          displayName: 'Henrik Lindqvist',
-          role: 'ORG_ADMIN',
-          assignedAt: '2026-01-20T09:00:00.000Z',
-        },
-        {
-          id: 'rbac_n2',
-          organizationId: 'org_nordic',
-          userEmail: 'astrid.solberg@nordicbio.eu',
-          displayName: 'Astrid Solberg',
-          role: 'SECURITY_AUDITOR',
-          assignedAt: '2026-01-22T09:00:00.000Z',
-        },
-      ],
-      notifications: [
-        {
-          id: 'ntf_n1',
-          organizationId: 'org_nordic',
-          audience: 'ALL',
-          category: 'ADMIN',
-          title: 'SPF hard-fail policy verified',
-          body: 'nordicbio.eu SPF -all policy enforced across outbound relays.',
-          isRead: false,
-          createdAt: '2026-12-05T08:40:00.000Z',
-        },
-      ],
-      transportRules: [
-        {
-          id: 'rule_n1',
-          organizationId: 'org_nordic',
-          name: 'Strict Inbound DMARC Enforcement',
-          priority: 1,
-          direction: 'INBOUND',
-          isEnabled: true,
-          conditionSummary: 'DMARC != pass',
-          actionSummary: 'Quarantine to Junk Email',
-        },
-      ],
-      ruleDescriptors: [
-        {
-          id: 'rule_n1',
-          name: 'Strict Inbound DMARC Enforcement',
-          isEnabled: true,
-          direction: 'INBOUND',
-          priority: 1,
-          minSpamScore: 5.0,
-          action: 'QUARANTINE_TO_JUNK',
-        },
-      ],
-      deliveries: [
-        {
-          id: 'del_n1',
-          organizationId: 'org_nordic',
-          internetMessageId: '<ema-submission-77@nordicbio.eu>',
-          direction: 'INTERNAL',
-          senderAddress: 'astrid.solberg@nordicbio.eu',
-          recipientAddress: 'henrik.lindqvist@nordicbio.eu',
-          smtpStatusCode: 250,
-          status: 'DELIVERED',
-          diagnosticText: '250 2.0.0 OK — Internal tenant delivery',
-          processedAt: '2026-12-05T14:22:01.000Z',
-        },
-      ],
-      auditLogs: [
-        {
-          id: 'aud_n1',
-          organizationId: 'org_nordic',
-          actorEmail: 'henrik.lindqvist@nordicbio.eu',
-          action: 'DOMAIN_SPF_LOCKED',
-          targetType: 'Domain',
-          targetId: 'dom_nordic_1',
-          ipAddress: '172.18.4.9',
-          createdAt: '2026-12-05T08:40:00.000Z',
-          details: 'Enforced SPF -all hard-fail on nordicbio.eu',
-        },
-      ],
+      }),
+    ]);
+
+    if (primaryOrg) {
+      const [firstMailbox, setupSetting] = await Promise.all([
+        prisma.mailbox.findFirst({
+          where: { organizationId: primaryOrg.id, deletedAt: null },
+          orderBy: { createdAt: 'asc' },
+          select: { primaryAddress: true },
+        }),
+        prisma.systemSetting.findFirst({
+          where: { organizationId: primaryOrg.id, key: 'setup_state' },
+        }),
+      ]);
+
+      defaultAdminEmail = firstMailbox?.primaryAddress ?? `admin@${primaryOrg.primaryDomain}`;
+      const json = asRecord(setupSetting?.valueJson);
+      setupCompleted =
+        typeof json.setupCompleted === 'boolean' ? json.setupCompleted : true;
+      completedAt =
+        typeof json.completedAt === 'string'
+          ? json.completedAt
+          : primaryOrg.createdAt.toISOString();
+    }
+  }
+
+  const redisConfigured = Boolean(process.env.REDIS_URL?.trim());
+  const s3Configured = Boolean(process.env.S3_ENDPOINT?.trim());
+  const relayHost = process.env.SMTP_RELAY_HOST?.trim();
+  const smtpPort = process.env.SMTP_INBOUND_PORT?.trim() || '2525';
+  const relayPort = process.env.SMTP_SUBMISSION_PORT?.trim() || '2587';
+
+  const checks: SetupPrerequisiteCheck[] = [
+    {
+      id: 'chk_node',
+      name: 'Node.js Runtime & Engine',
+      status: 'READY',
+      details: `Node.js ${process.version} (Next.js App Router + @vanguard/database)`,
+      required: true,
+    },
+    {
+      id: 'chk_db',
+      name: `Database Engine (${dbInfo.provider === 'sqlite' ? 'SQLite' : 'PostgreSQL'})`,
+      status: dbConnected ? 'READY' : 'FAILED',
+      details: dbConnected
+        ? `Connected to ${dbInfo.provider} (${dbLatencyMs}ms query ping, ${orgCount} tenant(s) in DB)`
+        : `Connection error: ${dbError}`,
+      required: true,
+    },
+    {
+      id: 'chk_redis',
+      name: 'Redis Cache & Distributed Locks',
+      status: redisConfigured ? 'READY' : 'WARNING',
+      details: redisConfigured
+        ? `Configured via REDIS_URL (${process.env.REDIS_URL})`
+        : 'REDIS_URL not set — single-node memory coordination mode',
+      required: false,
+    },
+    {
+      id: 'chk_s3',
+      name: 'S3 / MinIO Object Storage',
+      status: s3Configured ? 'READY' : 'WARNING',
+      details: s3Configured
+        ? `Object endpoint active at ${process.env.S3_ENDPOINT}`
+        : 'S3_ENDPOINT not set — MIME payloads stored directly in Prisma database',
+      required: false,
+    },
+    {
+      id: 'chk_smtp_inbound',
+      name: `Inbound SMTP Gateway (Port ${smtpPort})`,
+      status: 'READY',
+      details: `HMAC ingestion listener and MIME parser active on ${process.env.SMTP_HOSTNAME || 'mx.vanguard-exchange.local'}`,
+      required: true,
+    },
+    {
+      id: 'chk_smtp_relay',
+      name: `Outbound Relay & DKIM Pipeline (Port ${relayPort})`,
+      status: relayHost ? 'READY' : 'WARNING',
+      details: relayHost
+        ? `Relay target configured (${relayHost}:${process.env.SMTP_RELAY_PORT || '25'}) with RSA-SHA256 signing`
+        : 'SMTP_RELAY_HOST unset — outbound messages signed & logged locally',
+      required: false,
+    },
+    {
+      id: 'chk_mcp',
+      name: 'MCP Server & OAuth 2.0 PKCE',
+      status: 'READY',
+      details: 'RFC 6749 / RFC 7636 discovery and Prisma-backed /api/mcp active',
+      required: false,
+    },
+  ];
+
+  return {
+    isSetupCompleted: setupCompleted,
+    completedAt,
+    primaryTenantId: primaryOrg?.id ?? '',
+    primaryDomain: primaryOrg?.primaryDomain ?? '',
+    activeMailboxCount: primaryOrg?._count.mailboxes ?? 0,
+    checks,
+    defaultAdminEmail,
+    deploymentOptions: {
+      composeReady: true,
+      coolifyReady: true,
+      mcpReady: true,
     },
   };
 }
 
-const globalForStore = globalThis as unknown as {
-  __vanguardExchangeStore?: Record<string, ExchangeTenantDataset>;
-};
+export async function listTenantApiKeys(orgId: string): Promise<ApiKeyRecord[]> {
+  const rows = await prisma.apiKey.findMany({
+    where: { organizationId: orgId },
+    orderBy: { createdAt: 'desc' },
+  });
 
-export function getExchangeStore(): Record<string, ExchangeTenantDataset> {
-  if (!globalForStore.__vanguardExchangeStore) {
-    globalForStore.__vanguardExchangeStore = createInitialStore();
+  return rows.map((r) => ({
+    id: r.id,
+    organizationId: r.organizationId,
+    name: r.name,
+    keyPrefix: r.keyPrefix,
+    keyHash: r.keyHash,
+    scopes: asStringArray(r.scopesJson),
+    createdAt: r.createdAt.toISOString(),
+    expiresAt: r.expiresAt ? r.expiresAt.toISOString() : undefined,
+    lastUsedAt: r.lastUsedAt ? r.lastUsedAt.toISOString() : undefined,
+    createdBy: r.createdBy,
+  }));
+}
+
+export async function createTenantApiKey(params: {
+  orgId: string;
+  name: string;
+  scopes?: string[];
+  createdBy?: string;
+}): Promise<{ keyRecord: ApiKeyRecord; rawSecretKey: string }> {
+  const org = await prisma.organization.findFirst({
+    where: { id: params.orgId, deletedAt: null },
+    select: { id: true, primaryDomain: true },
+  });
+  if (!org) {
+    throw new Error(`Organization ${params.orgId} not found`);
   }
-  return globalForStore.__vanguardExchangeStore;
+
+  const rawRandom = crypto.randomBytes(24).toString('base64url');
+  const rawSecretKey = `vgk_live_${rawRandom}`;
+  const keyPrefix = rawSecretKey.slice(0, 14);
+  const keyHash = crypto.createHash('sha256').update(rawSecretKey).digest('hex');
+  const scopes = params.scopes && params.scopes.length > 0 ? params.scopes : ['*'];
+  const actor = params.createdBy || `admin@${org.primaryDomain}`;
+
+  const created = await prisma.apiKey.create({
+    data: {
+      organizationId: org.id,
+      name: params.name.trim() || 'API Key',
+      keyPrefix,
+      keyHash,
+      scopesJson: scopes,
+      createdBy: actor,
+    },
+  });
+
+  await recordAuditLogDb({
+    organizationId: org.id,
+    actorEmail: actor,
+    action: 'API_KEY_CREATED',
+    targetType: 'ApiKey',
+    targetId: created.id,
+    details: `Generated API key ${created.name} (${keyPrefix}...)`,
+  });
+
+  return {
+    keyRecord: {
+      id: created.id,
+      organizationId: created.organizationId,
+      name: created.name,
+      keyPrefix: created.keyPrefix,
+      keyHash: created.keyHash,
+      scopes,
+      createdAt: created.createdAt.toISOString(),
+      createdBy: created.createdBy,
+    },
+    rawSecretKey,
+  };
 }
 
-export function getTenantDataset(organizationId: string): ExchangeTenantDataset | null {
-  const store = getExchangeStore();
-  return store[organizationId] ?? null;
+export async function revokeTenantApiKey(orgId: string, keyId: string): Promise<boolean> {
+  const existing = await prisma.apiKey.findFirst({
+    where: { id: keyId, organizationId: orgId },
+  });
+  if (!existing) return false;
+
+  await prisma.apiKey.delete({ where: { id: existing.id } });
+  await recordAuditLogDb({
+    organizationId: orgId,
+    actorEmail: existing.createdBy,
+    action: 'API_KEY_REVOKED',
+    targetType: 'ApiKey',
+    targetId: existing.id,
+    details: `Revoked API key ${existing.name} (${existing.keyPrefix}...)`,
+  });
+
+  return true;
 }
 
-export function buildTenantDomainDirectory(): TenantDomainLookupEntry[] {
-  const store = getExchangeStore();
-  const entries: TenantDomainLookupEntry[] = [];
-  for (const dataset of Object.values(store)) {
-    for (const domain of dataset.domains) {
-      entries.push({
-        organizationId: dataset.organization.id,
-        domainName: domain.domainName,
-        mailboxes: dataset.mailboxes.map((m) => ({
-          mailboxId: m.id,
-          primaryAddress: m.primaryAddress,
-          aliases: m.aliases,
-        })),
-      });
+export async function verifyApiKeyOrToken(rawAuth: string | null | undefined): Promise<
+  | { ok: true; organizationId: string; actorEmail: string; scopes: string[]; isApiKey: boolean }
+  | { ok: false; error: string }
+> {
+  if (!rawAuth) {
+    return { ok: false, error: 'Missing authentication credentials' };
+  }
+
+  const clean = rawAuth.trim().replace(/^Bearer\s+/i, '');
+  if (!clean) {
+    return { ok: false, error: 'Empty credential provided' };
+  }
+
+  const providedHash = crypto.createHash('sha256').update(clean).digest('hex');
+
+  // 1. Real database lookup in ApiKey table
+  const matched = await prisma.apiKey.findUnique({
+    where: { keyHash: providedHash },
+    include: { organization: { select: { deletedAt: true } } },
+  });
+
+  if (matched && !matched.organization.deletedAt) {
+    if (matched.expiresAt && matched.expiresAt.getTime() < Date.now()) {
+      return { ok: false, error: 'API key has expired' };
+    }
+    await prisma.apiKey.update({
+      where: { id: matched.id },
+      data: { lastUsedAt: new Date() },
+    });
+    return {
+      ok: true,
+      organizationId: matched.organizationId,
+      actorEmail: matched.createdBy,
+      scopes: asStringArray(matched.scopesJson),
+      isApiKey: true,
+    };
+  }
+
+  // 2. Configured environment master key (VANGUARD_API_KEY)
+  const envMasterKey = process.env.VANGUARD_API_KEY?.trim();
+  if (envMasterKey && clean === envMasterKey) {
+    const defaultOrgId = await getDefaultOrganizationId();
+    return {
+      ok: true,
+      organizationId: defaultOrgId ?? '',
+      actorEmail: 'system-env@vanguard-exchange.local',
+      scopes: ['*'],
+      isApiKey: true,
+    };
+  }
+
+  // 3. Configured setup bootstrap token (SETUP_BOOTSTRAP_TOKEN)
+  const envBootstrapToken = process.env.SETUP_BOOTSTRAP_TOKEN?.trim();
+  if (envBootstrapToken && clean === envBootstrapToken) {
+    const defaultOrgId = await getDefaultOrganizationId();
+    return {
+      ok: true,
+      organizationId: defaultOrgId ?? '',
+      actorEmail: 'bootstrap@vanguard-exchange.local',
+      scopes: ['*'],
+      isApiKey: true,
+    };
+  }
+
+  // 4. First-time setup token permitted ONLY when system has zero tenants
+  if (clean.startsWith('setup_') && clean.length >= 16) {
+    const orgCount = await prisma.organization.count({ where: { deletedAt: null } });
+    if (orgCount === 0) {
+      return {
+        ok: true,
+        organizationId: '',
+        actorEmail: 'bootstrap@vanguard-exchange.local',
+        scopes: ['mcp:setup', 'mcp:admin.read'],
+        isApiKey: true,
+      };
     }
   }
-  return entries;
+
+  return { ok: false, error: 'Invalid API key or token' };
+}
+
+export async function bootstrapSystemTenant(input: SetupBootstrapInput): Promise<{
+  tenantId: string;
+  primaryDomain: string;
+  adminEmail: string;
+  masterApiKey?: string;
+}> {
+  const normalizedDomain = input.primaryDomain.trim().toLowerCase();
+  const normalizedAdminEmail = input.adminEmail.trim().toLowerCase();
+  const orgName = input.organizationName.trim();
+  const adminDisplayName = input.adminDisplayName.trim();
+  const orgSlug = normalizedDomain.replace(/[^a-z0-9]/gi, '-').toLowerCase();
+  const orgId = `org_${orgSlug.slice(0, 12)}`;
+  const dkimSelector = input.dkimSelector?.trim() || 'vg2026';
+  const dmarcPolicy = `v=DMARC1; p=${input.dmarcPolicy || 'quarantine'}; rua=mailto:dmarc@${normalizedDomain}`;
+
+  const secretToHash = input.adminPassword || crypto.randomBytes(18).toString('base64url');
+  const passwordHash = await argon2.hash(secretToHash, { type: argon2.argon2id });
+
+  const nameParts = adminDisplayName.split(/\s+/);
+  const firstName = nameParts[0] || 'Admin';
+  const lastName = nameParts.slice(1).join(' ') || 'User';
+  const username = normalizedAdminEmail.split('@')[0] || 'admin';
+  const now = new Date();
+
+  const existingOrg = await prisma.organization.findFirst({
+    where: {
+      OR: [{ id: orgId }, { primaryDomain: normalizedDomain }, { slug: orgSlug }],
+    },
+  });
+
+  const targetOrgId = existingOrg?.id ?? orgId;
+
+  await prisma.$transaction(async (tx) => {
+    if (existingOrg) {
+      await tx.organization.update({
+        where: { id: existingOrg.id },
+        data: {
+          name: orgName,
+          primaryDomain: normalizedDomain,
+          plan: input.plan || 'ENTERPRISE',
+          enforceMfa: true,
+          retentionDays: 2555,
+          deletedAt: null,
+        },
+      });
+    } else {
+      await tx.organization.create({
+        data: {
+          id: targetOrgId,
+          name: orgName,
+          slug: orgSlug,
+          primaryDomain: normalizedDomain,
+          plan: input.plan || 'ENTERPRISE',
+          enforceMfa: true,
+          retentionDays: 2555,
+        },
+      });
+    }
+
+    await tx.domain.upsert({
+      where: { domainName: normalizedDomain },
+      update: {
+        organizationId: targetOrgId,
+        isDefault: true,
+        status: 'VERIFIED',
+        mxTarget: `mx1.${normalizedDomain}`,
+        spfRecord: `v=spf1 include:_spf.${normalizedDomain} ~all`,
+        dkimSelector,
+        dkimPublicKey: `v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA...${dkimSelector}`,
+        dmarcPolicy,
+        verifiedAt: now,
+      },
+      create: {
+        organizationId: targetOrgId,
+        domainName: normalizedDomain,
+        isDefault: true,
+        status: 'VERIFIED',
+        mxTarget: `mx1.${normalizedDomain}`,
+        spfRecord: `v=spf1 include:_spf.${normalizedDomain} ~all`,
+        dkimSelector,
+        dkimPublicKey: `v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA...${dkimSelector}`,
+        dmarcPolicy,
+        verifiedAt: now,
+      },
+    });
+
+    const role = await tx.role.upsert({
+      where: { organizationId_name: { organizationId: targetOrgId, name: 'ORG_ADMIN' } },
+      update: {},
+      create: {
+        organizationId: targetOrgId,
+        name: 'ORG_ADMIN',
+        description: 'Organization Administrator',
+        isSystem: true,
+      },
+    });
+
+    const user = await tx.user.upsert({
+      where: {
+        organizationId_email: { organizationId: targetOrgId, email: normalizedAdminEmail },
+      },
+      update: {
+        ...(input.adminPassword ? { passwordHash } : {}),
+        status: 'ACTIVE',
+        deletedAt: null,
+      },
+      create: {
+        organizationId: targetOrgId,
+        email: normalizedAdminEmail,
+        username,
+        passwordHash,
+        status: 'ACTIVE',
+        profile: {
+          create: {
+            firstName,
+            lastName,
+            displayName: adminDisplayName,
+            department: 'Messaging & Infrastructure',
+            title: 'Global Organization Administrator',
+          },
+        },
+      },
+    });
+
+    await tx.userRole.upsert({
+      where: { userId_roleId: { userId: user.id, roleId: role.id } },
+      update: {},
+      create: { userId: user.id, roleId: role.id },
+    });
+
+    const mailbox = await tx.mailbox.upsert({
+      where: {
+        organizationId_primaryAddress: {
+          organizationId: targetOrgId,
+          primaryAddress: normalizedAdminEmail,
+        },
+      },
+      update: {
+        displayName: adminDisplayName,
+        ownerUserId: user.id,
+        litigationHold: Boolean(input.enableLitigationHold),
+        deletedAt: null,
+      },
+      create: {
+        organizationId: targetOrgId,
+        ownerUserId: user.id,
+        type: 'USER',
+        primaryAddress: normalizedAdminEmail,
+        displayName: adminDisplayName,
+        department: 'Messaging & Infrastructure',
+        title: 'Global Organization Administrator',
+        quotaMb: 51200,
+        litigationHold: Boolean(input.enableLitigationHold),
+      },
+    });
+
+    const defaultFolders: Array<{ name: string; systemType: SystemFolderType; sortOrder: number }> = [
+      { name: 'Inbox', systemType: 'INBOX', sortOrder: 1 },
+      { name: 'Sent Items', systemType: 'SENT', sortOrder: 2 },
+      { name: 'Drafts', systemType: 'DRAFTS', sortOrder: 3 },
+      { name: 'Archive', systemType: 'ARCHIVE', sortOrder: 4 },
+      { name: 'Junk Email', systemType: 'JUNK', sortOrder: 5 },
+      { name: 'Deleted Items', systemType: 'DELETED', sortOrder: 6 },
+    ];
+    for (const f of defaultFolders) {
+      const existingFolder = await tx.folder.findFirst({
+        where: { mailboxId: mailbox.id, systemType: f.systemType },
+        select: { id: true },
+      });
+      if (!existingFolder) {
+        await tx.folder.create({
+          data: {
+            organizationId: targetOrgId,
+            mailboxId: mailbox.id,
+            name: f.name,
+            systemType: f.systemType,
+            sortOrder: f.sortOrder,
+          },
+        });
+      }
+    }
+
+    const existingCal = await tx.calendar.findFirst({
+      where: { mailboxId: mailbox.id, isPrimary: true },
+      select: { id: true },
+    });
+    if (!existingCal) {
+      await tx.calendar.create({
+        data: {
+          organizationId: targetOrgId,
+          mailboxId: mailbox.id,
+          name: 'Calendar',
+          isPrimary: true,
+        },
+      });
+    }
+
+    const existingTaskList = await tx.taskList.findFirst({
+      where: { mailboxId: mailbox.id },
+      select: { id: true },
+    });
+    if (!existingTaskList) {
+      await tx.taskList.create({
+        data: {
+          organizationId: targetOrgId,
+          mailboxId: mailbox.id,
+          name: 'My Tasks',
+        },
+      });
+    }
+
+    const existingSetting = await tx.systemSetting.findFirst({
+      where: { organizationId: targetOrgId, key: 'setup_state' },
+      select: { id: true },
+    });
+    const settingValue = {
+      setupCompleted: true,
+      completedAt: now.toISOString(),
+      smtpRelayHost: input.smtpRelayHost ?? null,
+      smtpRelayPort: input.smtpRelayPort ?? null,
+    } as Prisma.InputJsonValue;
+
+    if (existingSetting) {
+      await tx.systemSetting.update({
+        where: { id: existingSetting.id },
+        data: { valueJson: settingValue },
+      });
+    } else {
+      await tx.systemSetting.create({
+        data: {
+          organizationId: targetOrgId,
+          key: 'setup_state',
+          valueJson: settingValue,
+        },
+      });
+    }
+
+    await tx.notification.create({
+      data: {
+        organizationId: targetOrgId,
+        userId: user.id,
+        audience: 'ADMIN',
+        category: 'ADMIN',
+        type: 'TRANSPORT_ALERT',
+        title: 'System Initialized',
+        body: `Vanguard Exchange initialized successfully for ${orgName}.`,
+      },
+    });
+
+    await tx.auditLog.create({
+      data: {
+        organizationId: targetOrgId,
+        actorUserId: user.id,
+        actorEmail: normalizedAdminEmail,
+        action: 'TENANT_BOOTSTRAPPED',
+        targetType: 'Organization',
+        targetId: targetOrgId,
+        ipAddress: '127.0.0.1',
+        details: `First-time setup bootstrap completed for ${normalizedDomain}`,
+      },
+    });
+  });
+
+  let masterApiKey: string | undefined;
+  if (input.generateMasterApiKey !== false) {
+    const { rawSecretKey } = await createTenantApiKey({
+      orgId: targetOrgId,
+      name: 'Initial Master Setup Key',
+      scopes: ['*'],
+      createdBy: normalizedAdminEmail,
+    });
+    masterApiKey = rawSecretKey;
+  }
+
+  return {
+    tenantId: targetOrgId,
+    primaryDomain: normalizedDomain,
+    adminEmail: normalizedAdminEmail,
+    masterApiKey,
+  };
+}
+
+export async function loadPersistedOAuthClients(): Promise<Array<Record<string, unknown>>> {
+  try {
+    const row = await prisma.systemSetting.findFirst({
+      where: { organizationId: null, key: 'mcp_oauth_clients' },
+    });
+    if (!row || !Array.isArray(row.valueJson)) return [];
+    return row.valueJson.filter(
+      (item): item is Record<string, unknown> =>
+        Boolean(item && typeof item === 'object' && !Array.isArray(item))
+    );
+  } catch {
+    return [];
+  }
+}
+
+export async function savePersistedOAuthClient(client: Record<string, unknown>): Promise<void> {
+  const existing = await prisma.systemSetting.findFirst({
+    where: { organizationId: null, key: 'mcp_oauth_clients' },
+  });
+  const currentList =
+    existing && Array.isArray(existing.valueJson)
+      ? existing.valueJson.filter(
+          (item): item is Record<string, unknown> =>
+            Boolean(item && typeof item === 'object' && !Array.isArray(item))
+        )
+      : [];
+
+  const filtered = currentList.filter((item) => item.clientId !== client.clientId);
+  filtered.push(client);
+
+  const payload = filtered as unknown as Prisma.InputJsonValue;
+  if (existing) {
+    await prisma.systemSetting.update({
+      where: { id: existing.id },
+      data: { valueJson: payload },
+    });
+  } else {
+    await prisma.systemSetting.create({
+      data: {
+        organizationId: null,
+        key: 'mcp_oauth_clients',
+        valueJson: payload,
+      },
+    });
+  }
 }

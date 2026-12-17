@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { exchangeOAuthToken } from '@/apps/mcp-server/src/index';
-import { resolveMcpIssuerOrigin } from '@/lib/mcp-adapter';
+import { ensureOAuthClientsHydrated, resolveMcpIssuerOrigin } from '@/lib/mcp-adapter';
 
 export const dynamic = 'force-dynamic';
 
@@ -26,6 +26,7 @@ function parseBasicClientCredentials(authHeader: string | null): {
 
 export async function POST(req: NextRequest) {
   try {
+    await ensureOAuthClientsHydrated();
     const contentType = req.headers.get('content-type') ?? '';
     const params: Record<string, string | undefined> = {};
 

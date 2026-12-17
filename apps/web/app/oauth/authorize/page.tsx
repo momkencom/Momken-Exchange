@@ -1,6 +1,7 @@
 import { cookies } from 'next/headers';
 import { validateAuthorizeRequest } from '@/apps/mcp-server/src/index';
-import { getExchangeStore } from '@/lib/exchange-store';
+import { getTenantDataset, listOrganizations } from '@/lib/exchange-store';
+import { ensureOAuthClientsHydrated } from '@/lib/mcp-adapter';
 import { LOCALE_STORAGE_KEY, type Locale } from '@/lib/i18n';
 import { OAuthConsentClient } from '@/components/oauth/OAuthConsentClient';
 
@@ -26,19 +27,23 @@ export default async function OAuthAuthorizePage(props: {
   const codeChallengeMethod = pickParam(sp.code_challenge_method) ?? 'S256';
   const state = pickParam(sp.state);
 
-  const store = getExchangeStore();
-  const tenants = Object.values(store).map((dataset) => ({
-    organizationId: dataset.organization.id,
-    organizationName: dataset.organization.name,
-    primaryDomain: dataset.organization.primaryDomain,
-    mailboxes: dataset.mailboxes
-      .filter((mbx) => mbx.type === 'USER')
-      .map((mbx) => ({
-        id: mbx.id,
-        primaryAddress: mbx.primaryAddress,
-        displayName: mbx.displayName,
-      })),
-  }));
+  await ensureOAuthClientsHydrated();
+  const orgs = await listOrganizations();
+  const datasets = await Promise.all(orgs.map((o) => getTenantDataset(o.id)));
+  const tenants = datasets
+    .filter((d): d is NonNullable<typeof d> => Boolean(d))
+    .map((dataset) => ({
+      organizationId: dataset.organization.id,
+      organizationName: dataset.organization.name,
+      primaryDomain: dataset.organization.primaryDomain,
+      mailboxes: dataset.mailboxes
+        .filter((mbx) => mbx.type === 'USER')
+        .map((mbx) => ({
+          id: mbx.id,
+          primaryAddress: mbx.primaryAddress,
+          displayName: mbx.displayName,
+        })),
+    }));
 
   if (!clientId && !redirectUri && !codeChallenge) {
     return (

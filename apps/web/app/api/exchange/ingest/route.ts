@@ -1,4 +1,3 @@
-import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import {
@@ -11,7 +10,9 @@ import {
   verifyIngestionSignature,
 } from '@/apps/mail-server/src/hmac-signer';
 import { buildTenantDomainDirectory, getTenantDataset } from '@/lib/exchange-store';
-import type { EmailMessageView } from '@/packages/types/src/index';
+import { ingestInboundEnvelopeDb } from '@/lib/exchange-mutations';
+
+export const dynamic = 'force-dynamic';
 
 const IngestConsoleSchema = z.object({
   organizationId: z.string().min(1),
@@ -42,7 +43,7 @@ export async function POST(req: NextRequest) {
     }
 
     const input = parsed.data;
-    const dataset = getTenantDataset(input.organizationId);
+    const dataset = await getTenantDataset(input.organizationId);
     if (!dataset) {
       return NextResponse.json({ error: 'Active tenant organization not found' }, { status: 404 });
     }
@@ -80,7 +81,7 @@ export async function POST(req: NextRequest) {
       rawMime = `Authentication-Results: ${input.authResultHeader}\n${built.rawMimePreview ?? ''}`;
     }
 
-    const directory = buildTenantDomainDirectory();
+    const directory = await buildTenantDomainDirectory();
     const envelope = await parseAndPrepareEmailEnvelope({
       rawMime,
       envelopeFrom: input.envelopeFrom,
@@ -101,75 +102,13 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'HMAC verification failed' }, { status: 401 });
     }
 
-    const deliveredIds: string[] = [];
-    for (const mbxId of envelope.targetMailboxIds) {
-      const msg: EmailMessageView = {
-        id: `msg_${crypto.randomUUID().slice(0, 8)}`,
-        organizationId: envelope.organizationId,
-        mailboxId: mbxId,
-        folder: envelope.targetFolder,
-        threadId: `thr_${envelope.threadKey}`,
-        internetMessageId: envelope.internetMessageId,
-        inReplyTo: envelope.inReplyTo,
-        direction: 'INBOUND',
-        fromAddress: envelope.from.address,
-        fromName: envelope.from.name ?? envelope.from.address,
-        to: envelope.to,
-        cc: envelope.cc,
-        subject: envelope.subject,
-        snippet: envelope.snippet,
-        bodyText: envelope.bodyText,
-        bodyHtml: envelope.bodyHtml,
-        importance: envelope.authSignals.quarantineRecommended ? 'LOW' : 'NORMAL',
-        isRead: false,
-        isFlagged: false,
-        categories:
-          envelope.targetFolder === 'JUNK' ? ['Quarantined'] : ['SMTP Ingested'],
-        hasAttachments: envelope.attachments.length > 0,
-        attachments: envelope.attachments.map((att, idx) => ({
-          id: `att_${crypto.randomUUID().slice(0, 6)}_${idx}`,
-          filename: att.filename,
-          contentType: att.contentType,
-          sizeBytes: att.sizeBytes,
-          scanStatus: att.scanStatus,
-        })),
-        spfResult: envelope.authSignals.spf,
-        dkimResult: envelope.authSignals.dkim,
-        dmarcResult: envelope.authSignals.dmarc,
-        spamScore: envelope.authSignals.spamScore,
-        receivedAt: envelope.receivedAtIso,
-      };
-
-      dataset.messages.unshift(msg);
-      deliveredIds.push(msg.id);
-    }
-
-    dataset.deliveries.unshift({
-      id: `del_${crypto.randomUUID().slice(0, 8)}`,
-      organizationId: envelope.organizationId,
-      internetMessageId: envelope.internetMessageId,
-      direction: 'INBOUND',
-      senderAddress: envelope.envelopeFrom,
-      recipientAddress: input.envelopeTo,
-      smtpStatusCode: 250,
-      status: envelope.targetFolder === 'JUNK' ? 'QUARANTINED' : 'DELIVERED',
-      diagnosticText: `250 2.0.0 OK — Parsed by mail-server (SPF=${envelope.authSignals.spf}, DKIM=${envelope.authSignals.dkim}, DMARC=${envelope.authSignals.dmarc}, Folder=${envelope.targetFolder})`,
-      processedAt: envelope.receivedAtIso,
-    });
-
-    dataset.auditLogs.unshift({
-      id: `aud_${crypto.randomUUID().slice(0, 8)}`,
-      organizationId: envelope.organizationId,
-      actorEmail: 'mail-server@vanguard-exchange.local',
-      action: 'SMTP_ENVELOPE_INGESTED',
-      targetType: 'EmailMessage',
-      targetId: deliveredIds[0] ?? envelope.ingestionId,
-      ipAddress: envelope.remoteIp,
-      createdAt: envelope.receivedAtIso,
-      details: `HMAC-verified SMTP delivery from ${envelope.envelopeFrom} to ${input.envelopeTo} -> ${envelope.targetFolder}`,
-    });
-
     const durationMs = Date.now() - startedAt;
+    const deliveredIds = await ingestInboundEnvelopeDb({
+      envelope,
+      envelopeTo: input.envelopeTo,
+      durationMs,
+      rawMime,
+    });
 
     return NextResponse.json({
       accepted: true,
