@@ -8,6 +8,7 @@ export interface AccessTokenClaims {
   exp: number;
   iss: string;
   aud: string;
+  mfa_setup?: boolean;
 }
 
 const TOKEN_ISSUER = 'momken-exchange-api';
@@ -33,7 +34,8 @@ export function signAccessToken(claims: AccessTokenClaims, secret: string): stri
     !claims.sub || !claims.org || !claims.sid ||
     !Number.isSafeInteger(claims.iat) || !Number.isSafeInteger(claims.exp) ||
     claims.exp <= claims.iat ||
-    claims.iss !== TOKEN_ISSUER || claims.aud !== TOKEN_AUDIENCE
+    claims.iss !== TOKEN_ISSUER || claims.aud !== TOKEN_AUDIENCE ||
+    (claims.mfa_setup !== undefined && typeof claims.mfa_setup !== 'boolean')
   ) {
     throw new Error('Invalid access token claims.');
   }
@@ -100,7 +102,8 @@ export function verifyAccessToken(
     (claims.exp as number) <= nowSeconds ||
     (claims.exp as number) <= (claims.iat as number) ||
     claims.iss !== TOKEN_ISSUER ||
-    claims.aud !== TOKEN_AUDIENCE
+    claims.aud !== TOKEN_AUDIENCE ||
+    (claims.mfa_setup !== undefined && typeof claims.mfa_setup !== 'boolean')
   ) {
     throw new Error('Invalid or expired access token claims.');
   }

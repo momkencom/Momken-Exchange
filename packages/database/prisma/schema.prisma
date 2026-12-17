@@ -141,6 +141,7 @@ model User {
   status              UserStatus @default(ACTIVE)
   mfaEnabled          Boolean    @default(false)
   mfaSecretEnc        String?
+  mfaLastTotpStep     Int?
   failedLoginAttempts Int        @default(0)
   lockedUntil         DateTime?
   lastLoginAt         DateTime?
@@ -155,6 +156,7 @@ model User {
   profile             UserProfile?
   userRoles           UserRole[]
   sessions            Session[]
+  mfaRecoveryCodes    MfaRecoveryCode[]
   primaryMailboxes    Mailbox[]           @relation("MailboxOwner")
   mailboxPermissions  MailboxPermission[]
   calendarPermissions CalendarPermission[]
@@ -250,6 +252,18 @@ model Session {
   user             User         @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([organizationId, userId, revokedAt])
+}
+ 
+model MfaRecoveryCode {
+  id        String    @id @default(cuid())
+  userId    String
+  codeHash  String    @unique
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, usedAt])
 }
 
 // ============================================================================

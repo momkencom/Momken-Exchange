@@ -3,6 +3,7 @@ import { resolveDatabaseConfig } from './database-config';
 import { TenantContext, buildTenantScopedWhere, assertSameTenant } from './tenant-guard';
 
 export * from './tenant-guard';
+export { Prisma } from '@prisma/client';
 
 const databaseConfig = resolveDatabaseConfig();
 

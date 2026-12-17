@@ -115,7 +115,7 @@ export const CreateNoteSchema = z.object({
 export const CreateContactSchema = z.object({
   organizationId: z.string().min(1),
   displayName: z.string().trim().min(2).max(120),
-  email: EmailAddressSchema,
+  email: EmailAddressSchema.transform((value) => value.toLowerCase()),
   phone: z.string().trim().max(60).default(''),
   department: z.string().trim().max(80).default('External'),
   jobTitle: z.string().trim().max(80).default('Contact'),
@@ -190,3 +190,31 @@ export type CreateMailboxInput = z.infer<typeof CreateMailboxSchema>;
 export type CreateCalendarEventInput = z.infer<typeof CreateCalendarEventSchema>;
 export type CreateTaskInput = z.infer<typeof CreateTaskSchema>;
 export type CreateTransportRuleInput = z.infer<typeof CreateTransportRuleSchema>;
+
+
+export const AuthLoginSchema = z.object({
+  organizationSlug: z.string().trim().min(2).max(100).regex(/^[a-z0-9-]+$/i),
+  email: EmailAddressSchema.transform((value) => value.toLowerCase()),
+  password: z.string().min(1).max(1024),
+  totpCode: z.string().regex(/^\d{6}$/).optional(),
+  recoveryCode: z.string().regex(/^[A-Fa-f0-9]{4}(?:-[A-Fa-f0-9]{4}){7}$/).optional(),
+}).refine((data) => !(data.totpCode && data.recoveryCode), {
+  message: 'Provide a TOTP code or a recovery code, not both.',
+  path: ['totpCode'],
+});
+
+export const MfaCodeSchema = z.object({
+  code: z.string().regex(/^\d{6}$/),
+});
+
+export const DisableMfaSchema = z.object({
+  password: z.string().min(1).max(1024),
+  totpCode: z.string().regex(/^\d{6}$/).optional(),
+  recoveryCode: z.string().regex(/^[A-Fa-f0-9]{4}-?[A-Fa-f0-9]{8}$/).optional(),
+}).refine((data) => Boolean(data.totpCode) !== Boolean(data.recoveryCode), {
+  message: 'Provide exactly one MFA verification code.',
+});
+
+export type AuthLoginInput = z.infer<typeof AuthLoginSchema>;
+export type MfaCodeInput = z.infer<typeof MfaCodeSchema>;
+export type DisableMfaInput = z.infer<typeof DisableMfaSchema>;
