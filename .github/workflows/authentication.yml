@@ -24,38 +24,29 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 9.15.5
-
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
+          cache: npm
 
       - name: Install workspace dependencies
-        run: pnpm install --no-frozen-lockfile
+        run: npm install --no-audit --no-fund
 
       - name: Validate both Prisma schemas
-        run: pnpm --filter @vanguard/database db:validate:all
+        run: npm run --workspace=@vanguard/database db:validate:all
 
       - name: Generate both Prisma clients
-        run: pnpm --filter @vanguard/database db:generate:all
+        run: npm run --workspace=@vanguard/database db:generate:all
 
       - name: Synchronize SQLite development database
-        run: pnpm --filter @vanguard/database db:push:dev
+        run: npm run --workspace=@vanguard/database db:push:dev
 
       - name: Test database provider and SQLite persistence
-        run: pnpm --filter @vanguard/database test
+        run: npm run --workspace=@vanguard/database test
 
       - name: Build NestJS API
-        run: pnpm --filter @vanguard/api build
+        run: npm run --workspace=@vanguard/api build
 
       - name: Test authentication services
-        run: pnpm --filter @vanguard/api test
+        run: npm run --workspace=@vanguard/api test

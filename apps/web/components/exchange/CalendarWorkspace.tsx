@@ -69,6 +69,7 @@ export function CalendarWorkspace({
   const [recurrence, setRecurrence] = useState<RecurrenceFrequency>('NONE');
   const [attendeesRaw, setAttendeesRaw] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [selectedEventId, setSelectedEventId] = useState<string | null>(events[0]?.id ?? null);
 
   const rooms = mailboxes.filter((m) => m.type === 'ROOM' || m.type === 'EQUIPMENT');
   const primaryUserEmail = mailboxes[0]?.primaryAddress ?? '';
@@ -79,6 +80,10 @@ export function CalendarWorkspace({
       events: events.filter((evt) => evt.startAt.slice(0, 10) === day.isoDate),
     }));
   }, [events, locale]);
+
+  const selectedWeekEvent = useMemo(() => {
+    return events.find((e) => e.id === selectedEventId) ?? null;
+  }, [events, selectedEventId]);
 
   const liveConflicts = useMemo(() => {
     const attendeeList = attendeesRaw
@@ -117,6 +122,11 @@ export function CalendarWorkspace({
     link.click();
     link.remove();
     URL.revokeObjectURL(url);
+  };
+
+  const handlePrefillDay = (isoDate: string) => {
+    setStartDate(`${isoDate}T10:00`);
+    setEndDate(`${isoDate}T11:00`);
   };
 
   const handleCreate = async (e: React.FormEvent) => {
@@ -182,47 +192,164 @@ export function CalendarWorkspace({
         </div>
 
         {viewMode === 'WEEK' ? (
-          <div className="grid grid-cols-1 sm:grid-cols-5 gap-2.5">
-            {weekDays.map((day) => (
-              <div
-                key={day.isoDate}
-                className="border border-[#e6e6e6] dark:border-[#2e2e2e] rounded-lg bg-[#fafafa] dark:bg-[#181818] p-2.5 flex flex-col gap-2 min-h-[160px] sm:min-h-[320px]"
-              >
-                <div className="flex items-baseline justify-between border-b border-[#e6e6e6] dark:border-[#2e2e2e] pb-1.5">
-                  <span className="text-xs font-semibold text-[#616161] dark:text-[#adadad]">
-                    {day.label}
-                  </span>
-                  <span className="text-sm font-semibold tabular-nums text-[#242424] dark:text-white">
-                    {day.monthLabel} {day.dayNum}
-                  </span>
+          <div className="flex flex-col gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-5 gap-2.5">
+              {weekDays.map((day) => (
+                <div
+                  key={day.isoDate}
+                  className="border border-[#e6e6e6] dark:border-[#2e2e2e] rounded-lg bg-[#fafafa] dark:bg-[#181818] p-2.5 flex flex-col gap-2 min-h-[160px] sm:min-h-[290px]"
+                >
+                  <button
+                    type="button"
+                    onClick={() => handlePrefillDay(day.isoDate)}
+                    title={day.isoDate}
+                    className="w-full flex items-baseline justify-between border-b border-[#e6e6e6] dark:border-[#2e2e2e] pb-1.5 text-start hover:text-[#0f6cbd] dark:hover:text-[#62abf5] transition-colors"
+                  >
+                    <span className="text-xs font-semibold text-[#616161] dark:text-[#adadad]">
+                      {day.label}
+                    </span>
+                    <span className="text-sm font-semibold tabular-nums text-[#242424] dark:text-white">
+                      {day.monthLabel} {day.dayNum}
+                    </span>
+                  </button>
+
+                  {day.events.length === 0 ? (
+                    <p className="text-[11px] text-[#8a8886] dark:text-[#707070] pt-1">
+                      {t.noMeetings}
+                    </p>
+                  ) : (
+                    <div className="flex flex-col gap-2">
+                      {day.events.map((evt) => {
+                        const isSelected = selectedWeekEvent?.id === evt.id;
+                        return (
+                          <button
+                            key={evt.id}
+                            type="button"
+                            onClick={() => setSelectedEventId(evt.id)}
+                            aria-pressed={isSelected}
+                            className={`w-full text-start rounded-md p-2 flex flex-col gap-1 border transition-colors ${
+                              isSelected
+                                ? 'bg-[#cfe4fa] dark:bg-[#1a3a5c] border-[#0f6cbd] dark:border-[#479ef5]'
+                                : 'bg-[#ebf3fc] dark:bg-[#132b45] border-[#cfe4fa] dark:border-[#1f446b] hover:border-[#0f6cbd]/60'
+                            }`}
+                          >
+                            <p
+                              dir="auto"
+                              className="text-xs font-semibold text-[#0c3b5e] dark:text-[#82c0fa] leading-snug text-start"
+                            >
+                              {evt.title}
+                            </p>
+                            <p className="text-[11px] tabular-nums text-[#0f6cbd] dark:text-[#62abf5]">
+                              {formatUtcTime(evt.startAt, locale)}
+                            </p>
+                            <p
+                              dir="auto"
+                              className="text-[11px] text-[#424242] dark:text-[#d6d6d6] truncate text-start w-full"
+                            >
+                              {evt.location}
+                            </p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            {selectedWeekEvent && (
+              <div className="rounded-lg border border-[#e0e0e0] dark:border-[#2e2e2e] bg-[#fafafa] dark:bg-[#181818] p-3.5 flex flex-col gap-2">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 dir="auto" className="text-sm font-semibold text-[#242424] dark:text-white">
+                        {selectedWeekEvent.title}
+                      </h3>
+                      {selectedWeekEvent.recurrence && selectedWeekEvent.recurrence !== 'NONE' && (
+                        <span className="inline-flex items-center gap-1 text-[11px] text-[#0f6cbd] dark:text-[#62abf5] font-medium">
+                          <Repeat className="w-3 h-3" />
+                          <span>{selectedWeekEvent.recurrence}</span>
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-3 text-xs text-[#616161] dark:text-[#adadad] mt-1">
+                      <span className="inline-flex items-center gap-1 tabular-nums">
+                        <Clock className="w-3.5 h-3.5 text-[#0f6cbd] dark:text-[#479ef5]" />
+                        {formatUtcFullDateTime(selectedWeekEvent.startAt, locale)} –{' '}
+                        {formatUtcTime(selectedWeekEvent.endAt, locale)}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="inline-flex items-center gap-1">
+                        <MapPin className="w-3.5 h-3.5" />
+                        {selectedWeekEvent.location}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(() => {
+                      const myAttendee = selectedWeekEvent.attendees.find(
+                        (a) => a.email.toLowerCase() === primaryUserEmail.toLowerCase()
+                      );
+                      if (!myAttendee) return null;
+                      return (['ACCEPTED', 'TENTATIVE', 'DECLINED'] as const).map((status) => (
+                        <button
+                          key={status}
+                          type="button"
+                          onClick={() =>
+                            onRespondEvent(selectedWeekEvent.id, myAttendee.email, status)
+                          }
+                          className={`min-h-[32px] px-2.5 py-1 rounded-md text-[11px] font-semibold border transition-colors ${
+                            myAttendee.responseStatus === status
+                              ? 'bg-[#0f6cbd] border-[#0f6cbd] text-white dark:bg-[#479ef5] dark:border-[#479ef5] dark:text-[#0b141f]'
+                              : 'border-[#d1d1d1] dark:border-[#3d3d3d] text-[#424242] dark:text-[#d6d6d6] hover:bg-[#f0f0f0] dark:hover:bg-[#292929]'
+                          }`}
+                        >
+                          {status === 'ACCEPTED'
+                            ? t.rsvpAccept
+                            : status === 'TENTATIVE'
+                              ? t.rsvpTentative
+                              : t.rsvpDecline}
+                        </button>
+                      ));
+                    })()}
+
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadIcs(selectedWeekEvent)}
+                      className="min-h-[32px] px-2.5 py-1 rounded-md text-[11px] font-medium border border-[#d1d1d1] dark:border-[#3d3d3d] text-[#424242] dark:text-[#d6d6d6] hover:bg-[#f0f0f0] dark:hover:bg-[#292929] inline-flex items-center gap-1"
+                    >
+                      <Download className="w-3 h-3" />
+                      <span>{t.exportIcsBtn}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const targetId = selectedWeekEvent.id;
+                        setSelectedEventId(null);
+                        await onCancelEvent(targetId);
+                      }}
+                      className="min-h-[32px] px-2 py-1 rounded-md text-[11px] font-medium border border-rose-200 dark:border-rose-900 text-[#c50f1f] dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 inline-flex items-center gap-1"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>{t.cancelMeetingBtn}</span>
+                    </button>
+                  </div>
                 </div>
 
-                {day.events.length === 0 ? (
-                  <p className="text-[11px] text-[#8a8886] dark:text-[#707070] pt-1">
-                    {t.noMeetings}
-                  </p>
-                ) : (
-                  <div className="flex flex-col gap-2">
-                    {day.events.map((evt) => (
-                      <div
-                        key={evt.id}
-                        className="rounded-md bg-[#ebf3fc] dark:bg-[#132b45] border border-[#cfe4fa] dark:border-[#1f446b] p-2 flex flex-col gap-1"
-                      >
-                        <p dir="auto" className="text-xs font-semibold text-[#0c3b5e] dark:text-[#82c0fa] leading-snug text-start">
-                          {evt.title}
-                        </p>
-                        <p className="text-[11px] tabular-nums text-[#0f6cbd] dark:text-[#62abf5]">
-                          {formatUtcTime(evt.startAt, locale)}
-                        </p>
-                        <p dir="auto" className="text-[11px] text-[#424242] dark:text-[#d6d6d6] truncate text-start">
-                          {evt.location}
-                        </p>
-                      </div>
-                    ))}
+                {selectedWeekEvent.attendees.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-[#616161] dark:text-[#adadad]">
+                    <Users className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      {selectedWeekEvent.attendees
+                        .map((a) => `${a.displayName} (${translateAttendeeStatus(a.responseStatus)})`)
+                        .join(' · ')}
+                    </span>
                   </div>
                 )}
               </div>
-            ))}
+            )}
           </div>
         ) : viewMode === 'AGENDA' ? (
           <div className="divide-y divide-[#ededed] dark:divide-[#2e2e2e]">

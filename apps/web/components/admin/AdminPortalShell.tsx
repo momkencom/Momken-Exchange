@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   Activity,
@@ -61,6 +61,7 @@ export function AdminPortalShell({
   const [darkMode, setDarkMode] = useState(initialDarkMode);
   const [mobilePrefsOpen, setMobilePrefsOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const notificationsRef = useRef<HTMLDivElement>(null);
 
   const t = UI_COPY[locale];
 
@@ -79,6 +80,30 @@ export function AdminPortalShell({
     document.documentElement.lang = locale;
     document.cookie = `${LOCALE_STORAGE_KEY}=${locale}; path=/; max-age=31536000; SameSite=Lax`;
   }, [locale]);
+
+  useEffect(() => {
+    const onPointerDown = (e: MouseEvent) => {
+      if (
+        notificationsOpen &&
+        notificationsRef.current &&
+        !notificationsRef.current.contains(e.target as Node)
+      ) {
+        setNotificationsOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setNotificationsOpen(false);
+        setMobilePrefsOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [notificationsOpen]);
 
   const refreshWorkspace = useCallback(
     async (orgId = activeOrgId) => {
@@ -164,7 +189,7 @@ export function AdminPortalShell({
           })}
         </nav>
 
-        <div className="flex items-center gap-1.5 md:gap-2 shrink-0 min-w-0 relative">
+        <div ref={notificationsRef} className="flex items-center gap-1.5 md:gap-2 shrink-0 min-w-0 relative">
           <button
             type="button"
             onClick={() => setNotificationsOpen((prev) => !prev)}
@@ -376,6 +401,7 @@ export function AdminPortalShell({
                   domainBoundaries={domainBoundaries}
                   activeTab={section}
                   onTabChange={(next) => setSection(next)}
+                  onOpenTransport={() => setSection('TRANSPORT')}
                   hideHeader
                   onRefreshWorkspace={() => refreshWorkspace(activeOrgId)}
                 />

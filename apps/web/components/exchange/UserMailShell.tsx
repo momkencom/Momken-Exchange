@@ -1,16 +1,23 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
+  Archive,
   Bell,
   Building2,
   Calendar,
+  CheckCircle2,
   CheckSquare,
+  Command,
+  FileText,
   Globe,
+  Inbox,
   Mail,
   Moon,
   PenSquare,
+  Search,
+  Send,
   Shield,
   SlidersHorizontal,
   Sun,
@@ -74,6 +81,9 @@ export function UserMailShell({
   const [mobilePrefsOpen, setMobilePrefsOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [mailboxSettingsOpen, setMailboxSettingsOpen] = useState(false);
+  const [commandOpen, setCommandOpen] = useState(false);
+  const [commandQuery, setCommandQuery] = useState('');
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [composeState, setComposeState] = useState<{
     open: boolean;
     mode: 'new' | 'reply' | 'replyAll' | 'forward' | 'draft';
@@ -81,7 +91,18 @@ export function UserMailShell({
     presetTo?: string;
   }>({ open: false, mode: 'new' });
 
+  const notificationsRef = useRef<HTMLDivElement>(null);
   const t = UI_COPY[locale];
+
+  const notify = useCallback((message: string) => {
+    setToastMessage(message);
+  }, []);
+
+  useEffect(() => {
+    if (!toastMessage) return;
+    const timer = window.setTimeout(() => setToastMessage(null), 3500);
+    return () => window.clearTimeout(timer);
+  }, [toastMessage]);
 
   useEffect(() => {
     const html = document.documentElement;
@@ -98,6 +119,33 @@ export function UserMailShell({
     document.documentElement.lang = locale;
     document.cookie = `${LOCALE_STORAGE_KEY}=${locale}; path=/; max-age=31536000; SameSite=Lax`;
   }, [locale]);
+
+  useEffect(() => {
+    const handleOutsideClick = (e: MouseEvent) => {
+      if (
+        notificationsOpen &&
+        notificationsRef.current &&
+        !notificationsRef.current.contains(e.target as Node)
+      ) {
+        setNotificationsOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandOpen((prev) => !prev);
+      } else if (e.key === 'Escape') {
+        setNotificationsOpen(false);
+        setCommandOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', handleOutsideClick);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', handleOutsideClick);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [notificationsOpen]);
 
   const refreshWorkspace = useCallback(
     async (orgId = activeOrgId) => {
@@ -148,6 +196,66 @@ export function UserMailShell({
       throw new Error(data.error ?? 'Failed to send email');
     }
     await refreshWorkspace();
+    notify(
+      payload.actionMode === 'DRAFT'
+        ? t.toastDraftSaved
+        : payload.actionMode === 'SCHEDULED'
+          ? t.toastScheduled
+          : t.toastMailSent
+    );
+  };
+
+  const primaryMailbox = dataset.mailboxes[0];
+
+  const handleQuickReply = async (sourceMessage: EmailMessageView, replyText: string) => {
+    if (!primaryMailbox) return;
+    await handleSendEmail({
+      organizationId: activeOrgId,
+      fromMailboxId: primaryMailbox.id,
+      actionMode: 'SEND',
+      to: [sourceMessage.fromAddress],
+      cc: [],
+      bcc: [],
+      subject: sourceMessage.subject.startsWith('Re:')
+        ? sourceMessage.subject
+        : `Re: ${sourceMessage.subject}`,
+      bodyText: replyText,
+      importance: 'NORMAL',
+      inReplyTo: sourceMessage.internetMessageId,
+      readReceiptRequested: false,
+      appendSignature: true,
+      attachments: [],
+    });
+    notify(t.toastQuickReplySent);
+  };
+
+  const handleDispatchScheduled = async (messageId: string) => {
+    await fetch('/api/exchange/emails', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        organizationId: activeOrgId,
+        messageIds: [messageId],
+        action: 'DISPATCH_SCHEDULED',
+      }),
+    });
+    await refreshWorkspace();
+    notify(t.toastDispatched);
+  };
+
+  const handleEmptyFolder = async (folder: 'JUNK' | 'DELETED') => {
+    await fetch('/api/exchange/emails', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        organizationId: activeOrgId,
+        action: 'EMPTY_FOLDER',
+        targetFolder: folder,
+        mailboxId: selectedMailboxFilter,
+      }),
+    });
+    await refreshWorkspace();
+    notify(t.toastFolderEmptied);
   };
 
   const handleMutateMessages = async (
@@ -177,8 +285,6 @@ export function UserMailShell({
     });
     await refreshWorkspace();
   };
-
-  const primaryMailbox = dataset.mailboxes[0];
 
   const handleCreateCustomFolder = async (name: string) => {
     if (!primaryMailbox) return;
@@ -220,11 +326,12 @@ export function UserMailShell({
         organizationId: activeOrgId,
         title: `Follow up: ${msg.subject}`,
         priority: msg.importance === 'HIGH' ? 'HIGH' : 'MEDIUM',
-        dueDate: '2026-12-09',
+        dueDate: new Date(Date.now() + 3 * 86400_000).toISOString().slice(0, 10),
         listName: 'Mail Follow-Ups',
       }),
     });
     await refreshWorkspace();
+    notify(t.toastTaskCreated);
     setSection('TASKS');
   };
 
@@ -403,6 +510,93 @@ export function UserMailShell({
     { key: 'TASKS', label: t.navTasks, icon: CheckSquare },
   ];
 
+  const commandActions = [
+    {
+      id: 'compose',
+      label: t.newMessage,
+      icon: PenSquare,
+      run: () => setComposeState({ open: true, mode: 'new' }),
+    },
+    {
+      id: 'inbox',
+      label: `${t.navMail} · ${t.inbox}`,
+      icon: Inbox,
+      run: () => {
+        setSection('MAIL');
+        setSelectedFolder('INBOX');
+        setSelectedCustomFolder(undefined);
+      },
+    },
+    {
+      id: 'sent',
+      label: `${t.navMail} · ${t.sent}`,
+      icon: Send,
+      run: () => {
+        setSection('MAIL');
+        setSelectedFolder('SENT');
+        setSelectedCustomFolder(undefined);
+      },
+    },
+    {
+      id: 'drafts',
+      label: `${t.navMail} · ${t.drafts}`,
+      icon: FileText,
+      run: () => {
+        setSection('MAIL');
+        setSelectedFolder('DRAFTS');
+        setSelectedCustomFolder(undefined);
+      },
+    },
+    {
+      id: 'archive',
+      label: `${t.navMail} · ${t.archive}`,
+      icon: Archive,
+      run: () => {
+        setSection('MAIL');
+        setSelectedFolder('ARCHIVE');
+        setSelectedCustomFolder(undefined);
+      },
+    },
+    {
+      id: 'calendar',
+      label: t.navCalendar,
+      icon: Calendar,
+      run: () => setSection('CALENDAR'),
+    },
+    {
+      id: 'contacts',
+      label: t.navContacts,
+      icon: Users,
+      run: () => setSection('CONTACTS'),
+    },
+    {
+      id: 'tasks',
+      label: t.navTasks,
+      icon: CheckSquare,
+      run: () => setSection('TASKS'),
+    },
+    {
+      id: 'settings',
+      label: t.mailboxSettingsBtn,
+      icon: SlidersHorizontal,
+      run: () => setMailboxSettingsOpen(true),
+    },
+    {
+      id: 'theme',
+      label: darkMode ? t.lightMode : t.darkMode,
+      icon: darkMode ? Sun : Moon,
+      run: () => setDarkMode((prev) => !prev),
+    },
+    {
+      id: 'lang',
+      label: t.switchLanguage,
+      icon: Globe,
+      run: () => setLocale((prev) => (prev === 'en' ? 'ar' : 'en')),
+    },
+  ].filter((cmd) =>
+    cmd.label.toLowerCase().includes(commandQuery.trim().toLowerCase())
+  );
+
   return (
     <div className="min-h-screen flex flex-col bg-[#f5f5f5] dark:bg-[#141414] text-[#242424] dark:text-[#f5f5f5]">
       {/* End-User Outlook Suite Header */}
@@ -434,7 +628,18 @@ export function UserMailShell({
           })}
         </nav>
 
-        <div className="flex items-center gap-1.5 md:gap-2 shrink-0 relative">
+        <div className="flex items-center gap-1.5 md:gap-2 shrink-0 relative" ref={notificationsRef}>
+          <button
+            type="button"
+            onClick={() => setCommandOpen(true)}
+            aria-label={t.commandPaletteTitle}
+            className="hidden md:inline-flex px-2.5 py-1.5 rounded-md border border-white/25 bg-white/10 hover:bg-white/15 text-xs font-medium text-white items-center gap-1.5"
+          >
+            <Command className="w-3.5 h-3.5" />
+            <span>{t.commandShortcutLabel}</span>
+            <kbd className="font-mono text-[10px] opacity-80">⌘K</kbd>
+          </button>
+
           <button
             type="button"
             onClick={() => setNotificationsOpen((prev) => !prev)}
@@ -610,6 +815,9 @@ export function UserMailShell({
                 onCreateCustomFolder={handleCreateCustomFolder}
                 onDeleteCustomFolder={handleDeleteCustomFolder}
                 onCreateTaskFromEmail={handleCreateTaskFromEmail}
+                onQuickReply={handleQuickReply}
+                onDispatchScheduled={handleDispatchScheduled}
+                onEmptyFolder={handleEmptyFolder}
                 onMutateMessages={handleMutateMessages}
               />
             )}
@@ -660,6 +868,77 @@ export function UserMailShell({
           </motion.div>
         </AnimatePresence>
       </main>
+
+      {/* Non-intrusive Toast Feedback */}
+      <AnimatePresence>
+        {toastMessage && (
+          <motion.div
+            role="status"
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 8 }}
+            className="fixed bottom-20 md:bottom-5 end-4 z-50 px-3.5 py-2.5 rounded-lg border border-[#0f6cbd]/30 bg-white dark:bg-[#1f1f1f] text-[#242424] dark:text-white shadow-lg flex items-center gap-2 text-xs font-medium"
+          >
+            <CheckCircle2 className="w-4 h-4 text-[#107c10] dark:text-emerald-400 shrink-0" />
+            <span>{toastMessage}</span>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Quick Command Bar Modal (Cmd/Ctrl+K) */}
+      {commandOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={t.commandPaletteTitle}
+          className="fixed inset-0 z-50 flex items-start justify-center pt-20 bg-black/45 backdrop-blur-xs p-4"
+          onClick={() => setCommandOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-xl border border-[#e0e0e0] dark:border-[#2e2e2e] bg-white dark:bg-[#1f1f1f] shadow-2xl overflow-hidden"
+          >
+            <div className="flex items-center gap-2 px-3.5 py-2.5 border-b border-[#e0e0e0] dark:border-[#2e2e2e]">
+              <Search className="w-4 h-4 text-[#616161] dark:text-[#adadad]" />
+              <input
+                type="text"
+                autoFocus
+                value={commandQuery}
+                onChange={(e) => setCommandQuery(e.target.value)}
+                placeholder={t.commandPalettePlaceholder}
+                className="flex-1 bg-transparent text-sm text-[#242424] dark:text-white focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => setCommandOpen(false)}
+                className="p-1 rounded text-[#616161] hover:bg-[#f0f0f0] dark:hover:bg-[#292929]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="max-h-72 overflow-y-auto divide-y divide-[#ededed] dark:divide-[#292929]">
+              {commandActions.map((cmd) => {
+                const Icon = cmd.icon;
+                return (
+                  <button
+                    key={cmd.id}
+                    type="button"
+                    onClick={() => {
+                      cmd.run();
+                      setCommandOpen(false);
+                      setCommandQuery('');
+                    }}
+                    className="w-full px-4 py-2.5 flex items-center gap-3 text-xs font-medium text-[#242424] dark:text-[#e0e0e0] hover:bg-[#ebf3fc] dark:hover:bg-[#132b45] text-start transition-colors"
+                  >
+                    <Icon className="w-4 h-4 text-[#0f6cbd] dark:text-[#479ef5] shrink-0" />
+                    <span>{cmd.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Mobile Bottom Navigation */}
       <nav
@@ -774,6 +1053,7 @@ export function UserMailShell({
           locale={locale}
           organizationId={activeOrgId}
           mailboxes={dataset.mailboxes}
+          contacts={dataset.contacts}
           distributionGroups={dataset.distributionGroups}
           mailboxPreferences={dataset.mailboxPreferences}
           mode={composeState.mode}

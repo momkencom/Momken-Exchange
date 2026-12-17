@@ -1,0 +1,83 @@
+name: Coolify Docker Compose CI/CD
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: coolify-deploy-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install workspace dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Run lint and typecheck
+        run: |
+          npm run lint
+          npm run typecheck
+
+      - name: Run unit tests
+        run: npx tsx --test apps/mail-server/src/*.test.ts packages/mail-core/src/*.test.ts apps/web/lib/*.test.ts
+
+      - name: Build Next.js production bundle
+        run: npm run build
+
+  docker-compose-verify:
+    runs-on: ubuntu-latest
+    env:
+      ACCESS_TOKEN_SECRET: ci-only-access-token-secret-at-least-32-chars
+      INGEST_SHARED_SECRET: ci-only-ingest-hmac-secret-at-least-32-chars
+      POSTGRES_PASSWORD: ci-only-postgres-password
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate Coolify Docker Compose configuration
+        run: docker compose config -q
+
+      - name: Build production container images (web, mail-server, worker)
+        run: docker compose build web mail-server worker
+
+  deploy-coolify:
+    needs: [validate-and-test, docker-compose-verify]
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Coolify deployment webhook
+        env:
+          COOLIFY_WEBHOOK_URL: ${{ secrets.COOLIFY_WEBHOOK_URL }}
+          COOLIFY_API_TOKEN: ${{ secrets.COOLIFY_API_TOKEN }}
+        run: |
+          if [ -z "$COOLIFY_WEBHOOK_URL" ]; then
+            echo "COOLIFY_WEBHOOK_URL secret is not configured; skipping automated Coolify webhook trigger."
+            exit 0
+          fi
+
+          if [ -n "$COOLIFY_API_TOKEN" ]; then
+            curl -fsSL -X GET \
+              -H "Authorization: Bearer ${COOLIFY_API_TOKEN}" \
+              "${COOLIFY_WEBHOOK_URL}"
+          else
+            curl -fsSL -X POST "${COOLIFY_WEBHOOK_URL}"
+          fi

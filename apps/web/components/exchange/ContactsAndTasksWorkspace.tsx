@@ -3,8 +3,10 @@
 import React, { useMemo, useState } from 'react';
 import {
   Building2,
+  Check,
   CheckCircle2,
   Circle,
+  Copy,
   Mail,
   Phone,
   Plus,
@@ -79,6 +81,17 @@ export function ContactsWorkspace({
   const [company, setCompany] = useState('');
   const [jobTitle, setJobTitle] = useState('');
   const [contactError, setContactError] = useState<string | null>(null);
+  const [copiedEmail, setCopiedEmail] = useState<string | null>(null);
+
+  const handleCopyEmail = async (addr: string) => {
+    try {
+      await navigator.clipboard.writeText(addr);
+      setCopiedEmail(addr);
+      window.setTimeout(() => setCopiedEmail(null), 1800);
+    } catch {
+      // Clipboard unavailable
+    }
+  };
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -330,6 +343,18 @@ export function ContactsWorkspace({
                 <div className="flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
+                    onClick={() => handleCopyEmail(c.email)}
+                    aria-label={`${t.copiedLabel} ${c.email}`}
+                    className="min-h-[44px] min-w-[40px] flex items-center justify-center rounded-lg border border-[#d1d1d1] dark:border-[#3d3d3d] text-[#616161] dark:text-[#adadad]"
+                  >
+                    {copiedEmail === c.email ? (
+                      <Check className="w-4 h-4 text-[#107c10]" />
+                    ) : (
+                      <Copy className="w-4 h-4" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => onComposeTo(c.email)}
                     aria-label={`${t.emailAction} ${c.displayName}`}
                     className="min-h-[44px] px-3 py-2 rounded-lg text-xs font-semibold border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#242424] text-[#0f6cbd] dark:text-[#62abf5] inline-flex items-center gap-1.5"
@@ -424,11 +449,27 @@ export function ContactsWorkspace({
                   </div>
 
                   <div className="flex flex-col gap-2.5 text-xs pt-2 border-t border-[#ededed] dark:border-[#292929]">
-                    <div className="flex items-center gap-2 text-[#424242] dark:text-[#d6d6d6]">
-                      <Mail className="w-3.5 h-3.5 text-[#0f6cbd] dark:text-[#479ef5] shrink-0" />
-                      <span dir="ltr" className="font-mono">
-                        {activeContact.email}
-                      </span>
+                    <div className="flex items-center justify-between gap-2 text-[#424242] dark:text-[#d6d6d6]">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Mail className="w-3.5 h-3.5 text-[#0f6cbd] dark:text-[#479ef5] shrink-0" />
+                        <span dir="ltr" className="font-mono truncate">
+                          {activeContact.email}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleCopyEmail(activeContact.email)}
+                        className="px-2 py-0.5 rounded border border-[#d1d1d1] dark:border-[#3d3d3d] hover:bg-[#f0f0f0] dark:hover:bg-[#292929] text-[11px] font-medium inline-flex items-center gap-1 shrink-0"
+                      >
+                        {copiedEmail === activeContact.email ? (
+                          <>
+                            <Check className="w-3 h-3 text-[#107c10]" />
+                            <span>{t.copiedLabel}</span>
+                          </>
+                        ) : (
+                          <Copy className="w-3 h-3" />
+                        )}
+                      </button>
                     </div>
                     <div className="flex items-center gap-2 text-[#424242] dark:text-[#d6d6d6]">
                       <Phone className="w-3.5 h-3.5 text-[#0f6cbd] dark:text-[#479ef5] shrink-0" />
@@ -530,8 +571,23 @@ export function TasksWorkspace({
   const [noteContent, setNoteContent] = useState('');
   const [noteColor, setNoteColor] = useState<NoteView['color']>('YELLOW');
 
-  const activeTasks = tasks.filter((item) => item.status !== 'COMPLETED');
-  const completedTasks = tasks.filter((item) => item.status === 'COMPLETED');
+  const [taskQuery, setTaskQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | TaskView['status']>('ALL');
+
+  const filteredTasks = useMemo(() => {
+    const q = taskQuery.trim().toLowerCase();
+    return tasks.filter((item) => {
+      if (statusFilter !== 'ALL' && item.status !== statusFilter) return false;
+      if (q) {
+        const hay = `${item.title} ${item.listName} ${item.priority}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [tasks, taskQuery, statusFilter]);
+
+  const activeTasks = filteredTasks.filter((item) => item.status !== 'COMPLETED');
+  const completedTasks = filteredTasks.filter((item) => item.status === 'COMPLETED');
 
   const translatePriority = (p: TaskView['priority']) => {
     if (p === 'LOW') return t.priorityLow;
@@ -564,12 +620,40 @@ export function TasksWorkspace({
     <div className="flex flex-col gap-5">
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         <div className="lg:col-span-8 border border-[#e0e0e0] dark:border-[#2e2e2e] rounded-xl lg:rounded-lg bg-white dark:bg-[#1f1f1f] p-4 md:p-5 shadow-2xs">
-          <h2 className="text-base font-semibold text-[#242424] dark:text-white mb-1">
-            {t.tasksTitle}
-          </h2>
-          <p className="text-xs text-[#616161] dark:text-[#adadad] mb-4">
-            {t.tasksSubtitle}
-          </p>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+            <div>
+              <h2 className="text-base font-semibold text-[#242424] dark:text-white mb-0.5">
+                {t.tasksTitle}
+              </h2>
+              <p className="text-xs text-[#616161] dark:text-[#adadad]">
+                {t.tasksSubtitle}
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-[#616161] dark:text-[#adadad] absolute top-2.5 start-2.5 pointer-events-none" />
+                <input
+                  type="search"
+                  value={taskQuery}
+                  onChange={(e) => setTaskQuery(e.target.value)}
+                  placeholder={t.taskSearchPlaceholder}
+                  aria-label={t.taskSearchPlaceholder}
+                  className="w-40 sm:w-44 min-h-[34px] ps-8 pe-2.5 py-1 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-xs"
+                />
+              </div>
+              <select
+                aria-label={t.allStatusesOption}
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value as 'ALL' | TaskView['status'])}
+                className="min-h-[34px] px-2.5 py-1 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-xs"
+              >
+                <option value="ALL">{t.allStatusesOption}</option>
+                <option value="NOT_STARTED">{t.statusNotStarted}</option>
+                <option value="IN_PROGRESS">{t.statusInProgress}</option>
+                <option value="COMPLETED">{t.statusCompleted}</option>
+              </select>
+            </div>
+          </div>
 
           <div className="divide-y divide-[#ededed] dark:divide-[#292929]">
             {activeTasks.map((task) => (
@@ -579,7 +663,13 @@ export function TasksWorkspace({
                   onClick={() => onToggleTask(task.id, 'COMPLETED')}
                   className="flex-1 min-h-[52px] py-2 flex items-start gap-3 text-start rounded-md hover:bg-[#f5f5f5] dark:hover:bg-[#262626] px-2 transition-colors"
                 >
-                  <Circle className="w-5 h-5 text-[#0f6cbd] dark:text-[#479ef5] mt-0.5 shrink-0" />
+                  <Circle
+                    className={`w-5 h-5 mt-0.5 shrink-0 ${
+                      task.status === 'IN_PROGRESS'
+                        ? 'text-amber-600 dark:text-amber-400'
+                        : 'text-[#0f6cbd] dark:text-[#479ef5]'
+                    }`}
+                  />
                   <div className="min-w-0">
                     <p dir="auto" className="text-sm font-medium text-[#242424] dark:text-white">
                       {task.title}
@@ -590,6 +680,16 @@ export function TasksWorkspace({
                     </p>
                   </div>
                 </button>
+                <select
+                  aria-label={`${task.title} status`}
+                  value={task.status}
+                  onChange={(e) => onToggleTask(task.id, e.target.value as TaskView['status'])}
+                  className="min-h-[34px] px-2 py-1 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-xs shrink-0"
+                >
+                  <option value="NOT_STARTED">{t.statusNotStarted}</option>
+                  <option value="IN_PROGRESS">{t.statusInProgress}</option>
+                  <option value="COMPLETED">{t.statusCompleted}</option>
+                </select>
                 <button
                   type="button"
                   onClick={() => onDeleteTask(task.id)}

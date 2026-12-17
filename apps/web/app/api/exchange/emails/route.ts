@@ -14,6 +14,14 @@ import { OutboundRelayService } from '@/apps/mail-server/src/outbound-relay.serv
 import { getTenantDataset } from '@/lib/exchange-store';
 import type { EmailMessageView, SystemFolderType } from '@/packages/types/src/index';
 
+function sanitizeBasicHtml(rawHtml: string): string {
+  return rawHtml
+    .replace(/<(script|iframe|object|embed|style|link|meta|base|form)[^>]*>[\s\S]*?<\/\1>/gi, '')
+    .replace(/<(script|iframe|object|embed|style|link|meta|base|form)[^>]*\/?>/gi, '')
+    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/(href|src)\s*=\s*(["'])\s*(?:javascript|vbscript|data):[^"']*\2/gi, '$1="#"');
+}
+
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
@@ -56,9 +64,13 @@ export async function POST(req: NextRequest) {
       effectiveBodyText = `${effectiveBodyText.trimEnd()}\n\n--\n${prefs.signatureText.trim()}`;
     }
 
-    const safeHtml =
-      input.bodyHtml ??
-      `<p>${effectiveBodyText.replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br/>')}</p>`;
+    const safeHtml = input.bodyHtml
+      ? sanitizeBasicHtml(input.bodyHtml)
+      : `<p>${effectiveBodyText
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/\n/g, '<br/>')}</p>`;
 
     // Handle Saving/Updating Drafts directly without transmitting over SMTP
     if (input.actionMode === 'DRAFT') {
@@ -81,6 +93,16 @@ export async function POST(req: NextRequest) {
         existingDraft.importance = input.importance;
         existingDraft.readReceiptRequested = input.readReceiptRequested;
         existingDraft.receivedAt = nowIso;
+        if (input.attachments.length > 0) {
+          existingDraft.hasAttachments = true;
+          existingDraft.attachments = input.attachments.map((a, idx) => ({
+            id: `att_${crypto.randomUUID().slice(0, 6)}_${idx}`,
+            filename: a.filename,
+            contentType: a.contentType,
+            sizeBytes: a.sizeBytes,
+            scanStatus: 'CLEAN',
+          }));
+        }
         return NextResponse.json({ message: existingDraft, draftSaved: true });
       }
 
@@ -192,7 +214,11 @@ export async function POST(req: NextRequest) {
         receivedAt: nowIso,
       };
       dataset.messages.unshift(outboxMsg);
-      for (const rcpt of [...expandedTo.expandedAddresses, ...expandedCc.expandedAddresses, ...expandedBcc.expandedAddresses]) {
+      for (const rcpt of [
+        ...expandedTo.expandedAddresses,
+        ...expandedCc.expandedAddresses,
+        ...expandedBcc.expandedAddresses,
+      ]) {
         dataset.deliveries.unshift({
           id: `del_${crypto.randomUUID().slice(0, 8)}`,
           organizationId: input.organizationId,
@@ -353,7 +379,7 @@ export async function POST(req: NextRequest) {
               subject: `${rcptPrefs.oofSubject}: ${input.subject}`,
               snippet: buildSnippet(rcptPrefs.oofMessage),
               bodyText: rcptPrefs.oofMessage,
-              bodyHtml: `<p>${rcptPrefs.oofMessage}</p>`,
+              bodyHtml: `<p>${rcptPrefs.oofMessage.replace(/</g, '&lt;').replace(/>/g, '&gt;')}</p>`,
               importance: 'NORMAL',
               isRead: false,
               isFlagged: false,
@@ -408,7 +434,7 @@ export async function POST(req: NextRequest) {
 export async function PATCH(req: NextRequest) {
   const body = (await req.json()) as {
     organizationId: string;
-    messageIds: string[];
+    messageIds?: string[];
     action:
       | 'MARK_READ'
       | 'MARK_UNREAD'
@@ -417,10 +443,13 @@ export async function PATCH(req: NextRequest) {
       | 'MOVE_CUSTOM_FOLDER'
       | 'ADD_CATEGORY'
       | 'REMOVE_CATEGORY'
-      | 'DELETE_PERMANENT';
+      | 'DELETE_PERMANENT'
+      | 'DISPATCH_SCHEDULED'
+      | 'EMPTY_FOLDER';
     targetFolder?: SystemFolderType;
     customFolderName?: string;
     category?: string;
+    mailboxId?: string;
   };
 
   const dataset = getTenantDataset(body.organizationId);
@@ -428,9 +457,83 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ error: 'Tenant organization not found' }, { status: 404 });
   }
 
+  if (body.action === 'EMPTY_FOLDER') {
+    const folderToEmpty = body.targetFolder;
+    if (folderToEmpty !== 'JUNK' && folderToEmpty !== 'DELETED') {
+      return NextResponse.json(
+        { error: 'EMPTY_FOLDER only permitted for JUNK or DELETED folders' },
+        { status: 400 }
+      );
+    }
+    const before = dataset.messages.length;
+    dataset.messages = dataset.messages.filter((m) => {
+      if (m.folder !== folderToEmpty) return true;
+      if (body.mailboxId && body.mailboxId !== 'ALL' && m.mailboxId !== body.mailboxId) {
+        return true;
+      }
+      return false;
+    });
+    return NextResponse.json({ updatedCount: before - dataset.messages.length });
+  }
+
   const idSet = new Set(body.messageIds ?? []);
   if (idSet.size === 0) {
     return NextResponse.json({ error: 'No messageIds supplied' }, { status: 400 });
+  }
+
+  if (body.action === 'DISPATCH_SCHEDULED') {
+    const nowIso = new Date().toISOString();
+    let dispatched = 0;
+    const tenantDomains = new Set(dataset.domains.map((d) => d.domainName.toLowerCase()));
+    const relay = new OutboundRelayService({ captureStreamOnly: true });
+
+    for (const msg of dataset.messages) {
+      if (!idSet.has(msg.id) || msg.folder !== 'OUTBOX') continue;
+
+      const relayResult = await relay.sendMail({
+        organizationId: dataset.organization.id,
+        from: msg.fromAddress,
+        fromName: msg.fromName,
+        to: msg.to.map((r) => r.address),
+        cc: msg.cc.map((r) => r.address),
+        bcc: msg.bcc?.map((r) => r.address),
+        subject: msg.subject,
+        text: msg.bodyText,
+        html: msg.bodyHtml,
+        inReplyTo: msg.inReplyTo,
+        importance: msg.importance,
+      });
+
+      msg.folder = 'SENT';
+      msg.scheduledAt = undefined;
+      msg.categories = msg.categories.filter((c) => c !== 'Scheduled');
+      msg.receivedAt = nowIso;
+      msg.internetMessageId = relayResult.messageId;
+      dispatched += 1;
+
+      const allRcpts = [
+        ...msg.to.map((r) => r.address),
+        ...msg.cc.map((r) => r.address),
+        ...(msg.bcc ?? []).map((r) => r.address),
+      ];
+      for (const rcpt of allRcpts) {
+        const isInternal = tenantDomains.has(extractDomain(rcpt));
+        dataset.deliveries.unshift({
+          id: `del_${crypto.randomUUID().slice(0, 8)}`,
+          organizationId: dataset.organization.id,
+          internetMessageId: relayResult.messageId,
+          direction: isInternal ? 'INTERNAL' : 'OUTBOUND',
+          senderAddress: msg.fromAddress,
+          recipientAddress: rcpt,
+          smtpStatusCode: 250,
+          status: 'DELIVERED',
+          diagnosticText: '250 2.0.0 OK — Scheduled message dispatched immediately',
+          processedAt: nowIso,
+        });
+      }
+    }
+
+    return NextResponse.json({ updatedCount: dispatched });
   }
 
   if (body.action === 'DELETE_PERMANENT') {

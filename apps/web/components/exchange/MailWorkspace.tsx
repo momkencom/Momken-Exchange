@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   ArrowLeft,
@@ -8,6 +8,8 @@ import {
   ChevronDown,
   ChevronRight,
   Clock,
+  Code2,
+  Download,
   FileText,
   Flag,
   Folder,
@@ -61,6 +63,9 @@ interface MailWorkspaceProps {
   onCreateCustomFolder: (name: string) => Promise<void>;
   onDeleteCustomFolder: (folderId: string) => Promise<void>;
   onCreateTaskFromEmail: (msg: EmailMessageView) => Promise<void>;
+  onQuickReply?: (sourceMessage: EmailMessageView, replyText: string) => Promise<void>;
+  onDispatchScheduled?: (messageId: string) => Promise<void>;
+  onEmptyFolder?: (folder: 'JUNK' | 'DELETED') => Promise<void>;
   onMutateMessages: (
     messageIds: string[],
     action:
@@ -104,6 +109,10 @@ function getAvatarTone(seed: string): string {
   return AVATAR_TONES[Math.abs(hash) % AVATAR_TONES.length];
 }
 
+function buildSandboxedHtmlDoc(bodyHtml: string): string {
+  return `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;padding:0;font-family:system-ui,-apple-system,sans-serif;font-size:14px;line-height:1.6;color:#242424;word-break:break-word;}code{font-family:ui-monospace,monospace;background:#f3f2f1;padding:1px 4px;border-radius:3px;}ul{padding-inline-start:18px;margin:8px 0;}p{margin:0 0 10px 0;}</style></head><body>${bodyHtml}</body></html>`;
+}
+
 export function MailWorkspace({
   locale,
   mailboxes,
@@ -119,6 +128,9 @@ export function MailWorkspace({
   onCreateCustomFolder,
   onDeleteCustomFolder,
   onCreateTaskFromEmail,
+  onQuickReply,
+  onDispatchScheduled,
+  onEmptyFolder,
   onMutateMessages,
 }: MailWorkspaceProps) {
   const t = UI_COPY[locale];
@@ -141,6 +153,13 @@ export function MailWorkspace({
   const [sharedExpanded, setSharedExpanded] = useState(true);
   const [newFolderName, setNewFolderName] = useState('');
   const [categoryInput, setCategoryInput] = useState('');
+
+  const [showHeadersInspector, setShowHeadersInspector] = useState(false);
+  const [renderMode, setRenderMode] = useState<'TEXT' | 'HTML'>('TEXT');
+  const [quickReplyText, setQuickReplyText] = useState('');
+  const [sendingQuickReply, setSendingQuickReply] = useState(false);
+  const [confirmEmptyPending, setConfirmEmptyPending] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
   const folderItems: Array<{
     key: SystemFolderType;
@@ -212,7 +231,6 @@ export function MailWorkspace({
     categoryFilter,
   ]);
 
-  // Group messages by threadId when Conversation View is active
   const displayRows = useMemo(() => {
     if (!conversationView) {
       return filteredMessages.map((msg) => ({
@@ -251,12 +269,78 @@ export function MailWorkspace({
     return items.sort((a, b) => Date.parse(a.receivedAt) - Date.parse(b.receivedAt));
   }, [activeMessage, conversationView, messages, selectedMailboxFilter]);
 
+  // Keyboard shortcuts for fast Inbox triage (j/k navigate, r reply, e archive, / search, c compose)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isInput =
+        target?.tagName === 'INPUT' ||
+        target?.tagName === 'TEXTAREA' ||
+        target?.tagName === 'SELECT' ||
+        target?.isContentEditable;
+      if (isInput || e.metaKey || e.ctrlKey || e.altKey) return;
+
+      if (e.key === '/') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      } else if (e.key === 'c') {
+        e.preventDefault();
+        onOpenCompose({ mode: 'new' });
+      } else if (e.key === 'j' && displayRows.length > 0) {
+        e.preventDefault();
+        const currentIdx = displayRows.findIndex(
+          (row) => row.lead.id === activeMessage?.id || row.lead.threadId === activeMessage?.threadId
+        );
+        const nextRow = displayRows[Math.min(displayRows.length - 1, currentIdx + 1)];
+        if (nextRow) {
+          setSelectedMessageId(nextRow.lead.id);
+        }
+      } else if (e.key === 'k' && displayRows.length > 0) {
+        e.preventDefault();
+        const currentIdx = displayRows.findIndex(
+          (row) => row.lead.id === activeMessage?.id || row.lead.threadId === activeMessage?.threadId
+        );
+        const prevRow = displayRows[Math.max(0, currentIdx - 1)];
+        if (prevRow) {
+          setSelectedMessageId(prevRow.lead.id);
+        }
+      } else if (e.key === 'r' && activeMessage) {
+        e.preventDefault();
+        onOpenCompose({ mode: 'reply', sourceMessage: activeMessage });
+      } else if (e.key === 'e' && activeMessage) {
+        e.preventDefault();
+        void onMutateMessages([activeMessage.id], 'MOVE_FOLDER', { targetFolder: 'ARCHIVE' });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeMessage, displayRows, onMutateMessages, onOpenCompose]);
+
   const activeFolderLabel = selectedCustomFolder
     ? selectedCustomFolder
     : (folderItems.find((f) => f.key === selectedFolder)?.label ?? t.inbox);
 
   const ribbonTargetIds =
     checkedIds.length > 0 ? checkedIds : activeMessage ? [activeMessage.id] : [];
+
+  const hasActiveFilters =
+    Boolean(searchQuery.trim()) ||
+    hasAttachmentsOnly ||
+    importanceFilter !== 'ALL' ||
+    categoryFilter !== 'ALL' ||
+    listFilter !== 'ALL';
+
+  const allRowIds = displayRows.map((r) => r.lead.id);
+  const allRowsChecked =
+    allRowIds.length > 0 && allRowIds.every((id) => checkedIds.includes(id));
+
+  const handleToggleSelectAll = () => {
+    if (allRowsChecked) {
+      setCheckedIds([]);
+    } else {
+      setCheckedIds(allRowIds);
+    }
+  };
 
   const handleSelectMessage = async (msg: EmailMessageView) => {
     setSelectedMessageId(msg.id);
@@ -283,6 +367,44 @@ export function MailWorkspace({
     if (!newFolderName.trim()) return;
     await onCreateCustomFolder(newFolderName.trim());
     setNewFolderName('');
+  };
+
+  const handleDownloadAttachment = (
+    att: EmailMessageView['attachments'][number],
+    msg: EmailMessageView
+  ) => {
+    if (att.scanStatus === 'QUARANTINED') return;
+    const sampleContent = [
+      `Vanguard Exchange Attachment Export`,
+      `Filename: ${att.filename}`,
+      `Content-Type: ${att.contentType}`,
+      `Size-Bytes: ${att.sizeBytes}`,
+      `Scan-Status: ${att.scanStatus}`,
+      `Message-ID: ${msg.internetMessageId}`,
+      `From: ${msg.fromName} <${msg.fromAddress}>`,
+      `Subject: ${msg.subject}`,
+    ].join('\n');
+    const blob = new Blob([sampleContent], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = att.filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleSendQuickReply = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeMessage || !quickReplyText.trim() || !onQuickReply) return;
+    setSendingQuickReply(true);
+    try {
+      await onQuickReply(activeMessage, quickReplyText.trim());
+      setQuickReplyText('');
+    } finally {
+      setSendingQuickReply(false);
+    }
   };
 
   const renderFolderListContent = (onPicked?: () => void) => (
@@ -317,6 +439,7 @@ export function MailWorkspace({
                   onClick={() => {
                     onSelectFolder(item.key, undefined);
                     setCheckedIds([]);
+                    setConfirmEmptyPending(false);
                     setMobilePane('LIST');
                     onPicked?.();
                   }}
@@ -370,6 +493,7 @@ export function MailWorkspace({
                     onClick={() => {
                       onSelectFolder('CUSTOM', cf.name);
                       setCheckedIds([]);
+                      setConfirmEmptyPending(false);
                       setMobilePane('LIST');
                       onPicked?.();
                     }}
@@ -598,6 +722,37 @@ export function MailWorkspace({
             </select>
           )}
 
+          {(selectedFolder === 'JUNK' || selectedFolder === 'DELETED') &&
+            displayRows.length > 0 &&
+            onEmptyFolder && (
+              <>
+                <span aria-hidden="true" className="h-5 w-px bg-[#e0e0e0] dark:bg-[#2e2e2e] mx-1" />
+                {!confirmEmptyPending ? (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmEmptyPending(true)}
+                    className="px-2.5 py-1.5 rounded-md text-xs font-medium text-[#c50f1f] hover:bg-rose-50 dark:hover:bg-rose-950/40 inline-flex items-center gap-1 whitespace-nowrap"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>{t.emptyFolderBtn}</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await onEmptyFolder(selectedFolder);
+                      setConfirmEmptyPending(false);
+                      setCheckedIds([]);
+                    }}
+                    className="px-2.5 py-1.5 rounded-md bg-[#c50f1f] text-white text-xs font-semibold hover:bg-rose-700 inline-flex items-center gap-1 whitespace-nowrap"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>{t.confirmEmptyFolderBtn}</span>
+                  </button>
+                )}
+              </>
+            )}
+
           <span aria-hidden="true" className="h-5 w-px bg-[#e0e0e0] dark:bg-[#2e2e2e] mx-1" />
 
           <button
@@ -688,9 +843,19 @@ export function MailWorkspace({
             </div>
 
             <div className="hidden lg:flex items-center justify-between pt-0.5">
-              <h2 className="text-sm font-semibold text-[#242424] dark:text-white truncate">
-                {activeFolderLabel}
-              </h2>
+              <div className="flex items-center gap-2 min-w-0">
+                <input
+                  type="checkbox"
+                  checked={allRowsChecked}
+                  onChange={handleToggleSelectAll}
+                  aria-label={t.selectAllLabel}
+                  title={t.selectAllLabel}
+                  className="w-3.5 h-3.5 rounded border-[#8a8886] accent-[#0f6cbd] cursor-pointer"
+                />
+                <h2 className="text-sm font-semibold text-[#242424] dark:text-white truncate">
+                  {activeFolderLabel}
+                </h2>
+              </div>
               {(folderCounts.system[selectedFolder]?.unread ?? 0) > 0 && !selectedCustomFolder && (
                 <span className="text-xs tabular-nums text-[#0f6cbd] dark:text-[#62abf5] font-semibold">
                   {folderCounts.system[selectedFolder].unread} {t.unreadCountSuffix}
@@ -702,6 +867,7 @@ export function MailWorkspace({
               <div className="relative flex-1">
                 <Search className="w-4 h-4 text-[#616161] dark:text-[#adadad] absolute top-3 lg:top-2.5 start-3 pointer-events-none" />
                 <input
+                  ref={searchInputRef}
                   type="search"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
@@ -790,6 +956,22 @@ export function MailWorkspace({
                   </button>
                 ))}
               </div>
+
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setHasAttachmentsOnly(false);
+                    setImportanceFilter('ALL');
+                    setCategoryFilter('ALL');
+                    setListFilter('ALL');
+                  }}
+                  className="pb-1.5 text-[11px] font-medium text-[#0f6cbd] dark:text-[#62abf5] hover:underline"
+                >
+                  {t.clearFiltersBtn}
+                </button>
+              )}
 
               {checkedIds.length > 0 && (
                 <div className="flex lg:hidden items-center gap-1 pb-1">
@@ -907,19 +1089,20 @@ export function MailWorkspace({
                         {msg.snippet}
                       </p>
 
-                      <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#616161] dark:text-[#adadad] pt-1">
+                      {/* Clean typographic metadata strip */}
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[#616161] dark:text-[#adadad] pt-1">
                         {!msg.isRead && (
                           <span className="text-[#0f6cbd] dark:text-[#62abf5] font-semibold">
                             {t.unreadBadge}
                           </span>
                         )}
                         {conversationView && threadCount > 1 && (
-                          <span className="px-1.5 py-0.5 rounded bg-[#ededed] dark:bg-[#2d2d2d] text-[10px] font-semibold tabular-nums">
+                          <span className="font-mono font-semibold tabular-nums text-[#424242] dark:text-[#d6d6d6]">
                             {threadCount} {t.threadRepliesCountSuffix}
                           </span>
                         )}
                         {msg.hasAttachments && (
-                          <span className="inline-flex items-center gap-0.5">
+                          <span className="inline-flex items-center gap-0.5 tabular-nums">
                             <Paperclip className="w-3 h-3" />
                             {msg.attachments.length}
                           </span>
@@ -932,9 +1115,9 @@ export function MailWorkspace({
                         {msg.categories.slice(0, 2).map((cat) => (
                           <span
                             key={cat}
-                            className="px-1.5 py-0.5 rounded bg-[#ebf3fc] dark:bg-[#132b45] text-[#0f6cbd] dark:text-[#62abf5] text-[10px] font-medium"
+                            className="text-[#0f6cbd] dark:text-[#62abf5] font-medium"
                           >
-                            {cat}
+                            · {cat}
                           </span>
                         ))}
                       </div>
@@ -1024,7 +1207,7 @@ export function MailWorkspace({
                     {activeMessage.subject}
                   </h2>
 
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     {activeMessage.folder === 'DRAFTS' && (
                       <button
                         type="button"
@@ -1035,6 +1218,45 @@ export function MailWorkspace({
                         <span>{t.resumeDraft}</span>
                       </button>
                     )}
+
+                    {activeMessage.folder === 'OUTBOX' && onDispatchScheduled && (
+                      <button
+                        type="button"
+                        onClick={() => onDispatchScheduled(activeMessage.id)}
+                        className="px-2.5 py-1 rounded-md bg-[#0f6cbd] text-white text-xs font-semibold hover:bg-[#115ea3] inline-flex items-center gap-1"
+                      >
+                        <Send className="w-3.5 h-3.5 rtl:-scale-x-100" />
+                        <span>{t.sendNowBtn}</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setRenderMode((prev) => (prev === 'TEXT' ? 'HTML' : 'TEXT'))
+                      }
+                      className={`px-2.5 py-1 rounded-md border text-xs font-medium inline-flex items-center gap-1 ${
+                        renderMode === 'HTML'
+                          ? 'border-[#0f6cbd] bg-[#ebf3fc] dark:bg-[#132b45] text-[#0f6cbd] dark:text-[#62abf5]'
+                          : 'border-[#d1d1d1] dark:border-[#3d3d3d] text-[#424242] dark:text-[#d6d6d6] hover:bg-[#f0f0f0] dark:hover:bg-[#292929]'
+                      }`}
+                    >
+                      <span>{renderMode === 'HTML' ? t.viewPlainTextBtn : t.viewFormattedBtn}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setShowHeadersInspector((prev) => !prev)}
+                      aria-expanded={showHeadersInspector}
+                      className={`px-2.5 py-1 rounded-md border text-xs font-medium inline-flex items-center gap-1 ${
+                        showHeadersInspector
+                          ? 'border-[#0f6cbd] bg-[#ebf3fc] dark:bg-[#132b45] text-[#0f6cbd] dark:text-[#62abf5]'
+                          : 'border-[#d1d1d1] dark:border-[#3d3d3d] text-[#424242] dark:text-[#d6d6d6] hover:bg-[#f0f0f0] dark:hover:bg-[#292929]'
+                      }`}
+                    >
+                      <Code2 className="w-3.5 h-3.5" />
+                      <span>{showHeadersInspector ? t.hideHeadersBtn : t.inspectHeadersBtn}</span>
+                    </button>
 
                     <button
                       type="button"
@@ -1066,7 +1288,7 @@ export function MailWorkspace({
                   {activeMessage.scheduledAt && (
                     <>
                       <span aria-hidden="true">·</span>
-                      <span className="text-[#0f6cbd] dark:text-[#62abf5] font-medium">
+                      <span className="text-[#0f6cbd] dark:text-[#62abf5] font-medium tabular-nums">
                         {t.scheduledLabel}: {formatShortTime(activeMessage.scheduledAt)}
                       </span>
                     </>
@@ -1081,14 +1303,39 @@ export function MailWorkspace({
                   )}
                 </div>
 
+                {showHeadersInspector && (
+                  <div
+                    dir="ltr"
+                    className="mt-3 p-3 rounded-md border border-[#e0e0e0] dark:border-[#333333] bg-[#fafafa] dark:bg-[#141414] font-mono text-[11px] text-[#424242] dark:text-[#d6d6d6] flex flex-col gap-1 text-start"
+                  >
+                    <div>
+                      <span className="text-[#616161] dark:text-[#adadad]">{t.messageIdLabel}: </span>
+                      <span>{activeMessage.internetMessageId}</span>
+                    </div>
+                    <div>
+                      <span className="text-[#616161] dark:text-[#adadad]">{t.threadIdLabel}: </span>
+                      <span>{activeMessage.threadId}</span>
+                      {activeMessage.inReplyTo && (
+                        <span> · In-Reply-To: {activeMessage.inReplyTo}</span>
+                      )}
+                    </div>
+                    <div>
+                      <span className="text-[#616161] dark:text-[#adadad]">{t.directionLabel}: </span>
+                      <span>
+                        {activeMessage.direction} · Folder={activeMessage.folder} · Authentication-Results: spf={activeMessage.spfResult}; dkim={activeMessage.dkimResult}; dmarc={activeMessage.dmarcResult}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
                 {/* Categories Management Row */}
-                <div className="flex flex-wrap items-center gap-1.5 mt-2.5">
+                <div className="flex flex-wrap items-center gap-2 mt-2.5 text-[11px]">
                   {activeMessage.categories.map((cat) => (
                     <span
                       key={cat}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#ebf3fc] dark:bg-[#132b45] text-[#0f6cbd] dark:text-[#62abf5] text-[11px] font-medium"
+                      className="inline-flex items-center gap-1 text-[#0f6cbd] dark:text-[#62abf5] font-medium"
                     >
-                      <span>{cat}</span>
+                      <span>#{cat}</span>
                       <button
                         type="button"
                         onClick={() =>
@@ -1233,30 +1480,82 @@ export function MailWorkspace({
                             >
                               <div className="flex items-center gap-2 min-w-0">
                                 <Paperclip className="w-3.5 h-3.5 text-[#0f6cbd] dark:text-[#479ef5] shrink-0" />
-                                <span className="text-xs font-medium text-[#242424] dark:text-[#f5f5f5] truncate">
-                                  {att.filename}
-                                </span>
+                                <div className="min-w-0">
+                                  <p className="text-xs font-medium text-[#242424] dark:text-[#f5f5f5] truncate">
+                                    {att.filename}
+                                  </p>
+                                  <p className="text-[11px] tabular-nums text-[#616161] dark:text-[#adadad]">
+                                    {formatBytes(att.sizeBytes)} ·{' '}
+                                    {att.scanStatus === 'CLEAN'
+                                      ? t.cleanScanStatus
+                                      : t.quarantinedScanStatus}
+                                  </p>
+                                </div>
                               </div>
-                              <span className="text-[11px] tabular-nums text-[#616161] dark:text-[#adadad] shrink-0">
-                                {formatBytes(att.sizeBytes)} ·{' '}
-                                {att.scanStatus === 'CLEAN'
-                                  ? t.cleanScanStatus
-                                  : t.quarantinedScanStatus}
-                              </span>
+                              {att.scanStatus === 'CLEAN' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleDownloadAttachment(att, threadMsg)}
+                                  aria-label={`${t.downloadAttachmentLabel} ${att.filename}`}
+                                  className="px-2 py-1 rounded border border-[#d1d1d1] dark:border-[#3d3d3d] hover:bg-white dark:hover:bg-[#1f1f1f] text-[11px] font-medium text-[#0f6cbd] dark:text-[#62abf5] inline-flex items-center gap-1 shrink-0"
+                                >
+                                  <Download className="w-3 h-3" />
+                                  <span>{t.downloadAttachmentLabel}</span>
+                                </button>
+                              )}
                             </div>
                           ))}
                         </div>
                       )}
 
-                      <div
-                        dir="auto"
-                        className="text-[15px] leading-[1.6] text-[#242424] dark:text-[#e5e5e5] whitespace-pre-wrap max-w-[70ch] text-start"
-                      >
-                        {threadMsg.bodyText}
-                      </div>
+                      {renderMode === 'HTML' && threadMsg.bodyHtml ? (
+                        <iframe
+                          title={`Message HTML preview ${threadMsg.id}`}
+                          sandbox=""
+                          srcDoc={buildSandboxedHtmlDoc(threadMsg.bodyHtml)}
+                          className="w-full min-h-[160px] rounded border border-[#ededed] bg-white p-2"
+                        />
+                      ) : (
+                        <div
+                          dir="auto"
+                          className="text-[15px] leading-[1.6] text-[#242424] dark:text-[#e5e5e5] whitespace-pre-wrap max-w-[70ch] text-start"
+                        >
+                          {threadMsg.bodyText}
+                        </div>
+                      )}
                     </article>
                   );
                 })}
+
+                {/* Inline Quick Reply Box */}
+                {onQuickReply && activeMessage.folder !== 'DRAFTS' && (
+                  <form
+                    onSubmit={handleSendQuickReply}
+                    className="rounded-lg border border-[#e0e0e0] dark:border-[#2e2e2e] bg-white dark:bg-[#1f1f1f] p-3 flex flex-col gap-2 shadow-2xs"
+                  >
+                    <textarea
+                      rows={2}
+                      dir="auto"
+                      value={quickReplyText}
+                      onChange={(e) => setQuickReplyText(e.target.value)}
+                      placeholder={t.quickReplyPlaceholder}
+                      className="w-full px-3 py-2 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-xs text-[#242424] dark:text-[#f5f5f5] focus:outline-none focus:border-[#0f6cbd]"
+                    />
+                    <div className="flex items-center justify-between gap-2">
+                      <span dir="ltr" className="text-[11px] font-mono text-[#616161] dark:text-[#adadad] truncate">
+                        {t.reply}: {activeMessage.fromAddress}
+                      </span>
+                      <button
+                        type="submit"
+                        disabled={sendingQuickReply || !quickReplyText.trim()}
+                        className="px-3 py-1.5 rounded-md bg-[#0f6cbd] hover:bg-[#115ea3] dark:bg-[#479ef5] dark:text-[#0b141f] text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 shrink-0"
+                      >
+                        <Send className="w-3.5 h-3.5 rtl:-scale-x-100" />
+                        <span>{t.sendQuickReplyBtn}</span>
+                      </button>
+                    </div>
+                  </form>
+                )}
               </div>
             </div>
           )}

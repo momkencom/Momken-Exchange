@@ -1,3 +1,4 @@
+import http from 'node:http';
 import type { IngestedEmailEnvelope } from '../../../packages/types/src/index';
 
 // MOCKED — in-memory, data lost on container sleep
@@ -34,3 +35,34 @@ export function startExchangeWorkers() {
     outboundWorker: { process: handleOutboundJob },
   };
 }
+
+const isDirectExecution =
+  typeof require !== 'undefined' &&
+  typeof module !== 'undefined' &&
+  require.main === module;
+
+if (isDirectExecution) {
+  startExchangeWorkers();
+  const healthPort = Number(process.env.WORKER_HEALTH_PORT ?? 8086);
+  const server = http.createServer((req, res) => {
+    const path = (req.url ?? '/').split('?')[0];
+    if (path === '/health' || path === '/healthz') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ status: 'ok', service: 'vanguard-worker' }));
+      return;
+    }
+    res.writeHead(404, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ error: 'Not found' }));
+  });
+
+  server.listen(healthPort, '0.0.0.0', () => {
+    console.log(`[worker] Background mail worker & health probe listening on 0.0.0.0:${healthPort}`);
+  });
+
+  const shutdown = () => {
+    server.close(() => process.exit(0));
+  };
+  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', shutdown);
+}
+

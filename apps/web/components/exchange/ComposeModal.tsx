@@ -1,8 +1,9 @@
 'use client';
 
-import React, { useState } from 'react';
-import { Clock, Paperclip, Save, Send, X } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Clock, FilePlus2, Paperclip, Save, Send, Trash2, X } from 'lucide-react';
 import type {
+  ContactView,
   DistributionGroupView,
   EmailImportance,
   EmailMessageView,
@@ -11,10 +12,17 @@ import type {
 } from '@/packages/types/src/index';
 import { UI_COPY, type Locale } from '@/lib/i18n';
 
+interface ComposeAttachmentDraft {
+  filename: string;
+  contentType: string;
+  sizeBytes: number;
+}
+
 interface ComposeModalProps {
   locale: Locale;
   organizationId: string;
   mailboxes: MailboxSummary[];
+  contacts?: ContactView[];
   distributionGroups?: DistributionGroupView[];
   mailboxPreferences?: MailboxPreferencesView[];
   mode: 'new' | 'reply' | 'replyAll' | 'forward' | 'draft';
@@ -36,14 +44,23 @@ interface ComposeModalProps {
     scheduledAt?: string;
     readReceiptRequested: boolean;
     appendSignature: boolean;
-    attachments: Array<{ filename: string; contentType: string; sizeBytes: number }>;
+    attachments: ComposeAttachmentDraft[];
   }) => Promise<void>;
+}
+
+function getDefaultScheduleValue(): string {
+  const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000);
+  const y = tomorrow.getUTCFullYear();
+  const m = String(tomorrow.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(tomorrow.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}T09:00`;
 }
 
 export function ComposeModal({
   locale,
   organizationId,
   mailboxes,
+  contacts = [],
   distributionGroups = [],
   mailboxPreferences = [],
   mode,
@@ -100,23 +117,109 @@ export function ComposeModal({
   const [importance, setImportance] = useState<EmailImportance>(
     sourceMessage?.importance ?? 'NORMAL'
   );
-  const [attachmentName, setAttachmentName] = useState('');
+  const [manualAttachmentName, setManualAttachmentName] = useState('');
+  const [attachments, setAttachments] = useState<ComposeAttachmentDraft[]>(
+    mode === 'draft' && sourceMessage?.attachments?.length
+      ? sourceMessage.attachments.map((att) => ({
+          filename: att.filename,
+          contentType: att.contentType,
+          sizeBytes: att.sizeBytes,
+        }))
+      : []
+  );
   const [readReceiptRequested, setReadReceiptRequested] = useState(
     sourceMessage?.readReceiptRequested ?? false
   );
   const [appendSignature, setAppendSignature] = useState(true);
   const [scheduleEnabled, setScheduleEnabled] = useState(false);
-  const [scheduledAt, setScheduledAt] = useState('2026-12-06T08:00');
+  const [scheduledAt, setScheduledAt] = useState(getDefaultScheduleValue);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const activePrefs = mailboxPreferences.find((p) => p.mailboxId === fromMailboxId);
+
+  const suggestedRecipients = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const grp of distributionGroups) {
+      map.set(grp.emailAddress, grp.displayName);
+    }
+    for (const mbx of mailboxes) {
+      if (mbx.type !== 'ROOM') {
+        map.set(mbx.primaryAddress, mbx.displayName);
+      }
+    }
+    for (const c of contacts) {
+      map.set(c.email, c.displayName);
+    }
+    return Array.from(map.entries()).map(([address, label]) => ({ address, label }));
+  }, [contacts, distributionGroups, mailboxes]);
 
   const parseList = (raw: string) =>
     raw
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean);
+
+  const appendRecipient = (address: string) => {
+    const existing = parseList(toRaw);
+    if (!existing.some((x) => x.toLowerCase() === address.toLowerCase())) {
+      setToRaw(existing.length > 0 ? `${existing.join(', ')}, ${address}` : address);
+    }
+  };
+
+  const handleFileInput = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    if (files.length === 0) return;
+    setAttachments((prev) => [
+      ...prev,
+      ...files.map((file) => ({
+        filename: file.name,
+        contentType: file.type || 'application/octet-stream',
+        sizeBytes: file.size,
+      })),
+    ]);
+    e.target.value = '';
+  };
+
+  const handleAddManualAttachment = () => {
+    const name = manualAttachmentName.trim();
+    if (!name) return;
+    setAttachments((prev) => [
+      ...prev,
+      {
+        filename: name,
+        contentType: name.endsWith('.csv')
+          ? 'text/csv'
+          : name.endsWith('.txt')
+            ? 'text/plain'
+            : 'application/pdf',
+        sizeBytes: 64 * 1024,
+      },
+    ]);
+    setManualAttachmentName('');
+  };
+
+  const applyTemplate = (templateId: string) => {
+    if (templateId === 'MAINTENANCE') {
+      setSubject('Scheduled SMTP Relay & TLS Maintenance Window');
+      setBodyText(
+        'Team,\n\nWe will perform a rolling update on our inbound/outbound SMTP transport gateways during the upcoming maintenance window. No mail loss is expected; queued messages will deliver automatically.'
+      );
+      setImportance('HIGH');
+    } else if (templateId === 'SECURITY') {
+      setSubject('DMARC Policy Enforcement & DKIM Key Alignment Update');
+      setBodyText(
+        'Colleagues,\n\nAll outbound domains now enforce DKIM signing and DMARC p=reject alignment. Please verify third-party senders before onboarding new external relays.'
+      );
+      setImportance('NORMAL');
+    }
+  };
+
+  const formatSize = (bytes: number) => {
+    if (bytes < 1024) return `${bytes} ${t.unitByte}`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} ${t.unitKb}`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} ${t.unitMb}`;
+  };
 
   const submitMessage = async (actionMode: 'SEND' | 'DRAFT' | 'SCHEDULED') => {
     setError(null);
@@ -152,19 +255,12 @@ export function ComposeModal({
         subject: subject.trim(),
         bodyText: bodyText.trim(),
         importance,
-        inReplyTo: mode === 'reply' || mode === 'replyAll' ? sourceMessage?.internetMessageId : undefined,
+        inReplyTo:
+          mode === 'reply' || mode === 'replyAll' ? sourceMessage?.internetMessageId : undefined,
         scheduledAt: actionMode === 'SCHEDULED' ? new Date(scheduledAt).toISOString() : undefined,
         readReceiptRequested,
         appendSignature,
-        attachments: attachmentName.trim()
-          ? [
-              {
-                filename: attachmentName.trim(),
-                contentType: 'application/pdf',
-                sizeBytes: 124800,
-              },
-            ]
-          : [],
+        attachments,
       });
       onClose();
     } catch (err) {
@@ -189,16 +285,30 @@ export function ComposeModal({
       <div className="w-full sm:max-w-2xl max-h-[92vh] rounded-t-3xl sm:rounded-xl border border-[#e0e0e0] dark:border-[#2e2e2e] bg-white dark:bg-[#1f1f1f] shadow-xl flex flex-col overflow-hidden">
         <div className="w-10 h-1.5 bg-[#d1d1d1] dark:bg-[#424242] rounded-full mx-auto mt-3 mb-1 sm:hidden shrink-0" />
         <div className="flex items-center justify-between px-5 py-3 border-b border-[#e0e0e0] dark:border-[#2e2e2e] bg-[#fafafa] dark:bg-[#1b1b1b] shrink-0">
-          <h2
-            id="compose-dialog-title"
-            className="text-base font-semibold text-[#242424] dark:text-[#f5f5f5]"
-          >
-            {mode === 'new' || mode === 'draft'
-              ? t.composeNewTitle
-              : mode === 'forward'
-                ? t.composeForwardTitle
-                : t.composeReplyTitle}
-          </h2>
+          <div className="flex items-center gap-3 min-w-0">
+            <h2
+              id="compose-dialog-title"
+              className="text-base font-semibold text-[#242424] dark:text-[#f5f5f5] truncate"
+            >
+              {mode === 'new' || mode === 'draft'
+                ? t.composeNewTitle
+                : mode === 'forward'
+                  ? t.composeForwardTitle
+                  : t.composeReplyTitle}
+            </h2>
+            {mode === 'new' && (
+              <select
+                aria-label={t.templatesLabel}
+                defaultValue=""
+                onChange={(e) => applyTemplate(e.target.value)}
+                className="hidden sm:inline-block px-2 py-1 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-white dark:bg-[#242424] text-[11px] font-medium text-[#424242] dark:text-[#d6d6d6]"
+              >
+                <option value="">{t.templatesLabel}: {t.templateNone}</option>
+                <option value="MAINTENANCE">{t.templateMaintenance}</option>
+                <option value="SECURITY">{t.templateSecurityNotice}</option>
+              </select>
+            )}
+          </div>
           <button
             type="button"
             onClick={onClose}
@@ -249,35 +359,59 @@ export function ComposeModal({
             </label>
           </div>
 
-          <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-3 py-1 border-b border-[#ededed] dark:border-[#292929]">
-            <label
-              htmlFor="compose-to-input"
-              className="text-xs font-semibold text-[#616161] dark:text-[#adadad] sm:w-20 shrink-0"
-            >
-              {t.composeTo}
-            </label>
-            <input
-              id="compose-to-input"
-              type="text"
-              dir="ltr"
-              value={toRaw}
-              onChange={(e) => setToRaw(e.target.value)}
-              placeholder={
-                distributionGroups[0]
-                  ? `${distributionGroups[0].emailAddress}, elena.rostova@...`
-                  : 'elena.rostova@meridian-aero.com'
-              }
-              className="flex-1 min-h-[44px] sm:min-h-[36px] px-2 py-1.5 bg-transparent text-sm text-[#242424] dark:text-[#f5f5f5] placeholder:text-[#8a8886] focus:outline-none"
-            />
-            {!showBcc && (
-              <button
-                type="button"
-                onClick={() => setShowBcc(true)}
-                className="text-xs font-semibold text-[#0f6cbd] dark:text-[#62abf5] hover:underline self-start sm:self-center shrink-0"
+          <div className="flex flex-col gap-1.5 py-1 border-b border-[#ededed] dark:border-[#292929]">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-3">
+              <label
+                htmlFor="compose-to-input"
+                className="text-xs font-semibold text-[#616161] dark:text-[#adadad] sm:w-20 shrink-0"
               >
-                + {t.showBccBtn}
-              </button>
+                {t.composeTo}
+              </label>
+              <input
+                id="compose-to-input"
+                type="text"
+                dir="ltr"
+                list="compose-recipient-suggestions"
+                value={toRaw}
+                onChange={(e) => setToRaw(e.target.value)}
+                placeholder={
+                  distributionGroups[0]
+                    ? `${distributionGroups[0].emailAddress}, elena.rostova@...`
+                    : 'elena.rostova@meridian-aero.com'
+                }
+                className="flex-1 min-h-[44px] sm:min-h-[36px] px-2 py-1.5 bg-transparent text-sm text-[#242424] dark:text-[#f5f5f5] placeholder:text-[#8a8886] focus:outline-none"
+              />
+              {!showBcc && (
+                <button
+                  type="button"
+                  onClick={() => setShowBcc(true)}
+                  className="text-xs font-semibold text-[#0f6cbd] dark:text-[#62abf5] hover:underline self-start sm:self-center shrink-0"
+                >
+                  + {t.showBccBtn}
+                </button>
+              )}
+            </div>
+            {suggestedRecipients.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 sm:ps-23 pb-1">
+                {suggestedRecipients.slice(0, 4).map((item) => (
+                  <button
+                    key={item.address}
+                    type="button"
+                    onClick={() => appendRecipient(item.address)}
+                    className="px-2 py-0.5 rounded border border-[#e0e0e0] dark:border-[#333333] bg-[#fafafa] dark:bg-[#141414] hover:border-[#0f6cbd] text-[11px] text-[#424242] dark:text-[#d6d6d6] truncate max-w-[200px]"
+                  >
+                    + {item.label}
+                  </button>
+                ))}
+              </div>
             )}
+            <datalist id="compose-recipient-suggestions">
+              {suggestedRecipients.map((item) => (
+                <option key={item.address} value={item.address}>
+                  {item.label}
+                </option>
+              ))}
+            </datalist>
           </div>
 
           <label className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-3 py-1 border-b border-[#ededed] dark:border-[#292929]">
@@ -287,6 +421,7 @@ export function ComposeModal({
             <input
               type="text"
               dir="ltr"
+              list="compose-recipient-suggestions"
               value={ccRaw}
               onChange={(e) => setCcRaw(e.target.value)}
               placeholder="security@meridian-aero.com"
@@ -302,6 +437,7 @@ export function ComposeModal({
               <input
                 type="text"
                 dir="ltr"
+                list="compose-recipient-suggestions"
                 value={bccRaw}
                 onChange={(e) => setBccRaw(e.target.value)}
                 placeholder="compliance-archive@meridian-aero.com"
@@ -327,7 +463,7 @@ export function ComposeModal({
           <label className="flex flex-col gap-1 text-xs font-medium text-[#616161] dark:text-[#adadad]">
             <span className="sr-only">{t.composeBodyLabel}</span>
             <textarea
-              rows={5}
+              rows={6}
               dir="auto"
               value={bodyText}
               onChange={(e) => setBodyText(e.target.value)}
@@ -336,47 +472,101 @@ export function ComposeModal({
             />
           </label>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs text-[#616161] dark:text-[#adadad]">
-            <label className="flex items-center gap-2">
-              <Paperclip className="w-3.5 h-3.5 text-[#0f6cbd] dark:text-[#479ef5] shrink-0" />
-              <span className="shrink-0">{t.attachFileName}</span>
+          {/* Multi-Attachment Picker & Quick Manual Attachment */}
+          <div className="flex flex-col gap-2 text-xs text-[#616161] dark:text-[#adadad]">
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="min-h-[36px] px-3 py-1.5 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#242424] hover:bg-[#f0f0f0] dark:hover:bg-[#2e2e2e] text-xs font-medium text-[#242424] dark:text-[#e0e0e0] inline-flex items-center gap-1.5 cursor-pointer">
+                <FilePlus2 className="w-3.5 h-3.5 text-[#0f6cbd] dark:text-[#479ef5]" />
+                <span>{t.addFilesBtn}</span>
+                <input
+                  type="file"
+                  multiple
+                  onChange={handleFileInput}
+                  className="sr-only"
+                />
+              </label>
+
+              <div className="flex items-center gap-1.5 flex-1 min-w-[180px]">
+                <Paperclip className="w-3.5 h-3.5 text-[#0f6cbd] dark:text-[#479ef5] shrink-0" />
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={manualAttachmentName}
+                  onChange={(e) => setManualAttachmentName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddManualAttachment();
+                    }
+                  }}
+                  placeholder={t.attachFileName + ' architecture_brief.pdf'}
+                  className="min-h-[36px] flex-1 min-w-0 px-2.5 py-1 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-xs text-[#242424] dark:text-[#f5f5f5]"
+                />
+                {manualAttachmentName.trim() && (
+                  <button
+                    type="button"
+                    onClick={handleAddManualAttachment}
+                    className="min-h-[36px] px-2.5 py-1 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] text-xs font-semibold text-[#0f6cbd] dark:text-[#62abf5]"
+                  >
+                    {t.addBtn}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {attachments.length > 0 && (
+              <div className="flex flex-wrap gap-2 pt-1">
+                {attachments.map((att, idx) => (
+                  <div
+                    key={`${att.filename}-${idx}`}
+                    className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md border border-[#e0e0e0] dark:border-[#333333] bg-[#fafafa] dark:bg-[#141414] text-xs text-[#242424] dark:text-[#f5f5f5]"
+                  >
+                    <Paperclip className="w-3 h-3 text-[#0f6cbd] dark:text-[#479ef5]" />
+                    <span dir="ltr" className="font-mono">
+                      {att.filename}
+                    </span>
+                    <span className="text-[11px] tabular-nums text-[#616161] dark:text-[#adadad]">
+                      {formatSize(att.sizeBytes)}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label={`${t.deleteAction} ${att.filename}`}
+                      onClick={() =>
+                        setAttachments((prev) => prev.filter((_, i) => i !== idx))
+                      }
+                      className="text-[#616161] hover:text-[#c50f1f]"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-4 text-xs text-[#616161] dark:text-[#adadad] pt-1">
+            <label className="inline-flex items-center gap-1.5 cursor-pointer">
               <input
-                type="text"
-                dir="ltr"
-                value={attachmentName}
-                onChange={(e) => setAttachmentName(e.target.value)}
-                placeholder="architecture_brief.pdf"
-                className="min-h-[36px] flex-1 min-w-0 px-2.5 py-1 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-xs text-[#242424] dark:text-[#f5f5f5]"
+                type="checkbox"
+                checked={readReceiptRequested}
+                onChange={(e) => setReadReceiptRequested(e.target.checked)}
+                className="w-4 h-4 accent-[#0f6cbd]"
               />
+              <span>{t.readReceiptLabel}</span>
             </label>
 
-            <div className="flex flex-wrap items-center gap-3">
+            {activePrefs?.signatureText && (
               <label className="inline-flex items-center gap-1.5 cursor-pointer">
                 <input
                   type="checkbox"
-                  checked={readReceiptRequested}
-                  onChange={(e) => setReadReceiptRequested(e.target.checked)}
+                  checked={appendSignature}
+                  onChange={(e) => setAppendSignature(e.target.checked)}
                   className="w-4 h-4 accent-[#0f6cbd]"
                 />
-                <span>{t.readReceiptLabel}</span>
+                <span>{t.appendSignatureCheckbox}</span>
               </label>
+            )}
 
-              {activePrefs?.signatureText && (
-                <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={appendSignature}
-                    onChange={(e) => setAppendSignature(e.target.checked)}
-                    className="w-4 h-4 accent-[#0f6cbd]"
-                  />
-                  <span>{t.appendSignatureCheckbox}</span>
-                </label>
-              )}
-            </div>
-          </div>
-
-          {/* Schedule Send Row */}
-          <div className="flex flex-wrap items-center gap-3 text-xs text-[#616161] dark:text-[#adadad] pt-1">
             <label className="inline-flex items-center gap-1.5 cursor-pointer font-medium">
               <input
                 type="checkbox"

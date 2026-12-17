@@ -18,8 +18,8 @@ const IngestConsoleSchema = z.object({
   mode: z.enum(['STRUCTURED', 'RAW_MIME']).default('STRUCTURED'),
   envelopeFrom: z.string().email(),
   envelopeTo: z.string().email(),
-  remoteIp: z.string().default('198.51.100.42'),
-  heloHost: z.string().default('mx-out.partner-relay.net'),
+  remoteIp: z.string().min(3).default('198.51.100.42'),
+  heloHost: z.string().min(1).default('mx-out.partner-relay.net'),
   subject: z.string().optional(),
   bodyText: z.string().optional(),
   authResultHeader: z
@@ -30,6 +30,7 @@ const IngestConsoleSchema = z.object({
 });
 
 export async function POST(req: NextRequest) {
+  const startedAt = Date.now();
   try {
     const json = await req.json();
     const parsed = IngestConsoleSchema.safeParse(json);
@@ -44,6 +45,13 @@ export async function POST(req: NextRequest) {
     const dataset = getTenantDataset(input.organizationId);
     if (!dataset) {
       return NextResponse.json({ error: 'Active tenant organization not found' }, { status: 404 });
+    }
+
+    if (input.mode === 'RAW_MIME' && (!input.rawMime || input.rawMime.trim().length < 16)) {
+      return NextResponse.json(
+        { error: 'Raw RFC 5322 MIME payload is required in RAW_MIME mode' },
+        { status: 400 }
+      );
     }
 
     let rawMime = input.rawMime ?? '';
@@ -69,7 +77,6 @@ export async function POST(req: NextRequest) {
           : undefined,
       });
 
-      // Prepend simulated MTA Authentication-Results header for real SPF/DKIM/DMARC evaluation
       rawMime = `Authentication-Results: ${input.authResultHeader}\n${built.rawMimePreview ?? ''}`;
     }
 
@@ -162,20 +169,26 @@ export async function POST(req: NextRequest) {
       details: `HMAC-verified SMTP delivery from ${envelope.envelopeFrom} to ${input.envelopeTo} -> ${envelope.targetFolder}`,
     });
 
+    const durationMs = Date.now() - startedAt;
+
     return NextResponse.json({
       accepted: true,
       smtpCode: 250,
+      durationMs,
       hmacVerified: signatureVerified,
       hmacSignaturePrefix: hmacSignature.slice(0, 16),
+      rawMimePreview: rawMime.slice(0, 4000),
       envelope,
       deliveredMessageIds: deliveredIds,
     });
   } catch (err) {
+    const durationMs = Date.now() - startedAt;
     if (err instanceof MimeIngestionRejectedError) {
       return NextResponse.json(
         {
           accepted: false,
           smtpCode: err.smtpCode,
+          durationMs,
           error: err.message,
         },
         { status: 200 }

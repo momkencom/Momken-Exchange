@@ -22,24 +22,24 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 9.15.4
-
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
 
       - name: Install workspace dependencies
-        run: pnpm install --no-frozen-lockfile
+        run: npm install --no-audit --no-fund
 
-      - name: Build all workspace packages
-        run: pnpm exec turbo run build
+      - name: Lint web workspace
+        run: npm run lint
 
-      - name: Lint all workspace packages
-        run: pnpm exec turbo run lint
+      - name: Typecheck web workspace
+        run: npm run typecheck
 
-      - name: Typecheck all workspace packages
-        run: pnpm exec turbo run typecheck
+      - name: Run unit tests
+        run: npx tsx --test apps/mail-server/src/*.test.ts packages/mail-core/src/*.test.ts apps/web/lib/*.test.ts
+
+      - name: Build web workspace
+        run: npm run build
+

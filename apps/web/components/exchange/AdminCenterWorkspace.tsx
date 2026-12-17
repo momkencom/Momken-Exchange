@@ -1,15 +1,20 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
   Check,
+  Copy,
   Database,
+  Download,
   Globe,
   KeyRound,
   Layers,
   Lock,
   Mail,
   Plus,
+  Search,
+  Server,
   Shield,
   Users,
   X,
@@ -41,6 +46,7 @@ interface AdminCenterWorkspaceProps {
   domainBoundaries: NestDomainModuleSpec[];
   activeTab?: AdminTab;
   onTabChange?: (tab: AdminTab) => void;
+  onOpenTransport?: () => void;
   hideHeader?: boolean;
   onRefreshWorkspace: () => Promise<void>;
 }
@@ -59,6 +65,7 @@ export function AdminCenterWorkspace({
   domainBoundaries,
   activeTab,
   onTabChange,
+  onOpenTransport,
   hideHeader = false,
   onRefreshWorkspace,
 }: AdminCenterWorkspaceProps) {
@@ -76,6 +83,7 @@ export function AdminCenterWorkspace({
   const [domainName, setDomainName] = useState(domains[0]?.domainName ?? organization.primaryDomain);
   const [mailboxType, setMailboxType] = useState<'USER' | 'SHARED' | 'ROOM' | 'EQUIPMENT'>('SHARED');
   const [adminError, setAdminError] = useState<string | null>(null);
+  const [mailboxQuery, setMailboxQuery] = useState('');
 
   // Delegation & Aliases panel state
   const [managedMailboxId, setManagedMailboxId] = useState<string | null>(null);
@@ -95,9 +103,10 @@ export function AdminCenterWorkspace({
   const [groupError, setGroupError] = useState<string | null>(null);
   const [newMemberByGroup, setNewMemberByGroup] = useState<Record<string, string>>({});
 
-  // Domain registration state
+  // Domain registration & copy state
   const [newDomainInput, setNewDomainInput] = useState('');
   const [domainError, setDomainError] = useState<string | null>(null);
+  const [copiedDomainId, setCopiedDomainId] = useState<string | null>(null);
 
   // Tenant Policy draft state
   const [policyDraft, setPolicyDraft] = useState<{
@@ -107,11 +116,45 @@ export function AdminCenterWorkspace({
   }>({});
   const [policySavedNotice, setPolicySavedNotice] = useState(false);
 
-  // Transport rule state
+  // Transport rule & audit filter state
   const [ruleName, setRuleName] = useState('');
   const [ruleDirection, setRuleDirection] = useState<'INBOUND' | 'OUTBOUND' | 'ALL'>('INBOUND');
   const [ruleCondition, setRuleCondition] = useState('');
   const [ruleAction, setRuleAction] = useState('');
+  const [auditQuery, setAuditQuery] = useState('');
+
+  // Health probe status
+  const [webHealthOk, setWebHealthOk] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/health', { cache: 'no-store' })
+      .then((r) => {
+        if (active) setWebHealthOk(r.ok);
+      })
+      .catch(() => {
+        if (active) setWebHealthOk(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const filteredMailboxes = useMemo(() => {
+    const q = mailboxQuery.trim().toLowerCase();
+    if (!q) return mailboxes;
+    return mailboxes.filter((m) =>
+      `${m.displayName} ${m.primaryAddress} ${m.type}`.toLowerCase().includes(q)
+    );
+  }, [mailboxes, mailboxQuery]);
+
+  const filteredAuditLogs = useMemo(() => {
+    const q = auditQuery.trim().toLowerCase();
+    if (!q) return auditLogs;
+    return auditLogs.filter((l) =>
+      `${l.action} ${l.details} ${l.actorEmail} ${l.ipAddress}`.toLowerCase().includes(q)
+    );
+  }, [auditLogs, auditQuery]);
 
   const storagePercent = Math.min(
     100,
@@ -391,6 +434,43 @@ export function AdminCenterWorkspace({
     }
   };
 
+  const handleCopyDnsBundle = async (dom: DomainRecordSummary) => {
+    const bundle = [
+      `; DNS Authentication Records for ${dom.domainName}`,
+      `${dom.domainName}. IN MX 10 ${dom.mxTarget}.`,
+      `${dom.domainName}. IN TXT "${dom.spfRecord}"`,
+      `${dom.dkimSelector}._domainkey.${dom.domainName}. IN TXT "v=DKIM1; k=rsa; p=..."`,
+      `_dmarc.${dom.domainName}. IN TXT "${dom.dmarcPolicy}"`,
+    ].join('\n');
+    try {
+      await navigator.clipboard.writeText(bundle);
+      setCopiedDomainId(dom.id);
+      window.setTimeout(() => setCopiedDomainId(null), 1800);
+    } catch {
+      // Clipboard unavailable
+    }
+  };
+
+  const handleExportAuditCsv = () => {
+    const csvCell = (val: string) => `"${val.replaceAll('"', '""')}"`;
+    const header = ['CreatedAt', 'Action', 'ActorEmail', 'IPAddress', 'TargetType', 'TargetId', 'Details'].join(',');
+    const rows = filteredAuditLogs.map((l) =>
+      [l.createdAt, l.action, l.actorEmail, l.ipAddress, l.targetType, l.targetId, l.details]
+        .map(csvCell)
+        .join(',')
+    );
+    const csv = [header, ...rows].join('\r\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${organization.id}-audit-log.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="flex flex-col gap-5">
       {/* Admin Center Fluent Sub-Navigation */}
@@ -600,6 +680,48 @@ export function AdminCenterWorkspace({
                 ))}
               </div>
             </div>
+          <div className="border border-[#e0e0e0] dark:border-[#2e2e2e] rounded-xl lg:rounded-lg bg-white dark:bg-[#1f1f1f] p-4 md:p-5 shadow-2xs flex flex-col gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-[#242424] dark:text-white flex items-center gap-2">
+                <Server className="w-4 h-4 text-[#0f6cbd] dark:text-[#479ef5]" />
+                <span>{t.deploymentReadinessTitle}</span>
+              </h3>
+              <div className="flex items-center gap-3">
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#107c10] dark:text-emerald-400">
+                  <Activity className="w-3.5 h-3.5" />
+                  <span>{webHealthOk === false ? 'Degraded' : t.liveHealthStatusLabel}</span>
+                </span>
+                {onOpenTransport && (
+                  <button
+                    type="button"
+                    onClick={onOpenTransport}
+                    className="px-2.5 py-1 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] hover:bg-[#ebf3fc] dark:hover:bg-[#132b45] text-xs font-semibold text-[#0f6cbd] dark:text-[#62abf5]"
+                  >
+                    {t.adminTransport}
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+              <div className="p-3 rounded-lg bg-[#fafafa] dark:bg-[#141414] border border-[#e0e0e0] dark:border-[#2e2e2e]">
+                <p className="text-[#616161] dark:text-[#adadad]">{t.smtpInboundEndpointLabel}</p>
+                <p dir="ltr" className="font-mono font-semibold text-[#242424] dark:text-white mt-0.5">
+                  smtp://{organization.primaryDomain}:2525
+                </p>
+              </div>
+              <div className="p-3 rounded-lg bg-[#fafafa] dark:bg-[#141414] border border-[#e0e0e0] dark:border-[#2e2e2e]">
+                <p className="text-[#616161] dark:text-[#adadad]">{t.smtpSubmissionEndpointLabel}</p>
+                <p dir="ltr" className="font-mono font-semibold text-[#242424] dark:text-white mt-0.5">
+                  submission://{organization.primaryDomain}:2587
+                </p>
+              </div>
+              <div className="p-3 rounded-lg bg-[#fafafa] dark:bg-[#141414] border border-[#e0e0e0] dark:border-[#2e2e2e]">
+                <p className="text-[#616161] dark:text-[#adadad]">{t.healthEndpointLabel}</p>
+                <p dir="ltr" className="font-mono font-semibold text-[#242424] dark:text-white mt-0.5">
+                  GET /api/health · :8085/health
+                </p>
+              </div>
+            </div>
           </div>
         </div>
       )}
@@ -609,14 +731,29 @@ export function AdminCenterWorkspace({
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
             <div className="lg:col-span-8 flex flex-col gap-5">
               <div className="border border-[#e0e0e0] dark:border-[#2e2e2e] rounded-xl lg:rounded-lg bg-white dark:bg-[#1f1f1f] p-4 md:p-5 shadow-2xs">
-                <h3 className="text-sm font-semibold text-[#242424] dark:text-white mb-3 flex items-center gap-2">
-                  <Mail className="w-4 h-4 text-[#0f6cbd] dark:text-[#479ef5]" />
-                  <span>{t.orgMailboxesTitle}</span>
-                </h3>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
+                  <h3 className="text-sm font-semibold text-[#242424] dark:text-white flex items-center gap-2">
+                    <Mail className="w-4 h-4 text-[#0f6cbd] dark:text-[#479ef5]" />
+                    <span>{t.orgMailboxesTitle}</span>
+                  </h3>
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-[#616161] dark:text-[#adadad] absolute top-2.5 start-2.5 pointer-events-none" />
+                    <input
+                      type="search"
+                      value={mailboxQuery}
+                      onChange={(e) => setMailboxQuery(e.target.value)}
+                      placeholder={t.searchMailboxesPlaceholder}
+                      aria-label={t.searchMailboxesPlaceholder}
+                      className="w-full sm:w-56 min-h-[34px] ps-8 pe-2.5 py-1 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-xs"
+                    />
+                  </div>
+                </div>
 
                 {/* Mobile Card List */}
                 <div className="md:hidden divide-y divide-[#ededed] dark:divide-[#292929]">
-                  {mailboxes.map((m) => (
+                  {filteredMailboxes.map((m) => {
+                    const pct = Math.min(100, Math.round((m.usedMb / Math.max(1, m.quotaMb)) * 100));
+                    return (
                     <div key={m.id} className="py-3 flex flex-col gap-2.5">
                       <div className="min-w-0">
                         <p className="text-sm font-medium text-[#242424] dark:text-white truncate">
@@ -630,8 +767,14 @@ export function AdminCenterWorkspace({
                         </p>
                         <p className="text-xs tabular-nums text-[#616161] dark:text-[#adadad] mt-0.5">
                           {translateMailboxType(m.type)} · {(m.usedMb / 1024).toFixed(1)} {t.unitGb}{' '}
-                          / {(m.quotaMb / 1024).toFixed(0)} {t.unitGb}
+                          / {(m.quotaMb / 1024).toFixed(0)} {t.unitGb} ({pct}%)
                         </p>
+                        <div className="mt-1 h-1.5 w-full rounded-full bg-[#e6e6e6] dark:bg-[#2e2e2e] overflow-hidden">
+                          <div
+                            className="h-full bg-[#0f6cbd] dark:bg-[#479ef5]"
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
                       </div>
                       <div className="flex items-center gap-2">
                         <button
@@ -660,7 +803,7 @@ export function AdminCenterWorkspace({
                         </button>
                       </div>
                     </div>
-                  ))}
+                  );})}
                 </div>
 
                 {/* Desktop Table */}
@@ -675,7 +818,9 @@ export function AdminCenterWorkspace({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#ededed] dark:divide-[#292929]">
-                      {mailboxes.map((m) => (
+                      {filteredMailboxes.map((m) => {
+                        const pct = Math.min(100, Math.round((m.usedMb / Math.max(1, m.quotaMb)) * 100));
+                        return (
                         <tr key={m.id} className="hover:bg-[#f5f5f5] dark:hover:bg-[#262626]">
                           <td className="py-2.5 pe-3">
                             <p className="font-medium text-[#242424] dark:text-white">
@@ -689,9 +834,17 @@ export function AdminCenterWorkspace({
                             </p>
                           </td>
                           <td className="py-2.5 pe-3 text-xs">{translateMailboxType(m.type)}</td>
-                          <td className="py-2.5 pe-3 text-xs tabular-nums">
-                            {(m.usedMb / 1024).toFixed(1)} {t.unitGb} /{' '}
-                            {(m.quotaMb / 1024).toFixed(0)} {t.unitGb}
+                          <td className="py-2.5 pe-3 text-xs tabular-nums min-w-[150px]">
+                            <div>
+                              {(m.usedMb / 1024).toFixed(1)} {t.unitGb} /{' '}
+                              {(m.quotaMb / 1024).toFixed(0)} {t.unitGb} ({pct}%)
+                            </div>
+                            <div className="mt-1 h-1.5 w-28 rounded-full bg-[#e6e6e6] dark:bg-[#2e2e2e] overflow-hidden">
+                              <div
+                                className="h-full bg-[#0f6cbd] dark:bg-[#479ef5]"
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
                           </td>
                           <td className="py-2.5 text-end">
                             <div className="inline-flex items-center justify-end gap-1.5">
@@ -723,7 +876,7 @@ export function AdminCenterWorkspace({
                             </div>
                           </td>
                         </tr>
-                      ))}
+                      );})}
                     </tbody>
                   </table>
                 </div>
@@ -1240,6 +1393,19 @@ export function AdminCenterWorkspace({
                       <span>{t.rotateDkimBtn}</span>
                     </button>
 
+                    <button
+                      type="button"
+                      onClick={() => handleCopyDnsBundle(dom)}
+                      className="min-h-[36px] px-3 py-1 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2a2a] text-xs font-medium inline-flex items-center gap-1.5"
+                    >
+                      {copiedDomainId === dom.id ? (
+                        <Check className="w-3.5 h-3.5 text-[#107c10]" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5 text-[#0f6cbd] dark:text-[#479ef5]" />
+                      )}
+                      <span>{copiedDomainId === dom.id ? t.copiedLabel : t.copyDnsBtn}</span>
+                    </button>
+
                     <label className="inline-flex items-center gap-1.5 text-xs text-[#424242] dark:text-[#d6d6d6]">
                       <span>{t.dmarcPolicyLabel}:</span>
                       <select
@@ -1349,12 +1515,35 @@ export function AdminCenterWorkspace({
           </div>
 
           <div className="lg:col-span-6 border border-[#e0e0e0] dark:border-[#2e2e2e] rounded-xl lg:rounded-lg bg-white dark:bg-[#1f1f1f] p-4 md:p-5 flex flex-col gap-3 shadow-2xs">
-            <h3 className="text-sm font-semibold text-[#242424] dark:text-white flex items-center gap-2">
-              <Lock className="w-4 h-4 text-[#0f6cbd] dark:text-[#479ef5]" />
-              <span>{t.tenantAuditLogTitle}</span>
-            </h3>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-[#242424] dark:text-white flex items-center gap-2">
+                <Lock className="w-4 h-4 text-[#0f6cbd] dark:text-[#479ef5]" />
+                <span>{t.tenantAuditLogTitle}</span>
+              </h3>
+              <div className="flex items-center gap-2">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-[#616161] dark:text-[#adadad] absolute top-2.5 start-2.5 pointer-events-none" />
+                  <input
+                    type="search"
+                    value={auditQuery}
+                    onChange={(e) => setAuditQuery(e.target.value)}
+                    placeholder={t.searchAuditPlaceholder}
+                    aria-label={t.searchAuditPlaceholder}
+                    className="w-40 sm:w-44 min-h-[34px] ps-8 pe-2.5 py-1 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-xs"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={handleExportAuditCsv}
+                  className="min-h-[34px] px-2.5 py-1 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2a2a] text-xs font-medium inline-flex items-center gap-1.5 shrink-0"
+                >
+                  <Download className="w-3.5 h-3.5 text-[#0f6cbd] dark:text-[#479ef5]" />
+                  <span>{t.exportCsvBtn}</span>
+                </button>
+              </div>
+            </div>
             <div className="divide-y divide-[#ededed] dark:divide-[#292929] max-h-[420px] overflow-y-auto">
-              {auditLogs.map((log) => (
+              {filteredAuditLogs.map((log) => (
                 <div key={log.id} className="py-2.5 text-xs flex flex-col gap-0.5">
                   <div className="flex items-center justify-between gap-2">
                     <span dir="ltr" className="font-mono font-semibold text-[#242424] dark:text-white">

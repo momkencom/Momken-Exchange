@@ -21,10 +21,17 @@ export interface OutboundMailPayload {
   }>;
 }
 
+export interface OutboundDkimOptions {
+  domainName: string;
+  keySelector: string;
+  privateKey: string;
+}
+
 export interface OutboundRelayResult {
   messageId: string;
   accepted: string[];
   rejected: string[];
+  dkimSigned: boolean;
   rawMimePreview?: string;
 }
 
@@ -35,23 +42,49 @@ export class OutboundRelayService {
       port?: number;
       secure?: boolean;
       captureStreamOnly?: boolean;
+      dkim?: OutboundDkimOptions;
+      rejectUnauthorizedTls?: boolean;
     } = {}
   ) {}
 
-  public async sendMail(payload: OutboundMailPayload): Promise<OutboundRelayResult> {
-    const transporter = this.options.captureStreamOnly
+  private createTransporter() {
+    const dkimConfig =
+      this.options.dkim?.domainName &&
+      this.options.dkim?.keySelector &&
+      this.options.dkim?.privateKey
+        ? {
+            domainName: this.options.dkim.domainName,
+            keySelector: this.options.dkim.keySelector,
+            privateKey: this.options.dkim.privateKey,
+          }
+        : undefined;
+
+    return this.options.captureStreamOnly
       ? nodemailer.createTransport({
           streamTransport: true,
           newline: 'unix',
           buffer: true,
+          dkim: dkimConfig,
         })
       : nodemailer.createTransport({
           host: this.options.host ?? '127.0.0.1',
           port: this.options.port ?? 1025,
           secure: this.options.secure ?? false,
-          tls: { rejectUnauthorized: false },
+          dkim: dkimConfig,
+          tls: { rejectUnauthorized: this.options.rejectUnauthorizedTls ?? false },
         });
+  }
 
+  public async verifyConnection(): Promise<boolean> {
+    if (this.options.captureStreamOnly) {
+      return true;
+    }
+    const transporter = this.createTransporter();
+    return transporter.verify();
+  }
+
+  public async sendMail(payload: OutboundMailPayload): Promise<OutboundRelayResult> {
+    const transporter = this.createTransporter();
     const fromHeader = payload.fromName ? `"${payload.fromName}" <${payload.from}>` : payload.from;
 
     const info = await transporter.sendMail({
@@ -84,6 +117,7 @@ export class OutboundRelayService {
       messageId: info.messageId,
       accepted: (info.accepted ?? []).map(String),
       rejected: (info.rejected ?? []).map(String),
+      dkimSigned: Boolean(this.options.dkim?.privateKey),
       rawMimePreview: rawBuffer ? rawBuffer.toString('utf8') : undefined,
     };
   }

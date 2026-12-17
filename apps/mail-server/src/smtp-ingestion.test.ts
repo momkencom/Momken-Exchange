@@ -4,6 +4,11 @@ import nodemailer from 'nodemailer';
 import type { IngestedEmailEnvelope } from '../../../packages/types/src/index';
 import type { TenantDomainLookupEntry } from '../../../packages/mail-core/src/index';
 import { SmtpIngestionServer } from './smtp-ingestion.server';
+import {
+  SmtpSubmissionServer,
+  timingSafeCredentialEqual,
+} from './smtp-submission.server';
+import { OutboundRelayService } from './outbound-relay.service';
 import { verifyIngestionSignature } from './hmac-signer';
 
 const directory: TenantDomainLookupEntry[] = [
@@ -108,6 +113,10 @@ test('SmtpIngestionServer receives real SMTP MIME via Nodemailer, verifies HMAC,
       true
     );
 
+    const metrics = smtp.getMetrics();
+    assert.equal(metrics.acceptedMessages, 1);
+    assert.ok(smtp.getRecentTransactions().length >= 1);
+
     // 2. Reject unknown domain at SMTP RCPT TO boundary
     await assert.rejects(
       () =>
@@ -122,5 +131,117 @@ test('SmtpIngestionServer receives real SMTP MIME via Nodemailer, verifies HMAC,
     assert.ok(rejected.length >= 1);
   } finally {
     await smtp.stop();
+  }
+});
+
+test('SmtpIngestionServer enforces per-IP sliding window rate limits', async () => {
+  const smtp = new SmtpIngestionServer({
+    port: 0,
+    host: '127.0.0.1',
+    rateLimitMaxPerMinute: 1,
+    ingestSharedSecret: 'test-hmac-secret-rate-limit-validation-key',
+    getTenantDirectory: () => directory,
+    onEnvelopeIngested: () => undefined,
+  });
+
+  const { host, port } = await smtp.start();
+
+  try {
+    const client = nodemailer.createTransport({
+      host,
+      port,
+      secure: false,
+      tls: { rejectUnauthorized: false },
+    });
+
+    await client.sendMail({
+      from: 'sender@partner.com',
+      to: 'nadia.khoury@meridian-aero.com',
+      subject: 'First permitted message',
+      text: 'Within limit',
+    });
+
+    await assert.rejects(
+      () =>
+        client.sendMail({
+          from: 'sender@partner.com',
+          to: 'nadia.khoury@meridian-aero.com',
+          subject: 'Second message exceeds rate limit',
+          text: 'Blocked',
+        }),
+      /421|Too many SMTP transactions/i
+    );
+
+    assert.equal(smtp.getMetrics().rateLimitedAttempts, 1);
+  } finally {
+    await smtp.stop();
+  }
+});
+
+test('SmtpSubmissionServer authenticates users and relays aligned outbound messages', async () => {
+  const submitted: Array<{ authenticatedUser: string; from: string; to: string[] }> = [];
+  const relay = new OutboundRelayService({ captureStreamOnly: true });
+
+  const submission = new SmtpSubmissionServer({
+    port: 0,
+    host: '127.0.0.1',
+    relayService: relay,
+    verifyCredentials: (user, pass) =>
+      user === 'nadia.khoury@meridian-aero.com' &&
+      timingSafeCredentialEqual(pass, 'correct-submission-pass'),
+    onSubmitted: (info) => {
+      submitted.push(info);
+    },
+  });
+
+  const { host, port } = await submission.start();
+
+  try {
+    const badClient = nodemailer.createTransport({
+      host,
+      port,
+      secure: false,
+      auth: {
+        user: 'nadia.khoury@meridian-aero.com',
+        pass: 'wrong-pass',
+      },
+      tls: { rejectUnauthorized: false },
+    });
+
+    await assert.rejects(
+      () =>
+        badClient.sendMail({
+          from: 'nadia.khoury@meridian-aero.com',
+          to: 'external@example.org',
+          subject: 'Should fail auth',
+          text: 'Nope',
+        }),
+      /535|Authentication credentials invalid/i
+    );
+
+    const validClient = nodemailer.createTransport({
+      host,
+      port,
+      secure: false,
+      auth: {
+        user: 'nadia.khoury@meridian-aero.com',
+        pass: 'correct-submission-pass',
+      },
+      tls: { rejectUnauthorized: false },
+    });
+
+    await validClient.sendMail({
+      from: 'nadia.khoury@meridian-aero.com',
+      to: 'partner@orbital-avionics.com',
+      subject: 'Authenticated Submission Test',
+      text: 'Delivered through submission port.',
+    });
+
+    assert.equal(submitted.length, 1);
+    assert.equal(submitted[0].authenticatedUser, 'nadia.khoury@meridian-aero.com');
+    assert.equal(submission.getMetrics().submittedMessages, 1);
+    assert.equal(submission.getMetrics().authFailures, 1);
+  } finally {
+    await submission.stop();
   }
 });

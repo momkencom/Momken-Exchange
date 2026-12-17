@@ -386,6 +386,70 @@ export interface UiDictionary {
   dmarcNone: string;
   dmarcQuarantine: string;
   dmarcReject: string;
+
+  // UX Enhancements, Command Bar, Toasts, Inspection & Coolify/SMTP Console
+  toastMailSent: string;
+  toastDraftSaved: string;
+  toastScheduled: string;
+  toastDispatched: string;
+  toastFolderEmptied: string;
+  toastCopied: string;
+  toastQuickReplySent: string;
+  toastTaskCreated: string;
+  commandPaletteTitle: string;
+  commandPalettePlaceholder: string;
+  commandShortcutLabel: string;
+  emptyFolderBtn: string;
+  confirmEmptyFolderBtn: string;
+  sendNowBtn: string;
+  selectAllLabel: string;
+  clearFiltersBtn: string;
+  inspectHeadersBtn: string;
+  hideHeadersBtn: string;
+  messageIdLabel: string;
+  threadIdLabel: string;
+  directionLabel: string;
+  quickReplyPlaceholder: string;
+  sendQuickReplyBtn: string;
+  downloadAttachmentLabel: string;
+  viewFormattedBtn: string;
+  viewPlainTextBtn: string;
+  addFilesBtn: string;
+  attachmentsListLabel: string;
+  templatesLabel: string;
+  templateNone: string;
+  templateMaintenance: string;
+  templateSecurityNotice: string;
+  smtpModeStructured: string;
+  smtpModeRawMime: string;
+  smtpRemoteIpLabel: string;
+  smtpHeloHostLabel: string;
+  smtpRawMimeLabel: string;
+  smtpPresetRawMime: string;
+  smtpFilterAll: string;
+  smtpFilterDelivered: string;
+  smtpFilterQuarantined: string;
+  smtpFilterRejected: string;
+  smtpFilterQueued: string;
+  smtpSearchPlaceholder: string;
+  smtpShowRawMimeBtn: string;
+  smtpHideRawMimeBtn: string;
+  smtpDurationLabel: string;
+  copyDnsBtn: string;
+  copiedLabel: string;
+  exportCsvBtn: string;
+  searchMailboxesPlaceholder: string;
+  searchAuditPlaceholder: string;
+  taskSearchPlaceholder: string;
+  allStatusesOption: string;
+  statusNotStarted: string;
+  statusInProgress: string;
+  statusCompleted: string;
+  deploymentReadinessTitle: string;
+  smtpInboundEndpointLabel: string;
+  smtpSubmissionEndpointLabel: string;
+  healthEndpointLabel: string;
+  liveHealthStatusLabel: string;
 }
 
 export const UI_COPY: Record<Locale, UiDictionary> = {
@@ -761,6 +825,69 @@ export const UI_COPY: Record<Locale, UiDictionary> = {
     dmarcNone: 'p=none (Monitor)',
     dmarcQuarantine: 'p=quarantine',
     dmarcReject: 'p=reject',
+
+    toastMailSent: 'Message sent successfully',
+    toastDraftSaved: 'Draft saved',
+    toastScheduled: 'Message queued in Outbox',
+    toastDispatched: 'Scheduled message dispatched now',
+    toastFolderEmptied: 'Folder emptied',
+    toastCopied: 'Copied to clipboard',
+    toastQuickReplySent: 'Quick reply sent',
+    toastTaskCreated: 'Follow-up task created',
+    commandPaletteTitle: 'Quick Command Bar',
+    commandPalettePlaceholder: 'Jump to view, folder, or compose...',
+    commandShortcutLabel: 'Quick Nav',
+    emptyFolderBtn: 'Empty folder',
+    confirmEmptyFolderBtn: 'Confirm empty',
+    sendNowBtn: 'Send now',
+    selectAllLabel: 'Select all',
+    clearFiltersBtn: 'Reset',
+    inspectHeadersBtn: 'MIME & Auth Headers',
+    hideHeadersBtn: 'Hide Headers',
+    messageIdLabel: 'Message-ID',
+    threadIdLabel: 'Thread-ID',
+    directionLabel: 'Direction',
+    quickReplyPlaceholder: 'Write a quick reply to this thread...',
+    sendQuickReplyBtn: 'Send reply',
+    downloadAttachmentLabel: 'Download',
+    viewFormattedBtn: 'Formatted',
+    viewPlainTextBtn: 'Plain text',
+    addFilesBtn: 'Attach files',
+    attachmentsListLabel: 'Attachments',
+    templatesLabel: 'Template',
+    templateNone: 'Blank message',
+    templateMaintenance: 'SMTP Maintenance Window',
+    templateSecurityNotice: 'DMARC & TLS Security Advisory',
+    smtpModeStructured: 'Structured Envelope',
+    smtpModeRawMime: 'Raw RFC 5322 MIME',
+    smtpRemoteIpLabel: 'Client Remote IP',
+    smtpHeloHostLabel: 'HELO / EHLO Host',
+    smtpRawMimeLabel: 'Raw RFC 5322 MIME Stream',
+    smtpPresetRawMime: 'Raw RFC 5322 Sample',
+    smtpFilterAll: 'All',
+    smtpFilterDelivered: 'Delivered',
+    smtpFilterQuarantined: 'Quarantined',
+    smtpFilterRejected: 'Rejected',
+    smtpFilterQueued: 'Queued',
+    smtpSearchPlaceholder: 'Filter by sender, recipient, or diagnostic...',
+    smtpShowRawMimeBtn: 'View Raw MIME',
+    smtpHideRawMimeBtn: 'Hide Raw MIME',
+    smtpDurationLabel: 'Processed in',
+    copyDnsBtn: 'Copy DNS Bundle',
+    copiedLabel: 'Copied',
+    exportCsvBtn: 'Export CSV',
+    searchMailboxesPlaceholder: 'Search mailboxes or addresses...',
+    searchAuditPlaceholder: 'Filter audit log...',
+    taskSearchPlaceholder: 'Search tasks...',
+    allStatusesOption: 'All statuses',
+    statusNotStarted: 'Not started',
+    statusInProgress: 'In progress',
+    statusCompleted: 'Completed',
+    deploymentReadinessTitle: 'Transport & Container Health',
+    smtpInboundEndpointLabel: 'Inbound SMTP Ingestion',
+    smtpSubmissionEndpointLabel: 'Authenticated Submission (STARTTLS)',
+    healthEndpointLabel: 'Readiness & Health Probe',
+    liveHealthStatusLabel: 'Healthy',
   },
   ar: {
     brand: 'فانغارد إكستشينج',
@@ -1134,5 +1261,68 @@ export const UI_COPY: Record<Locale, UiDictionary> = {
     dmarcNone: 'p=none (مراقبة)',
     dmarcQuarantine: 'p=quarantine (حجر)',
     dmarcReject: 'p=reject (رفض)',
+
+    toastMailSent: 'تم إرسال الرسالة بنجاح',
+    toastDraftSaved: 'تم حفظ المسودة',
+    toastScheduled: 'تمت جدولة الرسالة في الصادر',
+    toastDispatched: 'تم إرسال الرسالة المجدولة فوراً',
+    toastFolderEmptied: 'تم تفريغ المجلد',
+    toastCopied: 'تم النسخ إلى الحافظة',
+    toastQuickReplySent: 'تم إرسال الرد السريع',
+    toastTaskCreated: 'تم إنشاء مهمة متابعة',
+    commandPaletteTitle: 'لوحة الأوامر السريعة',
+    commandPalettePlaceholder: 'انتقل إلى قسم أو مجلد أو أنشئ رسالة...',
+    commandShortcutLabel: 'انتقال سريع',
+    emptyFolderBtn: 'تفريغ المجلد',
+    confirmEmptyFolderBtn: 'تأكيد التفريغ',
+    sendNowBtn: 'إرسال الآن',
+    selectAllLabel: 'تحديد الكل',
+    clearFiltersBtn: 'إعادة ضبط',
+    inspectHeadersBtn: 'ترويسات MIME والمصادقة',
+    hideHeadersBtn: 'إخفاء الترويسات',
+    messageIdLabel: 'معرف الرسالة',
+    threadIdLabel: 'معرف المحادثة',
+    directionLabel: 'الاتجاه',
+    quickReplyPlaceholder: 'اكتب رداً سريعاً على هذه المحادثة...',
+    sendQuickReplyBtn: 'إرسال الرد',
+    downloadAttachmentLabel: 'تنزيل',
+    viewFormattedBtn: 'تنسيق HTML',
+    viewPlainTextBtn: 'نص عادي',
+    addFilesBtn: 'إرفاق ملفات',
+    attachmentsListLabel: 'المرفقات',
+    templatesLabel: 'قالب جاهز',
+    templateNone: 'رسالة فارغة',
+    templateMaintenance: 'إشعار نافذة صيانة SMTP',
+    templateSecurityNotice: 'تعميم أمان DMARC و TLS',
+    smtpModeStructured: 'مغلف مهيكل',
+    smtpModeRawMime: 'نص RFC 5322 MIME خام',
+    smtpRemoteIpLabel: 'عنوان IP للعميل',
+    smtpHeloHostLabel: 'مضيف HELO / EHLO',
+    smtpRawMimeLabel: 'تدفق RFC 5322 MIME الخام',
+    smtpPresetRawMime: 'عينة RFC 5322 خام',
+    smtpFilterAll: 'الكل',
+    smtpFilterDelivered: 'تم التسليم',
+    smtpFilterQuarantined: 'محجور',
+    smtpFilterRejected: 'مرفوض',
+    smtpFilterQueued: 'في الانتظار',
+    smtpSearchPlaceholder: 'تصفية حسب المرسل أو المستلم أو التشخيص...',
+    smtpShowRawMimeBtn: 'عرض MIME الخام',
+    smtpHideRawMimeBtn: 'إخفاء MIME الخام',
+    smtpDurationLabel: 'زمن المعالجة',
+    copyDnsBtn: 'نسخ سجلات DNS',
+    copiedLabel: 'تم النسخ',
+    exportCsvBtn: 'تصدير CSV',
+    searchMailboxesPlaceholder: 'ابحث في الصناديق أو العناوين...',
+    searchAuditPlaceholder: 'تصفية سجل التدقيق...',
+    taskSearchPlaceholder: 'ابحث في المهام...',
+    allStatusesOption: 'كل الحالات',
+    statusNotStarted: 'لم تبدأ',
+    statusInProgress: 'قيد التنفيذ',
+    statusCompleted: 'مكتملة',
+    deploymentReadinessTitle: 'جاهزية النقل والحاويات',
+    smtpInboundEndpointLabel: 'استقبال SMTP الوارد',
+    smtpSubmissionEndpointLabel: 'الإرسال الموثّق (STARTTLS)',
+    healthEndpointLabel: 'فحص الجاهزية والصحة',
+    liveHealthStatusLabel: 'نشط',
   },
 };
