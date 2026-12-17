@@ -64,3 +64,20 @@ For demo seeding, set `DEMO_SEED_PASSWORD` to a unique password with at least 12
 ### API response notes
 
 The refresh token is deliberately omitted from JSON responses for browser clients; it is delivered as an HttpOnly cookie. Store access tokens only in memory where possible. The API does not currently expose password-reset, registration, or native-client refresh-token transport endpoints.
+
+
+## Mailbox API foundation
+
+All mailbox routes require a valid bearer access token. The tenant identifier is taken from the authenticated principal, never from request-body input.
+
+| Method | Route | Purpose |
+|---|---|---|
+| GET | `/mailboxes` | List mailboxes owned by the user or explicitly delegated to them |
+| GET | `/mailboxes/:mailboxId/folders` | List folders after mailbox access validation |
+| GET | `/mailboxes/:mailboxId/messages` | List messages, optionally filtered by `folderId`; page size is limited to 100 |
+| POST | `/mailboxes/:mailboxId/messages/drafts` | Create a draft in the mailbox Drafts folder |
+| PATCH | `/mailboxes/:mailboxId/messages/:messageId` | Update read state and the current user's flag |
+
+Mailbox reads require ownership or an explicit mailbox permission in the same organization. Draft creation additionally requires ownership or a write-capable permission (`FULL_ACCESS`, `SEND_AS`, or `SEND_ON_BEHALF`); `READ_ONLY` delegates cannot create drafts. Message flags are stored per user. Attachment object keys are not exposed by message-list responses.
+
+This phase establishes persisted mailbox, folder, message, draft, read-state, and flag operations. SMTP submission, attachment upload/download, message move/delete, search, and full-text indexing remain separate implementation phases.
