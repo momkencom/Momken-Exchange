@@ -38,7 +38,7 @@ jobs:
         run: npm run typecheck
 
       - name: Run unit tests
-        run: npx tsx --test apps/mail-server/src/*.test.ts packages/mail-core/src/*.test.ts apps/web/lib/*.test.ts
+        run: npx tsx --test apps/mail-server/src/*.test.ts apps/mcp-server/src/*.test.ts packages/mail-core/src/*.test.ts apps/web/lib/*.test.ts
 
       - name: Build web workspace
         run: npm run build

@@ -38,7 +38,7 @@ jobs:
           npm run typecheck
 
       - name: Run unit tests
-        run: npx tsx --test apps/mail-server/src/*.test.ts packages/mail-core/src/*.test.ts apps/web/lib/*.test.ts
+        run: npx tsx --test apps/mail-server/src/*.test.ts apps/mcp-server/src/*.test.ts packages/mail-core/src/*.test.ts apps/web/lib/*.test.ts
 
       - name: Build Next.js production bundle
         run: npm run build
@@ -56,8 +56,8 @@ jobs:
       - name: Validate Coolify Docker Compose configuration
         run: docker compose config -q
 
-      - name: Build production container images (web, mail-server, worker)
-        run: docker compose build web mail-server worker
+      - name: Build production container images (web, mail-server, worker, mcp-server)
+        run: docker compose build web mail-server worker mcp-server
 
   deploy-coolify:
     needs: [validate-and-test, docker-compose-verify]

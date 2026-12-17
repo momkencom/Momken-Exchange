@@ -11,6 +11,7 @@ import {
   Layers,
   Mail,
   Moon,
+  Plug,
   Server,
   Shield,
   SlidersHorizontal,
@@ -28,8 +29,9 @@ import {
 } from '@/lib/i18n';
 import { AdminCenterWorkspace, type AdminTab } from '@/components/exchange/AdminCenterWorkspace';
 import { SmtpTransportConsole } from '@/components/exchange/SmtpTransportConsole';
+import { McpOAuthConsole } from '@/components/exchange/McpOAuthConsole';
 
-type AdminPortalSection = AdminTab | 'TRANSPORT';
+type AdminPortalSection = AdminTab | 'TRANSPORT' | 'MCP';
 
 interface TenantOption {
   id: string;
@@ -153,6 +155,7 @@ export function AdminPortalShell({
     { key: 'DOMAINS', label: t.adminDomains, shortLabel: t.adminShortDomains, icon: Globe },
     { key: 'RULES_AUDIT', label: t.adminRulesAudit, shortLabel: t.adminShortRules, icon: Shield },
     { key: 'TRANSPORT', label: t.adminTransport, shortLabel: t.adminShortTransport, icon: Server },
+    { key: 'MCP', label: t.adminMcp, shortLabel: t.adminShortMcp, icon: Plug },
     { key: 'ARCHITECTURE', label: t.adminArchitecture, shortLabel: t.adminShortArchitecture, icon: Layers },
   ];
 
@@ -169,8 +172,8 @@ export function AdminPortalShell({
           </span>
         </div>
 
-        <nav aria-label={t.adminBrand} className="hidden lg:flex items-center gap-6">
-          {navItems.slice(0, 5).map((item) => {
+        <nav aria-label={t.adminBrand} className="hidden lg:flex items-center gap-5">
+          {navItems.slice(0, 6).map((item) => {
             const active = section === item.key;
             return (
               <button
@@ -388,6 +391,17 @@ export function AdminPortalShell({
                   deliveries={dataset.deliveries}
                   onRefreshWorkspace={() => refreshWorkspace(activeOrgId)}
                 />
+              ) : section === 'MCP' ? (
+                <McpOAuthConsole
+                  locale={locale}
+                  organizationId={activeOrgId}
+                  defaultActorEmail={
+                    dataset.mailboxes.find((m) => m.type === 'USER')?.primaryAddress ??
+                    dataset.mailboxes[0]?.primaryAddress ??
+                    'nadia.khoury@meridian-aero.com'
+                  }
+                  onRefreshWorkspace={() => refreshWorkspace(activeOrgId)}
+                />
               ) : (
                 <AdminCenterWorkspace
                   locale={locale}
@@ -411,10 +425,10 @@ export function AdminPortalShell({
         </main>
       </div>
 
-      {/* Mobile Bottom Navigation for Admin Portal (6 Admin Sections) */}
+      {/* Mobile Bottom Navigation for Admin Portal (7 Admin Sections) */}
       <nav
         aria-label={t.adminBrand}
-        className="lg:hidden fixed bottom-0 inset-x-0 z-40 h-[60px] bg-white/95 dark:bg-[#1f1f1f]/95 backdrop-blur-md border-t border-[#e0e0e0] dark:border-[#2e2e2e] grid grid-cols-6 items-center px-1"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-40 h-[60px] bg-white/95 dark:bg-[#1f1f1f]/95 backdrop-blur-md border-t border-[#e0e0e0] dark:border-[#2e2e2e] grid grid-cols-7 items-center px-1"
       >
         {navItems.map((item) => {
           const Icon = item.icon;

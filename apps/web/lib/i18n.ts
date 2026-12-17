@@ -450,6 +450,52 @@ export interface UiDictionary {
   smtpSubmissionEndpointLabel: string;
   healthEndpointLabel: string;
   liveHealthStatusLabel: string;
+
+  // MCP Server & OAuth 2.0 Console + Consent
+  adminMcp: string;
+  adminShortMcp: string;
+  mcpTitle: string;
+  mcpSubtitle: string;
+  mcpDiscoveryHeading: string;
+  mcpEndpointLabel: string;
+  mcpResourceMetaLabel: string;
+  mcpAuthMetaLabel: string;
+  mcpRegisterEndpointLabel: string;
+  mcpClientsHeading: string;
+  mcpRegisterClientHeading: string;
+  mcpClientNameLabel: string;
+  mcpRedirectUriLabel: string;
+  mcpAuthMethodLabel: string;
+  mcpAuthPublicPkce: string;
+  mcpAuthConfidential: string;
+  mcpRegisterBtn: string;
+  mcpClientRegisteredNotice: string;
+  mcpClientSecretOneTimeNotice: string;
+  mcpPlaygroundHeading: string;
+  mcpPlaygroundSubtitle: string;
+  mcpRunPkceBtn: string;
+  mcpRefreshTokenBtn: string;
+  mcpRevokeTokenBtn: string;
+  mcpActiveTokenBadge: string;
+  mcpNoActiveToken: string;
+  mcpSelectToolLabel: string;
+  mcpToolArgsLabel: string;
+  mcpExecuteToolBtn: string;
+  mcpExecutingBtn: string;
+  mcpToolResultLabel: string;
+  mcpClientConfigHeading: string;
+  mcpScopesHeading: string;
+  oauthConsentTitle: string;
+  oauthConsentSubtitle: string;
+  oauthConsentAppLabel: string;
+  oauthConsentRedirectLabel: string;
+  oauthConsentIdentityLabel: string;
+  oauthConsentScopesLabel: string;
+  oauthConsentAuthorizeBtn: string;
+  oauthConsentDenyBtn: string;
+  oauthConsentInvalidTitle: string;
+  oauthConsentInvalidHint: string;
+  oauthConsentBackToAdmin: string;
 }
 
 export const UI_COPY: Record<Locale, UiDictionary> = {
@@ -888,6 +934,55 @@ export const UI_COPY: Record<Locale, UiDictionary> = {
     smtpSubmissionEndpointLabel: 'Authenticated Submission (STARTTLS)',
     healthEndpointLabel: 'Readiness & Health Probe',
     liveHealthStatusLabel: 'Healthy',
+
+    adminMcp: 'MCP & OAuth2',
+    adminShortMcp: 'MCP',
+    mcpTitle: 'Model Context Protocol (MCP) Server & OAuth 2.0',
+    mcpSubtitle:
+      'Streamable HTTP JSON-RPC 2.0 transport secured by OAuth 2.1 Authorization Code + PKCE (S256), RFC 9728 discovery, and tenant-scoped JWT verification.',
+    mcpDiscoveryHeading: 'Discovery & Transport Endpoints',
+    mcpEndpointLabel: 'Streamable HTTP MCP Endpoint',
+    mcpResourceMetaLabel: 'Protected Resource Metadata (RFC 9728)',
+    mcpAuthMetaLabel: 'Authorization Server Metadata (RFC 8414)',
+    mcpRegisterEndpointLabel: 'Dynamic Client Registration (RFC 7591)',
+    mcpClientsHeading: 'Registered OAuth 2.0 Clients',
+    mcpRegisterClientHeading: 'Dynamic Client Registration',
+    mcpClientNameLabel: 'Client Application Name',
+    mcpRedirectUriLabel: 'Redirect URI (HTTPS or localhost)',
+    mcpAuthMethodLabel: 'Token Auth Method',
+    mcpAuthPublicPkce: 'Public Client + PKCE (none)',
+    mcpAuthConfidential: 'Confidential Client (client_secret_post)',
+    mcpRegisterBtn: 'Register OAuth Client',
+    mcpClientRegisteredNotice: 'OAuth 2.0 client registered',
+    mcpClientSecretOneTimeNotice: 'Copy client_secret now — it is displayed once and never stored in browser storage:',
+    mcpPlaygroundHeading: 'Interactive PKCE Flow & MCP Tool Runner',
+    mcpPlaygroundSubtitle:
+      'Runs S256 PKCE authorization in-memory (tokens never saved to localStorage) and executes tenant-isolated MCP JSON-RPC calls.',
+    mcpRunPkceBtn: 'Authorize via PKCE (S256)',
+    mcpRefreshTokenBtn: 'Rotate Refresh Token',
+    mcpRevokeTokenBtn: 'Revoke Token',
+    mcpActiveTokenBadge: 'Bearer Active',
+    mcpNoActiveToken: 'Authorize a PKCE session above to inspect live tokens or invoke MCP tools.',
+    mcpSelectToolLabel: 'MCP Method / Tool',
+    mcpToolArgsLabel: 'Arguments (JSON)',
+    mcpExecuteToolBtn: 'Execute MCP Request',
+    mcpExecutingBtn: 'Calling /api/mcp...',
+    mcpToolResultLabel: 'JSON-RPC 2.0 Response',
+    mcpClientConfigHeading: 'Desktop & IDE MCP Client Config',
+    mcpScopesHeading: 'Supported OAuth2 Scopes',
+    oauthConsentTitle: 'Authorize MCP Client Access',
+    oauthConsentSubtitle:
+      'Review the permissions requested for your tenant messaging workspace before issuing an authorization code.',
+    oauthConsentAppLabel: 'Requesting Application',
+    oauthConsentRedirectLabel: 'Callback Redirect URI',
+    oauthConsentIdentityLabel: 'Authorize Tenant Mailbox Identity',
+    oauthConsentScopesLabel: 'Requested OAuth 2.0 Scopes',
+    oauthConsentAuthorizeBtn: 'Approve & Issue Code',
+    oauthConsentDenyBtn: 'Deny Access',
+    oauthConsentInvalidTitle: 'Incomplete OAuth 2.0 Authorization Request',
+    oauthConsentInvalidHint:
+      'Start an authorization flow from an MCP client or the Admin MCP & OAuth2 console with client_id, redirect_uri, and S256 code_challenge.',
+    oauthConsentBackToAdmin: 'Open MCP & OAuth2 Console',
   },
   ar: {
     brand: 'فانغارد إكستشينج',
@@ -1324,5 +1419,54 @@ export const UI_COPY: Record<Locale, UiDictionary> = {
     smtpSubmissionEndpointLabel: 'الإرسال الموثّق (STARTTLS)',
     healthEndpointLabel: 'فحص الجاهزية والصحة',
     liveHealthStatusLabel: 'نشط',
+
+    adminMcp: 'MCP و OAuth2',
+    adminShortMcp: 'MCP',
+    mcpTitle: 'خادم بروتوكول سياق النموذج (MCP) ومصادقة OAuth 2.0',
+    mcpSubtitle:
+      'نقل Streamable HTTP JSON-RPC 2.0 مؤمّن بتدفق OAuth 2.1 Authorization Code + PKCE (S256) واكتشاف RFC 9728 وتحقق JWT المعزول لكل مؤسسة.',
+    mcpDiscoveryHeading: 'نقاط الاكتشاف والنقل',
+    mcpEndpointLabel: 'نقطة نهاية Streamable HTTP MCP',
+    mcpResourceMetaLabel: 'بيانات المورد المحمي (RFC 9728)',
+    mcpAuthMetaLabel: 'بيانات خادم التفويض (RFC 8414)',
+    mcpRegisterEndpointLabel: 'تسجيل العملاء الديناميكي (RFC 7591)',
+    mcpClientsHeading: 'عملاء OAuth 2.0 المسجلون',
+    mcpRegisterClientHeading: 'تسجيل عميل OAuth ديناميكي',
+    mcpClientNameLabel: 'اسم تطبيق العميل',
+    mcpRedirectUriLabel: 'رابط إعادة التوجيه (HTTPS أو localhost)',
+    mcpAuthMethodLabel: 'طريقة مصادقة الرمز',
+    mcpAuthPublicPkce: 'عميل عام + PKCE (بدون سر)',
+    mcpAuthConfidential: 'عميل سري (client_secret_post)',
+    mcpRegisterBtn: 'تسجيل عميل OAuth',
+    mcpClientRegisteredNotice: 'تم تسجيل عميل OAuth 2.0',
+    mcpClientSecretOneTimeNotice: 'انسخ client_secret الآن — يظهر مرة واحدة فقط ولا يُحفظ في المتصفح:',
+    mcpPlaygroundHeading: 'مختبر تدفق PKCE وتشغيل أدوات MCP',
+    mcpPlaygroundSubtitle:
+      'ينفذ تفويض PKCE S256 في الذاكرة المؤقتة (لا تُخزّن الرموز في localStorage) ويشغّل طلبات MCP JSON-RPC المعزولة للمؤسسة.',
+    mcpRunPkceBtn: 'تفويض عبر PKCE (S256)',
+    mcpRefreshTokenBtn: 'تدوير رمز التحديث',
+    mcpRevokeTokenBtn: 'إبطال الرمز',
+    mcpActiveTokenBadge: 'Bearer نشط',
+    mcpNoActiveToken: 'نفّذ جلسة PKCE أعلاه لعرض الرمز النشط أو استدعاء أدوات MCP.',
+    mcpSelectToolLabel: 'أداة / إجراء MCP',
+    mcpToolArgsLabel: 'المعاملات (JSON)',
+    mcpExecuteToolBtn: 'تنفيذ طلب MCP',
+    mcpExecutingBtn: 'جارٍ الاتصال بـ /api/mcp...',
+    mcpToolResultLabel: 'استجابة JSON-RPC 2.0',
+    mcpClientConfigHeading: 'إعدادات عميل MCP لسطح المكتب و IDE',
+    mcpScopesHeading: 'نطاقات OAuth2 المدعومة',
+    oauthConsentTitle: 'تفويض وصول عميل MCP',
+    oauthConsentSubtitle:
+      'راجع الصلاحيات المطلوبة لمساحة عمل المراسلة المؤسسية قبل إصدار رمز التفويض.',
+    oauthConsentAppLabel: 'التطبيق الطالب',
+    oauthConsentRedirectLabel: 'عنوان إعادة التوجيه',
+    oauthConsentIdentityLabel: 'هوية الصندوق والمؤسسة المفوضة',
+    oauthConsentScopesLabel: 'نطاقات OAuth 2.0 المطلوبة',
+    oauthConsentAuthorizeBtn: 'موافقة وإصدار الرمز',
+    oauthConsentDenyBtn: 'رفض الوصول',
+    oauthConsentInvalidTitle: 'طلب تفويض OAuth 2.0 غير مكتمل',
+    oauthConsentInvalidHint:
+      'ابدأ تدفق التفويض من عميل MCP أو من لوحة MCP و OAuth2 في الإدارة مع client_id و redirect_uri و S256 code_challenge.',
+    oauthConsentBackToAdmin: 'فتح لوحة MCP و OAuth2',
   },
 };

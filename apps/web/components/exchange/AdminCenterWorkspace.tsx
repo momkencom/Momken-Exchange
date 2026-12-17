@@ -680,6 +680,8 @@ export function AdminCenterWorkspace({
                 ))}
               </div>
             </div>
+          </div>
+
           <div className="border border-[#e0e0e0] dark:border-[#2e2e2e] rounded-xl lg:rounded-lg bg-white dark:bg-[#1f1f1f] p-4 md:p-5 shadow-2xs flex flex-col gap-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-[#242424] dark:text-white flex items-center gap-2">

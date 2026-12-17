@@ -1,0 +1,145 @@
+import { NextRequest, NextResponse } from 'next/server';
+import {
+  MCP_PROTOCOL_VERSION,
+  handleMcpJsonRpc,
+  verifyMcpBearerToken,
+  type JsonRpcRequest,
+} from '@/apps/mcp-server/src/index';
+import {
+  buildWwwAuthenticateHeader,
+  createExchangeStoreMcpAdapter,
+  resolveMcpIssuerOrigin,
+} from '@/lib/mcp-adapter';
+
+export const dynamic = 'force-dynamic';
+
+export async function GET(req: NextRequest) {
+  const origin = resolveMcpIssuerOrigin(req);
+  const verified = verifyMcpBearerToken(req.headers.get('authorization'));
+
+  if (!verified.ok) {
+    return NextResponse.json(
+      {
+        error: 'invalid_token',
+        error_description: verified.error,
+      },
+      {
+        status: 401,
+        headers: {
+          'WWW-Authenticate': buildWwwAuthenticateHeader({
+            origin,
+            error: 'invalid_token',
+            errorDescription: verified.error,
+            scope: 'mcp:tools mcp:mail.read',
+          }),
+        },
+      }
+    );
+  }
+
+  const accept = req.headers.get('accept') ?? '';
+  if (accept.includes('text/event-stream')) {
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream({
+      start(controller) {
+        const endpointEvent = `event: endpoint\ndata: ${JSON.stringify({
+          endpoint: `${origin}/api/mcp`,
+          protocolVersion: MCP_PROTOCOL_VERSION,
+          tenant: verified.token.org,
+        })}\n\n`;
+        controller.enqueue(encoder.encode(endpointEvent));
+        controller.close();
+      },
+    });
+    return new NextResponse(stream, {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+      },
+    });
+  }
+
+  return NextResponse.json({
+    protocolVersion: MCP_PROTOCOL_VERSION,
+    transport: 'streamable-http',
+    authenticated: true,
+    organizationId: verified.token.org,
+    subject: verified.token.sub,
+    clientId: verified.token.clientId,
+    scopes: verified.token.scopes,
+  });
+}
+
+export async function POST(req: NextRequest) {
+  const origin = resolveMcpIssuerOrigin(req);
+  const verified = verifyMcpBearerToken(req.headers.get('authorization'));
+
+  if (!verified.ok) {
+    return NextResponse.json(
+      {
+        jsonrpc: '2.0',
+        id: null,
+        error: {
+          code: -32001,
+          message: verified.error,
+        },
+      },
+      {
+        status: 401,
+        headers: {
+          'WWW-Authenticate': buildWwwAuthenticateHeader({
+            origin,
+            error: 'invalid_token',
+            errorDescription: verified.error,
+            scope: 'mcp:tools mcp:mail.read',
+          }),
+        },
+      }
+    );
+  }
+
+  try {
+    const rpcBody = (await req.json()) as JsonRpcRequest;
+    const adapter = createExchangeStoreMcpAdapter();
+    const result = await handleMcpJsonRpc({
+      request: rpcBody,
+      token: verified.token,
+      adapter,
+    });
+
+    if (result.httpStatus === 202 || !result.body) {
+      return new NextResponse(null, { status: 202 });
+    }
+
+    const headers: Record<string, string> = {
+      'Cache-Control': 'no-store',
+    };
+
+    if (result.httpStatus === 403 && result.insufficientScope) {
+      headers['WWW-Authenticate'] = buildWwwAuthenticateHeader({
+        origin,
+        error: 'insufficient_scope',
+        errorDescription: `Requires scope ${result.insufficientScope}`,
+        scope: result.insufficientScope,
+      });
+    }
+
+    return NextResponse.json(result.body, {
+      status: result.httpStatus,
+      headers,
+    });
+  } catch (err) {
+    return NextResponse.json(
+      {
+        jsonrpc: '2.0',
+        id: null,
+        error: {
+          code: -32700,
+          message: err instanceof Error ? err.message : 'Parse error',
+        },
+      },
+      { status: 400 }
+    );
+  }
+}

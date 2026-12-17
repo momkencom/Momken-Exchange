@@ -1,0 +1,21 @@
+{
+  "name": "@vanguard/mcp-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Vanguard Exchange Model Context Protocol (MCP) Server with OAuth 2.0 / PKCE",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "start": "tsx src/index.ts",
+    "test": "tsx --test src/*.test.ts"
+  },
+  "dependencies": {
+    "@vanguard/types": "*",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "^4.19.3"
+  }
+}
