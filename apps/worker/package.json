@@ -7,8 +7,8 @@
     "start": "tsx src/index.ts"
   },
   "dependencies": {
-    "@vanguard/mail-core": "workspace:*",
-    "@vanguard/types": "workspace:*",
+    "@vanguard/mail-core": "*",
+    "@vanguard/types": "*",
     "bullmq": "^5.40.0",
     "ioredis": "^5.6.0"
   }

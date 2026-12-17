@@ -16,11 +16,11 @@ import type {
   RbacAssignmentView,
   TaskView,
   TransportRuleView,
-} from '../packages/types/src/index';
+} from '@/packages/types/src/index';
 import type {
   TenantDomainLookupEntry,
   TransportRuleDescriptor,
-} from '../packages/mail-core/src/index';
+} from '@/packages/mail-core/src/index';
 
 export interface ExchangeTenantDataset {
   organization: OrganizationSummary;

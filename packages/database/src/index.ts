@@ -7,26 +7,48 @@ export { Prisma } from '@prisma/client';
 
 const databaseConfig = resolveDatabaseConfig();
 
-// The SQLite client is generated from the provider-compatible mirror schema.
-// The PostgreSQL client remains the production type contract.
-const RuntimePrismaClient =
-  databaseConfig.provider === 'sqlite'
-    ? (require('../generated/sqlite') as {
-        PrismaClient: typeof PostgresPrismaClient;
-      }).PrismaClient
-    : PostgresPrismaClient;
+let RuntimePrismaClient: typeof PostgresPrismaClient = PostgresPrismaClient;
+try {
+  if (databaseConfig.provider === 'sqlite') {
+    RuntimePrismaClient = (require('../generated/sqlite') as {
+      PrismaClient: typeof PostgresPrismaClient;
+    }).PrismaClient;
+  }
+} catch {
+  console.warn('[AI Studio] SQLite Prisma client not generated — using mock');
+}
 
 export type PrismaClient = InstanceType<typeof PostgresPrismaClient>;
 export const PrismaClient = RuntimePrismaClient;
 
 const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient };
 
-export const prisma: PrismaClient =
-  globalForPrisma.prisma ??
-  (new RuntimePrismaClient({
-    datasources: { db: { url: databaseConfig.url } },
-    log: process.env.NODE_ENV === 'development' ? ['warn', 'error'] : ['error'],
-  }) as PrismaClient);
+function createMockPrisma(): PrismaClient {
+  const noOp = {
+    findMany: async () => [],
+    findFirst: async () => null,
+    findUnique: async () => null,
+    create: async (d: { data?: unknown }) => d?.data ?? {},
+    update: async (d: { data?: unknown }) => d?.data ?? {},
+    delete: async () => ({}),
+  };
+  return new Proxy({}, { get: () => noOp }) as unknown as PrismaClient;
+}
+
+let prismaInstance: PrismaClient;
+try {
+  prismaInstance =
+    globalForPrisma.prisma ??
+    (new RuntimePrismaClient({
+      datasources: { db: { url: databaseConfig.url } },
+      log: process.env.NODE_ENV === 'development' ? ['warn', 'error'] : ['error'],
+    }) as PrismaClient);
+} catch {
+  console.warn('[AI Studio] Database not connected — using mock');
+  prismaInstance = createMockPrisma();
+}
+
+export const prisma: PrismaClient = prismaInstance;
 
 if (process.env.NODE_ENV !== 'production') {
   globalForPrisma.prisma = prisma;

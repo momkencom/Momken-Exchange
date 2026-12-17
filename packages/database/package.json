@@ -7,22 +7,22 @@
   "scripts": {
     "db:generate:postgresql": "node scripts/prisma-provider.cjs generate postgresql prisma/schema.prisma",
     "db:generate:sqlite": "node scripts/prisma-provider.cjs generate sqlite prisma/schema.sqlite.prisma",
-    "db:generate:all": "pnpm run db:generate:postgresql && pnpm run db:generate:sqlite",
+    "db:generate:all": "npm run db:generate:postgresql && npm run db:generate:sqlite",
     "db:validate:postgresql": "node scripts/prisma-provider.cjs validate postgresql prisma/schema.prisma",
     "db:validate:sqlite": "node scripts/prisma-provider.cjs validate sqlite prisma/schema.sqlite.prisma",
-    "db:validate:all": "pnpm run db:validate:postgresql && pnpm run db:validate:sqlite",
+    "db:validate:all": "npm run db:validate:postgresql && npm run db:validate:sqlite",
     "db:push:dev": "prisma db push --schema prisma/schema.sqlite.prisma",
-    "db:setup:dev": "pnpm run db:validate:sqlite && pnpm run db:generate:sqlite && pnpm run db:push:dev",
+    "db:setup:dev": "npm run db:validate:sqlite && npm run db:generate:sqlite && npm run db:push:dev",
     "db:migrate:postgresql": "prisma migrate dev --schema prisma/schema.prisma",
     "db:migrate:prod": "prisma migrate deploy --schema prisma/schema.prisma",
     "db:seed": "tsx prisma/seed.ts",
     "test": "tsx --test src/*.test.ts && node --test scripts/*.test.cjs",
-    "db:generate": "pnpm run db:generate:postgresql",
-    "db:validate": "pnpm run db:validate:postgresql"
+    "db:generate": "npm run db:generate:postgresql",
+    "db:validate": "npm run db:validate:postgresql"
   },
   "dependencies": {
     "@prisma/client": "^6.5.0",
-    "argon2": "^0.44.0"
+    "@node-rs/argon2": "^2.0.2"
   },
   "devDependencies": {
     "prisma": "^6.5.0",
