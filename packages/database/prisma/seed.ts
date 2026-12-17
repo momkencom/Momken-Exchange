@@ -1,6 +1,4 @@
-import { PrismaClient, MailboxType, SystemFolderType, TenantPlan } from '@prisma/client';
-
-const prisma = new PrismaClient();
+import { prisma } from '../src';
 
 async function seedOrganization(params: {
   id: string;
@@ -20,7 +18,7 @@ async function seedOrganization(params: {
       name: params.name,
       slug: params.slug,
       primaryDomain: params.primaryDomain,
-      plan: TenantPlan.ENTERPRISE,
+      plan: 'ENTERPRISE',
       enforceMfa: true,
     },
   });
@@ -74,19 +72,19 @@ async function seedOrganization(params: {
       create: {
         organizationId: org.id,
         ownerUserId: user.id,
-        type: MailboxType.USER,
+        type: 'USER',
         primaryAddress: u.email,
         displayName: u.displayName,
       },
     });
 
-    const defaultFolders: Array<{ name: string; systemType: SystemFolderType; sortOrder: number }> = [
-      { name: 'Inbox', systemType: SystemFolderType.INBOX, sortOrder: 1 },
-      { name: 'Sent Items', systemType: SystemFolderType.SENT, sortOrder: 2 },
-      { name: 'Drafts', systemType: SystemFolderType.DRAFTS, sortOrder: 3 },
-      { name: 'Archive', systemType: SystemFolderType.ARCHIVE, sortOrder: 4 },
-      { name: 'Junk Email', systemType: SystemFolderType.JUNK, sortOrder: 5 },
-      { name: 'Deleted Items', systemType: SystemFolderType.DELETED, sortOrder: 6 },
+    const defaultFolders: Array<{ name: string; systemType: string; sortOrder: number }> = [
+      { name: 'Inbox', systemType: 'INBOX', sortOrder: 1 },
+      { name: 'Sent Items', systemType: 'SENT', sortOrder: 2 },
+      { name: 'Drafts', systemType: 'DRAFTS', sortOrder: 3 },
+      { name: 'Archive', systemType: 'ARCHIVE', sortOrder: 4 },
+      { name: 'Junk Email', systemType: 'JUNK', sortOrder: 5 },
+      { name: 'Deleted Items', systemType: 'DELETED', sortOrder: 6 },
     ];
 
     for (const f of defaultFolders) {
