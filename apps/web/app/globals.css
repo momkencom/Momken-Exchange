@@ -3,6 +3,10 @@
 
 @layer base {
   :root {
+    --font-dm-sans: system-ui;
+    --font-arabic: Tahoma;
+    --font-plus-jakarta: system-ui;
+    --font-jetbrains-mono: ui-monospace;
     --fluent-brand: #0f6cbd;
     --fluent-brand-hover: #115ea3;
     --fluent-brand-pressed: #0c3b5e;
