@@ -1,14 +1,12 @@
 import { existsSync } from 'node:fs';
 import { resolve as resolvePath } from 'node:path';
 import { PrismaClient as PostgresPrismaClient } from '@prisma/client';
-import { resolveDatabaseConfig } from './database-config';
+import { resolveDatabaseConfig, type DatabaseConfig } from './database-config';
 import { TenantContext, buildTenantScopedWhere, assertSameTenant } from './tenant-guard';
 
 export * from './tenant-guard';
 export { Prisma } from '@prisma/client';
 export { resolveDatabaseConfig };
-
-const databaseConfig = resolveDatabaseConfig();
 
 function findDatabasePackageRoot(): string {
   const candidates = [
@@ -27,7 +25,7 @@ function findDatabasePackageRoot(): string {
 
 const databasePackageRoot = findDatabasePackageRoot();
 
-function resolveRuntimeDatabaseUrl(): string {
+function resolveRuntimeDatabaseUrl(databaseConfig: DatabaseConfig): string {
   if (databaseConfig.provider === 'sqlite' && databaseConfig.url.startsWith('file:.')) {
     const relativePath = databaseConfig.url.slice('file:'.length);
     return `file:${resolvePath(databasePackageRoot, 'prisma', relativePath)}`;
@@ -35,47 +33,85 @@ function resolveRuntimeDatabaseUrl(): string {
   return databaseConfig.url;
 }
 
-const runtimeDatabaseUrl = resolveRuntimeDatabaseUrl();
+function getNodeRequireForDatabasePackage(): (id: string) => unknown {
+  const proc = process as unknown as {
+    getBuiltinModule?: (id: string) =>
+      | { createRequire?: (filename: string) => (id: string) => unknown }
+      | undefined;
+  };
+  const nodeModule =
+    proc.getBuiltinModule?.('node:module') ?? proc.getBuiltinModule?.('module');
+  if (nodeModule?.createRequire) {
+    return nodeModule.createRequire(resolvePath(databasePackageRoot, 'package.json'));
+  }
+  throw new Error(
+    'Node.js process.getBuiltinModule("node:module").createRequire is unavailable in this runtime.'
+  );
+}
 
-let RuntimePrismaClient: typeof PostgresPrismaClient = PostgresPrismaClient;
-if (databaseConfig.provider === 'sqlite') {
-  try {
-    const sqliteClientDir = resolvePath(databasePackageRoot, 'generated/sqlite');
-    const dynamicRequire = Function('id', 'return require(id)') as (id: string) => {
+function loadRuntimePrismaConstructor(
+  provider: DatabaseConfig['provider']
+): typeof PostgresPrismaClient {
+  if (provider === 'sqlite') {
+    const sqliteClientEntry = resolvePath(databasePackageRoot, 'generated/sqlite/index.js');
+    if (!existsSync(sqliteClientEntry)) {
+      throw new Error(
+        `SQLite Prisma client is not generated at ${sqliteClientEntry}. Run "npm run db:generate:sqlite --workspace=@vanguard/database".`
+      );
+    }
+    const pkgRequire = getNodeRequireForDatabasePackage();
+    const sqliteModule = pkgRequire(sqliteClientEntry) as {
       PrismaClient: typeof PostgresPrismaClient;
     };
-    RuntimePrismaClient = dynamicRequire(sqliteClientDir).PrismaClient;
-  } catch (error) {
-    throw new Error(
-      `SQLite Prisma client is not generated. Run "npm run db:generate:sqlite --workspace=@vanguard/database". ${
-        error instanceof Error ? error.message : String(error)
-      }`
-    );
+    return sqliteModule.PrismaClient;
   }
+  return PostgresPrismaClient;
 }
 
 export type PrismaClient = InstanceType<typeof PostgresPrismaClient>;
-export const PrismaClient = RuntimePrismaClient;
 
-const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient };
+const globalForPrisma = globalThis as unknown as {
+  prisma?: PrismaClient;
+  prismaProvider?: DatabaseConfig['provider'];
+};
 
-const prismaInstance: PrismaClient =
-  globalForPrisma.prisma ??
-  (new RuntimePrismaClient({
+function getOrCreatePrismaClient(): PrismaClient {
+  const databaseConfig = resolveDatabaseConfig();
+  if (globalForPrisma.prisma && globalForPrisma.prismaProvider === databaseConfig.provider) {
+    return globalForPrisma.prisma;
+  }
+
+  const RuntimePrismaClient = loadRuntimePrismaConstructor(databaseConfig.provider);
+  const runtimeDatabaseUrl = resolveRuntimeDatabaseUrl(databaseConfig);
+  const instance = new RuntimePrismaClient({
     datasources: { db: { url: runtimeDatabaseUrl } },
     log: process.env.NODE_ENV === 'development' ? ['warn', 'error'] : ['error'],
-  }) as PrismaClient);
+  }) as PrismaClient;
 
-export const prisma: PrismaClient = prismaInstance;
+  if (process.env.NODE_ENV !== 'production') {
+    globalForPrisma.prisma = instance;
+    globalForPrisma.prismaProvider = databaseConfig.provider;
+  }
 
-if (process.env.NODE_ENV !== 'production') {
-  globalForPrisma.prisma = prisma;
+  return instance;
 }
 
+export const prisma: PrismaClient = new Proxy({} as PrismaClient, {
+  get(_target, prop, receiver) {
+    const client = getOrCreatePrismaClient();
+    const value = Reflect.get(client, prop, receiver);
+    return typeof value === 'function' ? value.bind(client) : value;
+  },
+});
+
 export function getActiveDatabaseInfo() {
+  const databaseConfig = resolveDatabaseConfig();
   return {
     provider: databaseConfig.provider,
-    url: databaseConfig.provider === 'sqlite' ? runtimeDatabaseUrl : '[postgresql-configured]',
+    url:
+      databaseConfig.provider === 'sqlite'
+        ? resolveRuntimeDatabaseUrl(databaseConfig)
+        : '[postgresql-configured]',
   };
 }
 

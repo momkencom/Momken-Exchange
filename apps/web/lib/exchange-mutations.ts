@@ -88,7 +88,7 @@ export async function provisionMailboxDb(params: {
       ownerUserId = existingUser.id;
     } else {
       const pwHash = await argon2.hash(crypto.randomBytes(16).toString('base64url'), {
-        type: argon2.argon2id,
+        algorithm: 2,
       });
       const [firstName, ...rest] = displayName.split(/\s+/);
       const user = await prisma.user.create({
@@ -137,6 +137,7 @@ export async function provisionMailboxDb(params: {
       department,
       title,
       quotaMb,
+      autoAppendSignature: true,
       litigationHold: false,
       delegatesJson: [],
     },
@@ -388,7 +389,6 @@ export async function createDistributionGroupDb(params: {
       email: emailAddress,
       description: params.description,
       allowExternalSenders: params.allowExternalSenders,
-      requireAuth: !params.allowExternalSenders,
       members: {
         create: uniqueMembers.map((address) => ({ address, role: 'MEMBER' })),
       },

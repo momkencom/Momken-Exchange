@@ -604,15 +604,27 @@ export async function getTenantDataset(organizationId: string): Promise<Exchange
         : 'ALL') as TransportRuleDescriptor['direction'],
       priority: r.priority,
       minSpamScore: typeof cond.minSpamScore === 'number' ? cond.minSpamScore : undefined,
-      subjectContains:
-        typeof cond.subjectContains === 'string' ? cond.subjectContains : undefined,
+      matchSubjectContains:
+        typeof cond.subjectContains === 'string'
+          ? cond.subjectContains
+          : typeof cond.matchSubjectContains === 'string'
+            ? cond.matchSubjectContains
+            : undefined,
+      matchSenderDomain:
+        typeof cond.matchSenderDomain === 'string' ? cond.matchSenderDomain : undefined,
       action:
         act.action === 'REJECT' ||
-        act.action === 'PREPEND_SUBJECT_TAG' ||
+        act.action === 'PREPEND_SUBJECT' ||
+        act.action === 'TAG_EXTERNAL' ||
         act.action === 'QUARANTINE_TO_JUNK'
           ? act.action
           : 'QUARANTINE_TO_JUNK',
-      tagValue: typeof act.tagValue === 'string' ? act.tagValue : undefined,
+      actionParam:
+        typeof act.tagValue === 'string'
+          ? act.tagValue
+          : typeof act.actionParam === 'string'
+            ? act.actionParam
+            : undefined,
     };
   });
 
@@ -1080,7 +1092,7 @@ export async function bootstrapSystemTenant(input: SetupBootstrapInput): Promise
   const dmarcPolicy = `v=DMARC1; p=${input.dmarcPolicy || 'quarantine'}; rua=mailto:dmarc@${normalizedDomain}`;
 
   const secretToHash = input.adminPassword || crypto.randomBytes(18).toString('base64url');
-  const passwordHash = await argon2.hash(secretToHash, { type: argon2.argon2id });
+  const passwordHash = await argon2.hash(secretToHash, { algorithm: 2 });
 
   const nameParts = adminDisplayName.split(/\s+/);
   const firstName = nameParts[0] || 'Admin';
@@ -1352,7 +1364,7 @@ export async function loadPersistedOAuthClients(): Promise<Array<Record<string, 
       where: { organizationId: null, key: 'mcp_oauth_clients' },
     });
     if (!row || !Array.isArray(row.valueJson)) return [];
-    return row.valueJson.filter(
+    return (row.valueJson as unknown[]).filter(
       (item): item is Record<string, unknown> =>
         Boolean(item && typeof item === 'object' && !Array.isArray(item))
     );
@@ -1367,7 +1379,7 @@ export async function savePersistedOAuthClient(client: Record<string, unknown>):
   });
   const currentList =
     existing && Array.isArray(existing.valueJson)
-      ? existing.valueJson.filter(
+      ? (existing.valueJson as unknown[]).filter(
           (item): item is Record<string, unknown> =>
             Boolean(item && typeof item === 'object' && !Array.isArray(item))
         )

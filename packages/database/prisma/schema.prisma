@@ -76,6 +76,7 @@ model Organization {
   mailQueues             MailQueue[]
   subscriptions          Subscription[]
   systemSettings         SystemSetting[]
+  apiKeys                ApiKey[]
 
   @@index([status, deletedAt])
 }
@@ -310,13 +311,17 @@ model Mailbox {
   status              MailboxStatus @default(ACTIVE)
   primaryAddress      String
   displayName         String
+  department          String?
+  title               String?
   quotaMb             Int           @default(51200)
   usedBytes           BigInt        @default(0)
   autoReplyEnabled    Boolean       @default(false)
   autoReplySubject    String?
   autoReplyBody       String?
   signatureHtml       String?
+  autoAppendSignature Boolean       @default(true)
   litigationHold      Boolean       @default(false)
+  delegatesJson       Json          @default("[]")
   roomCapacity        Int?
   roomLocation        String?
   equipmentAssetTag   String?
@@ -441,6 +446,7 @@ model EmailMessage {
   organizationId    String
   mailboxId         String
   folderId          String
+  customFolderName  String?
   threadId          String?
   internetMessageId String
   inReplyTo         String?
@@ -459,6 +465,8 @@ model EmailMessage {
   isRead            Boolean           @default(false)
   isDraft           Boolean           @default(false)
   isFlagged         Boolean           @default(false)
+  categoriesJson    Json              @default("[]")
+  readReceiptRequested Boolean        @default(false)
   hasAttachments    Boolean           @default(false)
   spfResult         String?           // pass | fail | softfail | neutral | none
   dkimResult        String?           // pass | fail | none
@@ -585,9 +593,10 @@ model DistributionGroup {
   id             String                    @id @default(cuid())
   organizationId String
   name           String
-  email          String
-  description    String?
-  isDynamic      Boolean                   @default(false)
+  email                String
+  description          String?
+  allowExternalSenders Boolean                   @default(false)
+  isDynamic            Boolean                   @default(false)
   dynamicFilter  Json?
   requireAuth    Boolean                   @default(true)
   createdAt      DateTime                  @default(now())
@@ -679,24 +688,25 @@ model CalendarPermission {
 }
 
 model Contact {
-  id             String         @id @default(cuid())
-  organizationId String
-  mailboxId      String
-  firstName      String
-  lastName       String
-  displayName    String
-  email          String
-  phone          String?
-  company        String?
-  jobTitle       String?
-  department     String?
-  isShared       Boolean        @default(false)
-  notes          String?
-  createdAt      DateTime       @default(now())
+  id              String         @id @default(cuid())
+  organizationId  String
+  mailboxId       String?
+  firstName       String
+  lastName        String
+  displayName     String
+  email           String
+  phone           String?
+  company         String?
+  jobTitle        String?
+  department      String?
+  isShared        Boolean        @default(false)
+  isDirectoryUser Boolean        @default(false)
+  notes           String?
+  createdAt       DateTime       @default(now())
 
-  organization   Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  mailbox        Mailbox        @relation(fields: [mailboxId], references: [id], onDelete: Cascade)
-  groups         ContactGroupMembership[]
+  organization    Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  mailbox         Mailbox?       @relation(fields: [mailboxId], references: [id], onDelete: SetNull)
+  groups          ContactGroupMembership[]
 
   @@index([organizationId, mailboxId, displayName])
 }
@@ -739,9 +749,11 @@ model TaskList {
 model Task {
   id             String       @id @default(cuid())
   organizationId String
-  taskListId     String
-  creatorId      String
+  taskListId     String?
+  creatorId      String?
   assigneeId     String?
+  assigneeEmail  String       @default("")
+  listName       String       @default("My Tasks")
   title          String
   description    String?
   priority       String       @default("MEDIUM") // LOW | MEDIUM | HIGH | URGENT
@@ -752,8 +764,8 @@ model Task {
   createdAt      DateTime     @default(now())
 
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  taskList       TaskList     @relation(fields: [taskListId], references: [id], onDelete: Cascade)
-  creator        User         @relation("TaskCreator", fields: [creatorId], references: [id], onDelete: Cascade)
+  taskList       TaskList?    @relation(fields: [taskListId], references: [id], onDelete: SetNull)
+  creator        User?        @relation("TaskCreator", fields: [creatorId], references: [id], onDelete: SetNull)
   assignee       User?        @relation("TaskAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
 
   @@index([organizationId, status, dueDate])
@@ -762,14 +774,15 @@ model Task {
 model Note {
   id             String       @id @default(cuid())
   organizationId String
-  userId         String
+  userId         String?
   title          String
   content        String
+  color          String       @default("YELLOW")
   colorHex       String       @default("#fef9c3")
   updatedAt      DateTime     @updatedAt
 
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user           User?        @relation(fields: [userId], references: [id], onDelete: SetNull)
 
   @@index([organizationId, userId])
 }
@@ -779,40 +792,59 @@ model Note {
 // ============================================================================
 
 model TransportRule {
-  id             String       @id @default(cuid())
-  organizationId String
-  name           String
-  priority       Int          @default(10)
-  direction      String       @default("ALL") // INBOUND | OUTBOUND | ALL
-  isEnabled      Boolean      @default(true)
-  conditionsJson Json
-  actionsJson    Json
-  createdAt      DateTime     @default(now())
+  id               String       @id @default(cuid())
+  organizationId   String
+  name             String
+  priority         Int          @default(10)
+  direction        String       @default("ALL") // INBOUND | OUTBOUND | ALL
+  isEnabled        Boolean      @default(true)
+  conditionSummary String?
+  actionSummary    String?
+  conditionsJson   Json
+  actionsJson      Json
+  createdAt        DateTime     @default(now())
 
-  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  organization     Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
   @@index([organizationId, isEnabled, priority])
 }
 
 model MailDelivery {
-  id                String            @id @default(cuid())
-  organizationId    String
-  mailboxId         String?
-  messageId         String?
-  internetMessageId String
-  direction         DeliveryDirection
-  senderAddress     String
-  recipientAddress  String
-  remoteMtaHost     String?
-  smtpStatusCode    Int               @default(250)
-  status            String            @default("DELIVERED") // QUEUED | DELIVERED | DEFERRED | BOUNCED | REJECTED
-  diagnosticText    String?
-  attemptCount      Int               @default(1)
-  processedAt       DateTime          @default(now())
+  id                   String            @id @default(cuid())
+  organizationId       String
+  mailboxId            String?
+  messageId            String?
+  internetMessageId    String
+  direction            DeliveryDirection
+  senderAddress        String
+  recipientAddress     String
+  subject              String?
+  remoteMtaHost        String?
+  relayPort            Int?
+  smtpStatusCode       Int               @default(250)
+  status               String            @default("DELIVERED") // QUEUED | DELIVERED | DEFERRED | BOUNCED | REJECTED
+  diagnosticText       String?
+  tlsVersion           String?
+  tlsCipher            String?
+  dkimStatus           String?
+  dkimSelector         String?
+  dkimDomain           String?
+  dkimSignatureHeader  String?
+  dkimKeyLengthBits    Int?
+  dkimCanonicalization String?
+  dkimAlgorithm        String?
+  authResultsHeader    String?
+  latencyMs            Int?
+  heloHost             String?
+  clientIp             String?
+  smtpTranscriptJson   Json?
+  rawMimePreview       String?
+  attemptCount         Int               @default(1)
+  processedAt          DateTime          @default(now())
 
-  organization      Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  mailbox           Mailbox?          @relation(fields: [mailboxId], references: [id], onDelete: SetNull)
-  message           EmailMessage?     @relation(fields: [messageId], references: [id], onDelete: SetNull)
+  organization         Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  mailbox              Mailbox?          @relation(fields: [mailboxId], references: [id], onDelete: SetNull)
+  message              EmailMessage?     @relation(fields: [messageId], references: [id], onDelete: SetNull)
 
   @@index([organizationId, status, processedAt(sort: Desc)])
 }
@@ -837,7 +869,9 @@ model MailQueue {
 model Notification {
   id             String       @id @default(cuid())
   organizationId String
-  userId         String
+  userId         String?
+  audience       String       @default("USER")
+  category       String       @default("MAIL")
   type           String       // NEW_EMAIL | CALENDAR_REMINDER | MEETING_INVITE | TRANSPORT_ALERT
   title          String
   body           String
@@ -845,7 +879,7 @@ model Notification {
   createdAt      DateTime     @default(now())
 
   organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user           User?        @relation(fields: [userId], references: [id], onDelete: SetNull)
 
   @@index([organizationId, userId, isRead])
 }
@@ -854,10 +888,12 @@ model AuditLog {
   id             String       @id @default(cuid())
   organizationId String
   actorUserId    String?
+  actorEmail     String       @default("system")
   action         String       // e.g. "MAILBOX_PERMISSION_GRANTED", "DOMAIN_VERIFIED", "LOGIN_FAILED"
   targetType     String
   targetId       String
   ipAddress      String?
+  details        String       @default("")
   metadataJson   Json?
   createdAt      DateTime     @default(now())
 
@@ -906,4 +942,21 @@ model SystemSetting {
   organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
   @@unique([organizationId, key])
+}
+
+model ApiKey {
+  id             String       @id @default(cuid())
+  organizationId String
+  name           String
+  keyPrefix      String
+  keyHash        String       @unique
+  scopesJson     Json         @default("[\"*\"]")
+  createdAt      DateTime     @default(now())
+  expiresAt      DateTime?
+  lastUsedAt     DateTime?
+  createdBy      String
+
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, createdAt(sort: Desc)])
 }

@@ -76,11 +76,10 @@ export async function DELETE(req: NextRequest) {
   if (!target) {
     return NextResponse.json({ error: 'Contact not found in tenant' }, { status: 404 });
   }
-
   if (target.isDirectoryUser) {
     return NextResponse.json(
-      { error: 'Directory GAL accounts are managed from Admin Console.' },
-      { status: 403 }
+      { error: 'Directory contacts are managed through mailbox provisioning.' },
+      { status: 400 }
     );
   }
 

@@ -148,8 +148,9 @@ export function FirstSetupWizard({
   const [bootstrapError, setBootstrapError] = useState<string | null>(null);
   const [bootstrapResult, setBootstrapResult] = useState<SetupBootstrapSuccess | null>(null);
 
+  const bootstrappedTenantId = bootstrapResult?.tenantId;
   const activeKeyOrgId =
-    bootstrapResult?.tenantId ?? organizationId ?? setupInfo?.setupState.primaryTenantId ?? '';
+    bootstrappedTenantId ?? organizationId ?? setupInfo?.setupState.primaryTenantId ?? '';
 
   const loadSetupData = useCallback(async () => {
     setLoadingSetup(true);
@@ -163,7 +164,7 @@ export function FirstSetupWizard({
       setSetupInfo(setupJson);
 
       const resolvedOrgId =
-        bootstrapResult?.tenantId ??
+        bootstrappedTenantId ??
         organizationId ??
         setupJson.setupState.primaryTenantId ??
         '';
@@ -185,7 +186,7 @@ export function FirstSetupWizard({
     } finally {
       setLoadingSetup(false);
     }
-  }, [bootstrapResult?.tenantId, organizationId]);
+  }, [bootstrappedTenantId, organizationId]);
 
   useEffect(() => {
     let active = true;
@@ -201,7 +202,7 @@ export function FirstSetupWizard({
         setSetupInfo(setupJson);
 
         const resolvedOrgId =
-          bootstrapResult?.tenantId ??
+          bootstrappedTenantId ??
           organizationId ??
           setupJson.setupState.primaryTenantId ??
           '';
@@ -232,7 +233,7 @@ export function FirstSetupWizard({
     return () => {
       active = false;
     };
-  }, [bootstrapResult?.tenantId, organizationId]);
+  }, [bootstrappedTenantId, organizationId]);
 
   const handleCopy = async (key: string, text: string) => {
     try {
@@ -410,8 +411,10 @@ COOLIFY_API_TOKEN=<coolify-bearer-token>
         },
       }),
       [
+        adminDisplayName,
         adminEmail,
         cleanDomain,
+        organizationName,
         t.deployComposeHeading,
         t.deployCoolifyHeading,
         t.deployGitHubActionsHeading,
