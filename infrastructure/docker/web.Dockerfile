@@ -3,12 +3,12 @@ WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
 
 FROM base AS builder
-ENV NODE_ENV=development
+ENV NODE_ENV=production
 COPY package*.json ./
 COPY turbo.json ./
 COPY apps ./apps
 COPY packages ./packages
-RUN npm install --no-audit --no-fund
+RUN npm install --include=dev --no-audit --no-fund
 RUN npm run db:generate:postgresql --workspace=@vanguard/database
 RUN mkdir -p apps/web/public
 RUN npm run build --workspace=apps/web
