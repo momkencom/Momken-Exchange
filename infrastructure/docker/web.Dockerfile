@@ -3,6 +3,7 @@ WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
 
 FROM base AS builder
+ENV NODE_ENV=development
 COPY package*.json ./
 COPY turbo.json ./
 COPY apps ./apps
