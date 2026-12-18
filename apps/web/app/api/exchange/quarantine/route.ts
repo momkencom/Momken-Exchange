@@ -44,7 +44,7 @@ export async function GET(req: NextRequest) {
   const deliveries = await prisma.mailDelivery.findMany({
     where: {
       organizationId,
-      OR: [{ status: 'QUARANTINED' }, { dmarcResult: 'fail' }],
+      status: 'QUARANTINED',
     },
     orderBy: { createdAt: 'desc' },
     take: 50,
