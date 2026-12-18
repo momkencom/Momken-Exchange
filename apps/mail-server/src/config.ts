@@ -9,6 +9,7 @@ export interface MailServerConfig {
   maxMessageSizeBytes: number;
   rateLimitMaxPerMinute: number;
   apiIngestUrl: string;
+  directoryUrl: string;
   ingestSharedSecret: string;
   relayHost: string;
   relayPort: number;
@@ -56,6 +57,17 @@ export function loadMailServerConfig(env: NodeJS.ProcessEnv = process.env): Mail
     );
   }
 
+  const webBase = (env.WEB_INTERNAL_URL?.trim() || 'http://localhost:3000').replace(/\/+$/, '');
+  const rawApiUrl = env.API_INTERNAL_URL?.trim().replace(/\/+$/, '');
+  const apiIngestUrl = rawApiUrl
+    ? rawApiUrl.endsWith('/ingest')
+      ? rawApiUrl
+      : `${rawApiUrl}/transport/ingest`
+    : 'http://localhost:4000/api/v1/transport/ingest';
+
+  const directoryUrl =
+    env.MAIL_DIRECTORY_URL?.trim() || `${webBase}/api/exchange/directory`;
+
   return {
     inboundPort: Number(env.SMTP_INBOUND_PORT ?? 2525),
     submissionPort: Number(env.SMTP_SUBMISSION_PORT ?? 2587),
@@ -64,9 +76,8 @@ export function loadMailServerConfig(env: NodeJS.ProcessEnv = process.env): Mail
     bannerName: env.SMTP_HOSTNAME ?? 'mx1.vanguard-exchange.local',
     maxMessageSizeBytes: Number(env.SMTP_MAX_BYTES ?? 25 * 1024 * 1024),
     rateLimitMaxPerMinute: Number(env.SMTP_RATE_LIMIT_PER_MIN ?? 120),
-    apiIngestUrl: env.API_INTERNAL_URL
-      ? `${env.API_INTERNAL_URL.replace(/\/$/, '')}/transport/ingest`
-      : 'http://localhost:4000/api/v1/transport/ingest',
+    apiIngestUrl,
+    directoryUrl,
     ingestSharedSecret,
     relayHost: env.SMTP_RELAY_HOST ?? '127.0.0.1',
     relayPort: Number(env.SMTP_RELAY_PORT ?? 1025),

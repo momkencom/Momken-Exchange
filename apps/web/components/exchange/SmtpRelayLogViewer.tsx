@@ -1118,7 +1118,7 @@ export function SmtpRelayLogViewer({
                     {t.relayRouteHostLabel}:
                   </span>
                   <span dir="ltr" className="font-mono text-start text-[#242424] dark:text-[#f0f0f0]">
-                    {selectedTransmission.relayHost ?? 'smtp-relay.meridian-aero.com'}:
+                    {selectedTransmission.relayHost ?? 'mx1.vanguard-exchange.local'}:
                     {selectedTransmission.relayPort ?? 587}
                   </span>
                 </div>
@@ -1144,7 +1144,7 @@ export function SmtpRelayLogViewer({
                     {t.relayRouteHeloLabel}:
                   </span>
                   <span dir="ltr" className="font-mono text-start text-[#242424] dark:text-[#f0f0f0]">
-                    {selectedTransmission.heloHost ?? 'mx-out.meridian-aero.com'}
+                    {selectedTransmission.heloHost ?? 'mx-out.vanguard-exchange.local'}
                   </span>
                 </div>
               </div>

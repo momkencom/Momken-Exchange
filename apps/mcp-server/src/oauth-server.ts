@@ -537,6 +537,7 @@ export function exchangeOAuthToken(params: {
   refreshToken?: string;
   scope?: string;
   organizationId?: string;
+  defaultOrganizationId?: string;
   userEmail?: string;
   issuerOrigin: string;
 }):
@@ -703,7 +704,15 @@ export function exchangeOAuthToken(params: {
       };
     }
 
-    const orgId = params.organizationId?.trim() || 'org_meridian';
+    const orgId = params.organizationId?.trim() || params.defaultOrganizationId?.trim();
+    if (!orgId) {
+      return {
+        ok: false,
+        error: 'invalid_target',
+        error_description: 'organization_id is required when no default tenant organization is initialized',
+        status: 400,
+      };
+    }
     const userEmail = params.userEmail?.trim() || `service+${client.clientId}@vanguard-exchange.local`;
 
     return {

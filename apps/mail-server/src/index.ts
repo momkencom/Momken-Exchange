@@ -16,7 +16,16 @@ import {
   timingSafeCredentialEqual,
 } from './smtp-submission.server';
 import { OutboundRelayService } from './outbound-relay.service';
-import type { TenantDomainLookupEntry } from '../../../packages/mail-core/src/index';
+import type {
+  TenantDomainLookupEntry,
+  TransportRuleDescriptor,
+} from '../../../packages/mail-core/src/index';
+
+interface DirectoryCacheSnapshot {
+  fetchedAtMs: number;
+  directory: TenantDomainLookupEntry[];
+  transportRulesByOrg: Record<string, TransportRuleDescriptor[]>;
+}
 
 // Standalone daemon entrypoint when launched via `node` / `tsx src/index.ts` inside Docker
 const isDirectExecution =
@@ -28,35 +37,51 @@ if (isDirectExecution) {
   const cfg = loadMailServerConfig();
   const dispatcher = createHttpBackendIngestDispatcher(cfg.apiIngestUrl);
 
-  const defaultDirectory: TenantDomainLookupEntry[] = [
-    {
-      organizationId: 'org_meridian',
-      domainName: 'meridian-aero.com',
-      mailboxes: [
-        {
-          mailboxId: 'mbx_nadia',
-          primaryAddress: 'nadia.khoury@meridian-aero.com',
-          aliases: ['postmaster@meridian-aero.com', 'security@meridian-aero.com'],
+  let cache: DirectoryCacheSnapshot = {
+    fetchedAtMs: 0,
+    directory: [],
+    transportRulesByOrg: {},
+  };
+
+  const loadLiveDirectorySnapshot = async (): Promise<DirectoryCacheSnapshot> => {
+    const now = Date.now();
+    if (now - cache.fetchedAtMs < 5000) {
+      return cache;
+    }
+
+    try {
+      const response = await fetch(cfg.directoryUrl, {
+        method: 'GET',
+        headers: {
+          'x-vanguard-ingest-secret': cfg.ingestSharedSecret,
+          accept: 'application/json',
         },
-        {
-          mailboxId: 'mbx_elena',
-          primaryAddress: 'elena.rostova@meridian-aero.com',
-          aliases: ['ops@meridian-aero.com'],
-        },
-      ],
-    },
-    {
-      organizationId: 'org_nordic',
-      domainName: 'nordicbio.eu',
-      mailboxes: [
-        {
-          mailboxId: 'mbx_henrik',
-          primaryAddress: 'henrik.lindqvist@nordicbio.eu',
-          aliases: ['admin@nordicbio.eu'],
-        },
-      ],
-    },
-  ];
+        signal: AbortSignal.timeout(4000),
+      });
+
+      if (response.ok) {
+        const json = (await response.json()) as {
+          directory?: TenantDomainLookupEntry[];
+          transportRulesByOrg?: Record<string, TransportRuleDescriptor[]>;
+        };
+        cache = {
+          fetchedAtMs: now,
+          directory: Array.isArray(json.directory) ? json.directory : [],
+          transportRulesByOrg: json.transportRulesByOrg ?? {},
+        };
+      } else {
+        console.warn(
+          `[mail-server] Directory sync returned HTTP ${response.status}; retaining ${cache.directory.length} cached domain entries`
+        );
+      }
+    } catch (err) {
+      console.warn(
+        `[mail-server] Directory sync unavailable (${err instanceof Error ? err.message : 'network error'}); retaining ${cache.directory.length} cached entries`
+      );
+    }
+
+    return cache;
+  };
 
   const inboundServer = new SmtpIngestionServer({
     port: cfg.inboundPort,
@@ -67,7 +92,9 @@ if (isDirectExecution) {
     rateLimitMaxPerMinute: cfg.rateLimitMaxPerMinute,
     tlsKeyPem: cfg.tlsKeyPem,
     tlsCertPem: cfg.tlsCertPem,
-    getTenantDirectory: () => defaultDirectory,
+    getTenantDirectory: async () => (await loadLiveDirectorySnapshot()).directory,
+    getTransportRules: async (orgId) =>
+      (await loadLiveDirectorySnapshot()).transportRulesByOrg[orgId] ?? [],
     onEnvelopeIngested: dispatcher,
   });
 
@@ -110,6 +137,7 @@ if (isDirectExecution) {
           status: 'ok',
           service: 'vanguard-mail-server',
           hostname: cfg.bannerName,
+          cachedDomains: cache.directory.length,
           inbound: inboundServer.getMetrics(),
           submission: submissionServer.getMetrics(),
         })
@@ -121,6 +149,7 @@ if (isDirectExecution) {
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(
         JSON.stringify({
+          cachedDomains: cache.directory.length,
           inbound: inboundServer.getMetrics(),
           submission: submissionServer.getMetrics(),
           recentTransactions: inboundServer.getRecentTransactions(),

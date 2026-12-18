@@ -12,6 +12,8 @@ import {
 import { buildTenantDomainDirectory, getTenantDataset } from '@/lib/exchange-store';
 import { ingestInboundEnvelopeDb } from '@/lib/exchange-mutations';
 
+import type { IngestedEmailEnvelope } from '@/packages/types/src/index';
+
 export const dynamic = 'force-dynamic';
 
 const IngestConsoleSchema = z.object({
@@ -33,7 +35,45 @@ const IngestConsoleSchema = z.object({
 export async function POST(req: NextRequest) {
   const startedAt = Date.now();
   try {
-    const json = await req.json();
+    const rawBodyText = await req.text();
+    const hmacHeader = req.headers.get('x-vanguard-signature')?.trim();
+
+    if (hmacHeader) {
+      const secret = process.env.INGEST_SHARED_SECRET?.trim() ?? 'dev-ingest-hmac-secret';
+      const verified = verifyIngestionSignature(rawBodyText, hmacHeader, secret);
+      if (!verified) {
+        return NextResponse.json(
+          { error: 'Invalid x-vanguard-signature HMAC digest' },
+          { status: 401 }
+        );
+      }
+
+      const envelope = JSON.parse(rawBodyText) as IngestedEmailEnvelope;
+      if (!envelope?.organizationId || !Array.isArray(envelope.targetMailboxIds)) {
+        return NextResponse.json(
+          { error: 'Invalid IngestedEmailEnvelope payload' },
+          { status: 400 }
+        );
+      }
+
+      const durationMs = Date.now() - startedAt;
+      const deliveredMessageIds = await ingestInboundEnvelopeDb({
+        envelope,
+        envelopeTo: envelope.envelopeTo?.[0] ?? envelope.targetAddresses?.[0] ?? '',
+        durationMs,
+        rawMime: envelope.bodyText ?? '',
+      });
+
+      return NextResponse.json({
+        accepted: true,
+        smtpCode: 250,
+        durationMs,
+        hmacVerified: true,
+        deliveredMessageIds,
+      });
+    }
+
+    const json = JSON.parse(rawBodyText) as unknown;
     const parsed = IngestConsoleSchema.safeParse(json);
     if (!parsed.success) {
       return NextResponse.json(

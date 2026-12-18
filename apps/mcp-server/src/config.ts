@@ -75,6 +75,8 @@ export function loadMcpServerConfig(env: NodeJS.ProcessEnv = process.env): McpSe
     refreshTokenTtlSeconds: Number(env.MCP_OAUTH_REFRESH_TTL_SECONDS ?? 86400 * 7),
     codeTtlSeconds: 300,
     signingSecret,
-    webIngestBaseUrl: normalizeBaseUrl(env.WEB_ORIGIN?.trim() || 'http://localhost:3000'),
+    webIngestBaseUrl: normalizeBaseUrl(
+      env.WEB_INTERNAL_URL?.trim() || env.WEB_ORIGIN?.trim() || 'http://localhost:3000'
+    ),
   };
 }

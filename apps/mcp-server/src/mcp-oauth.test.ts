@@ -6,7 +6,96 @@ import {
   createStandaloneMcpHttpServer,
   registerDynamicOAuthClient,
   validateRedirectUri,
+  type McpExchangeAdapter,
 } from './index';
+import type { EmailMessageView, SystemFolderType } from '../../../packages/types/src/index';
+
+function createTestMcpAdapter(): McpExchangeAdapter {
+  const messages: EmailMessageView[] = [
+    {
+      id: 'msg_mcp_test_1',
+      organizationId: 'org_meridian',
+      mailboxId: 'mbx_nadia',
+      folder: 'INBOX',
+      threadId: 'thr_mcp_1',
+      internetMessageId: '<telemetry-check@meridian-aero.com>',
+      direction: 'INBOUND',
+      fromAddress: 'telemetry@supplier-dynamics.com',
+      fromName: 'Supplier Dynamics Telemetry',
+      to: [{ address: 'nadia.khoury@meridian-aero.com', name: 'Nadia Khoury' }],
+      cc: [],
+      subject: 'Propulsion Telemetry Readiness Report',
+      snippet: 'All telemetry relays verified under DMARC p=reject.',
+      bodyText: 'All telemetry relays verified under DMARC p=reject.',
+      bodyHtml: '<p>All telemetry relays verified under DMARC p=reject.</p>',
+      importance: 'NORMAL',
+      isRead: false,
+      isFlagged: false,
+      categories: ['Operations'],
+      hasAttachments: false,
+      attachments: [],
+      spfResult: 'pass',
+      dkimResult: 'pass',
+      dmarcResult: 'pass',
+      spamScore: 0.1,
+      receivedAt: '2026-12-16T08:00:00.000Z',
+    },
+  ];
+
+  return {
+    getOrganizationSummary: (organizationId) => ({
+      id: organizationId,
+      name: 'Meridian Aerospace',
+      slug: 'meridian-aero',
+      primaryDomain: 'meridian-aero.com',
+      plan: 'ENTERPRISE',
+      enforceMfa: true,
+      retentionDays: 2555,
+      userCount: 10,
+      mailboxCount: 10,
+      storageUsedMb: 1024,
+      storageQuotaMb: 512000,
+    }),
+    listMessages: ({ organizationId, folder, query, limit = 10 }) => {
+      const q = query?.trim().toLowerCase();
+      return messages
+        .filter((m) => m.organizationId === organizationId)
+        .filter((m) => (!folder ? true : m.folder === (folder as SystemFolderType)))
+        .filter((m) =>
+          !q ? true : `${m.subject} ${m.fromAddress} ${m.bodyText}`.toLowerCase().includes(q)
+        )
+        .slice(0, limit);
+    },
+    getMessage: (organizationId, messageId) =>
+      messages.find((m) => m.organizationId === organizationId && m.id === messageId),
+    sendMessage: ({ fromAddress }) => ({
+      id: 'msg_test_sent',
+      internetMessageId: `<${fromAddress}@test.local>`,
+      acceptedAt: new Date().toISOString(),
+    }),
+    listCalendarEvents: () => [],
+    searchContacts: () => [],
+    listTasks: () => [],
+    getSecuritySummary: (organizationId) => ({
+      organization: {
+        id: organizationId,
+        name: 'Meridian Aerospace',
+        slug: 'meridian-aero',
+        primaryDomain: 'meridian-aero.com',
+        plan: 'ENTERPRISE',
+        enforceMfa: true,
+        retentionDays: 2555,
+        userCount: 10,
+        mailboxCount: 10,
+        storageUsedMb: 1024,
+        storageQuotaMb: 512000,
+      },
+      domains: [],
+      recentDeliveries: [],
+    }),
+    recordMcpAudit: () => undefined,
+  };
+}
 
 test('validateRedirectUri rejects javascript: and untrusted plain http: URIs', () => {
   assert.equal(validateRedirectUri('javascript:alert(1)').ok, false);
@@ -16,7 +105,7 @@ test('validateRedirectUri rejects javascript: and untrusted plain http: URIs', (
 });
 
 test('MCP OAuth2 server executes DCR + PKCE S256 + refresh rotation + scope checks + revocation', async () => {
-  const server = createStandaloneMcpHttpServer();
+  const server = createStandaloneMcpHttpServer(createTestMcpAdapter());
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const port = (server.address() as AddressInfo).port;
   const baseUrl = `http://127.0.0.1:${port}`;

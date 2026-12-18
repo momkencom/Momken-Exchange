@@ -415,7 +415,7 @@ export function AdminPortalShell({
                   defaultActorEmail={
                     dataset.mailboxes.find((m) => m.type === 'USER')?.primaryAddress ??
                     dataset.mailboxes[0]?.primaryAddress ??
-                    'nadia.khoury@meridian-aero.com'
+                    `admin@${dataset.organization.primaryDomain}`
                   }
                   onRefreshWorkspace={() => refreshWorkspace(activeOrgId)}
                 />

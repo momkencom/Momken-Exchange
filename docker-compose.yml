@@ -99,6 +99,7 @@ services:
       SMTP_TLS_KEY: ${SMTP_TLS_KEY:-}
       SMTP_TLS_CERT: ${SMTP_TLS_CERT:-}
       API_INTERNAL_URL: http://web:3000/api/exchange/ingest
+      WEB_INTERNAL_URL: http://web:3000
       INGEST_SHARED_SECRET: ${INGEST_SHARED_SECRET:?Set INGEST_SHARED_SECRET to at least 32 characters}
       REDIS_URL: redis://redis:6379
     ports:
@@ -187,6 +188,7 @@ services:
       MCP_HOST: 0.0.0.0
       MCP_PORT: 8090
       MCP_OAUTH_ISSUER: ${SERVICE_URL_WEB:-${APP_URL:-http://localhost:3000}}
+      WEB_INTERNAL_URL: http://web:3000
       MCP_OAUTH_CLIENT_ID: ${MCP_OAUTH_CLIENT_ID:-vanguard-mcp-public}
       MCP_OAUTH_CLIENT_SECRET: ${MCP_OAUTH_CLIENT_SECRET:-}
       MCP_OAUTH_TOKEN_TTL_SECONDS: ${MCP_OAUTH_TOKEN_TTL_SECONDS:-3600}

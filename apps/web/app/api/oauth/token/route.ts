@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { exchangeOAuthToken } from '@/apps/mcp-server/src/index';
+import { getDefaultOrganizationId } from '@/lib/exchange-store';
 import { ensureOAuthClientsHydrated, resolveMcpIssuerOrigin } from '@/lib/mcp-adapter';
 
 export const dynamic = 'force-dynamic';
@@ -47,6 +48,10 @@ export async function POST(req: NextRequest) {
 
     const basicCreds = parseBasicClientCredentials(req.headers.get('authorization'));
     const issuer = resolveMcpIssuerOrigin(req);
+    const defaultOrganizationId =
+      params.grant_type === 'client_credentials' && !params.organization_id
+        ? (await getDefaultOrganizationId()) ?? undefined
+        : undefined;
 
     const result = exchangeOAuthToken({
       grantType: params.grant_type ?? '',
@@ -58,6 +63,7 @@ export async function POST(req: NextRequest) {
       refreshToken: params.refresh_token,
       scope: params.scope,
       organizationId: params.organization_id,
+      defaultOrganizationId,
       userEmail: params.user_email,
       issuerOrigin: issuer,
     });

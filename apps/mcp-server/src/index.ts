@@ -2,7 +2,6 @@ export * from './config';
 export * from './oauth-server';
 export * from './mcp-handler';
 
-import crypto from 'node:crypto';
 import http from 'node:http';
 import { loadMcpServerConfig } from './config';
 import {
@@ -16,125 +15,6 @@ import {
   verifyMcpBearerToken,
 } from './oauth-server';
 import { handleMcpJsonRpc, type JsonRpcRequest, type McpExchangeAdapter } from './mcp-handler';
-import type { EmailMessageView, SystemFolderType } from '../../../packages/types/src/index';
-
-export function createStandaloneMcpAdapter(): McpExchangeAdapter {
-  const sampleMessages: EmailMessageView[] = [
-    {
-      id: 'msg_mcp_standalone_1',
-      organizationId: 'org_meridian',
-      mailboxId: 'mbx_nadia',
-      folder: 'INBOX',
-      threadId: 'thr_mcp_1',
-      internetMessageId: '<telemetry-check@meridian-aero.com>',
-      direction: 'INBOUND',
-      fromAddress: 'telemetry@supplier-dynamics.com',
-      fromName: 'Supplier Dynamics Telemetry',
-      to: [{ address: 'nadia.khoury@meridian-aero.com', name: 'Nadia Khoury' }],
-      cc: [],
-      subject: 'Propulsion Telemetry Readiness Report',
-      snippet: 'All telemetry relays verified under DMARC p=reject.',
-      bodyText: 'All telemetry relays verified under DMARC p=reject.',
-      bodyHtml: '<p>All telemetry relays verified under DMARC p=reject.</p>',
-      importance: 'NORMAL',
-      isRead: false,
-      isFlagged: false,
-      categories: ['Operations'],
-      hasAttachments: false,
-      attachments: [],
-      spfResult: 'pass',
-      dkimResult: 'pass',
-      dmarcResult: 'pass',
-      spamScore: 0.1,
-      receivedAt: '2026-12-16T08:00:00.000Z',
-    },
-  ];
-
-  return {
-    getOrganizationSummary: (organizationId) => ({
-      id: organizationId,
-      name: organizationId === 'org_nordic' ? 'NordicBio Research' : 'Meridian Aerospace',
-      slug: organizationId === 'org_nordic' ? 'nordicbio' : 'meridian-aero',
-      primaryDomain: organizationId === 'org_nordic' ? 'nordicbio.eu' : 'meridian-aero.com',
-      plan: 'ENTERPRISE',
-      enforceMfa: true,
-      retentionDays: 2555,
-      userCount: 412,
-      mailboxCount: 448,
-      storageUsedMb: 184320,
-      storageQuotaMb: 512000,
-    }),
-    listMessages: ({ organizationId, folder, query, limit = 10 }) => {
-      const q = query?.trim().toLowerCase();
-      return sampleMessages
-        .filter((m) => m.organizationId === organizationId)
-        .filter((m) => (!folder ? true : m.folder === (folder as SystemFolderType)))
-        .filter((m) =>
-          !q
-            ? true
-            : `${m.subject} ${m.fromAddress} ${m.bodyText}`.toLowerCase().includes(q)
-        )
-        .slice(0, limit);
-    },
-    getMessage: (organizationId, messageId) =>
-      sampleMessages.find((m) => m.organizationId === organizationId && m.id === messageId),
-    sendMessage: ({ organizationId, fromAddress, to, subject, bodyText }) => {
-      const id = `msg_${crypto.randomUUID().slice(0, 8)}`;
-      const internetMessageId = `<${id}@vanguard-exchange.local>`;
-      const acceptedAt = new Date().toISOString();
-      sampleMessages.unshift({
-        id,
-        organizationId,
-        mailboxId: 'mbx_nadia',
-        folder: 'SENT',
-        threadId: `thr_${id}`,
-        internetMessageId,
-        direction: 'OUTBOUND',
-        fromAddress,
-        fromName: fromAddress,
-        to: to.map((address) => ({ address })),
-        cc: [],
-        subject,
-        snippet: bodyText.slice(0, 120),
-        bodyText,
-        bodyHtml: `<p>${bodyText}</p>`,
-        importance: 'NORMAL',
-        isRead: true,
-        isFlagged: false,
-        categories: ['MCP Sent'],
-        hasAttachments: false,
-        attachments: [],
-        spfResult: 'pass',
-        dkimResult: 'pass',
-        dmarcResult: 'pass',
-        spamScore: 0,
-        receivedAt: acceptedAt,
-      });
-      return { id, internetMessageId, acceptedAt };
-    },
-    listCalendarEvents: () => [],
-    searchContacts: () => [],
-    listTasks: () => [],
-    getSecuritySummary: (organizationId) => ({
-      organization: {
-        id: organizationId,
-        name: organizationId === 'org_nordic' ? 'NordicBio Research' : 'Meridian Aerospace',
-        slug: organizationId === 'org_nordic' ? 'nordicbio' : 'meridian-aero',
-        primaryDomain: organizationId === 'org_nordic' ? 'nordicbio.eu' : 'meridian-aero.com',
-        plan: 'ENTERPRISE',
-        enforceMfa: true,
-        retentionDays: 2555,
-        userCount: 412,
-        mailboxCount: 448,
-        storageUsedMb: 184320,
-        storageQuotaMb: 512000,
-      },
-      domains: [],
-      recentDeliveries: [],
-    }),
-    recordMcpAudit: () => undefined,
-  };
-}
 
 function readBody(req: http.IncomingMessage, maxBytes = 256 * 1024): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -164,7 +44,74 @@ function sendJson(
   res.end(JSON.stringify(body));
 }
 
-export function createStandaloneMcpHttpServer(adapter: McpExchangeAdapter = createStandaloneMcpAdapter()) {
+async function resolveLiveSetupDefaults(webBaseUrl: string): Promise<{
+  primaryTenantId?: string;
+  defaultAdminEmail?: string;
+}> {
+  try {
+    const resp = await fetch(`${webBaseUrl}/api/exchange/setup`, {
+      method: 'GET',
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!resp.ok) return {};
+    const data = (await resp.json()) as {
+      setupState?: { primaryTenantId?: string; defaultAdminEmail?: string };
+    };
+    return {
+      primaryTenantId: data.setupState?.primaryTenantId || undefined,
+      defaultAdminEmail: data.setupState?.defaultAdminEmail || undefined,
+    };
+  } catch {
+    return {};
+  }
+}
+
+async function proxyMcpToWebBackend(params: {
+  req: http.IncomingMessage;
+  res: http.ServerResponse;
+  webBaseUrl: string;
+  method: string;
+  rawBody?: string;
+  search: string;
+}) {
+  const forwardHeaders: Record<string, string> = {
+    accept: typeof params.req.headers.accept === 'string' ? params.req.headers.accept : 'application/json',
+  };
+
+  for (const headerName of [
+    'authorization',
+    'x-api-key',
+    'x-setup-token',
+    'x-vanguard-token',
+    'content-type',
+  ]) {
+    const val = params.req.headers[headerName];
+    if (typeof val === 'string' && val.length > 0) {
+      forwardHeaders[headerName] = val;
+    }
+  }
+
+  const upstreamRes = await fetch(`${params.webBaseUrl}/api/mcp${params.search}`, {
+    method: params.method,
+    headers: forwardHeaders,
+    body: params.method === 'POST' ? params.rawBody : undefined,
+    signal: AbortSignal.timeout(30000),
+  });
+
+  const respHeaders: Record<string, string> = {};
+  const wwwAuth = upstreamRes.headers.get('www-authenticate');
+  const contentType = upstreamRes.headers.get('content-type');
+  const cacheControl = upstreamRes.headers.get('cache-control');
+  if (wwwAuth) respHeaders['www-authenticate'] = wwwAuth;
+  if (contentType) respHeaders['content-type'] = contentType;
+  if (cacheControl) respHeaders['cache-control'] = cacheControl;
+
+  const text = await upstreamRes.text();
+  params.res.writeHead(upstreamRes.status, respHeaders);
+  params.res.end(text);
+}
+
+export function createStandaloneMcpHttpServer(adapter?: McpExchangeAdapter) {
   const cfg = loadMcpServerConfig();
 
   return http.createServer(async (req, res) => {
@@ -178,6 +125,7 @@ export function createStandaloneMcpHttpServer(adapter: McpExchangeAdapter = crea
         service: 'vanguard-mcp-server',
         oauth2: 'enabled',
         pkce: 'S256',
+        mode: adapter ? 'injected-adapter' : 'database-web-proxy',
       });
       return;
     }
@@ -208,12 +156,18 @@ export function createStandaloneMcpHttpServer(adapter: McpExchangeAdapter = crea
           scopes: json.scope ? json.scope.split(/\s+/).filter(Boolean) : undefined,
         });
         if (!registered.ok) {
-          sendJson(res, registered.status, { error: 'invalid_client_metadata', error_description: registered.error });
+          sendJson(res, registered.status, {
+            error: 'invalid_client_metadata',
+            error_description: registered.error,
+          });
           return;
         }
         sendJson(res, 201, registered.client);
       } catch (err) {
-        sendJson(res, 400, { error: 'invalid_request', error_description: err instanceof Error ? err.message : 'Invalid JSON' });
+        sendJson(res, 400, {
+          error: 'invalid_request',
+          error_description: err instanceof Error ? err.message : 'Invalid JSON',
+        });
       }
       return;
     }
@@ -244,12 +198,31 @@ export function createStandaloneMcpHttpServer(adapter: McpExchangeAdapter = crea
           sendJson(res, check.status, { error: check.error, error_description: check.errorDescription });
           return;
         }
+
+        let organizationId = json.organization_id?.trim();
+        let userEmail = json.user_email?.trim();
+
+        if (!organizationId || !userEmail) {
+          const liveDefaults = await resolveLiveSetupDefaults(cfg.webIngestBaseUrl);
+          organizationId = organizationId || liveDefaults.primaryTenantId;
+          userEmail = userEmail || liveDefaults.defaultAdminEmail;
+        }
+
+        if (!organizationId || !userEmail) {
+          sendJson(res, 400, {
+            error: 'invalid_request',
+            error_description:
+              'organization_id and user_email are required when no active tenant organization is initialized',
+          });
+          return;
+        }
+
         const code = issueAuthorizationCode({
           clientId: check.client.clientId,
           redirectUri: check.redirectUri,
           codeChallenge: check.codeChallenge,
-          organizationId: json.organization_id?.trim() || 'org_meridian',
-          userEmail: json.user_email?.trim() || 'nadia.khoury@meridian-aero.com',
+          organizationId,
+          userEmail,
           scopes: check.scopes,
         });
         const redirectTarget = new URL(check.redirectUri);
@@ -262,7 +235,10 @@ export function createStandaloneMcpHttpServer(adapter: McpExchangeAdapter = crea
           scope: check.scopes.join(' '),
         });
       } catch (err) {
-        sendJson(res, 400, { error: 'invalid_request', error_description: err instanceof Error ? err.message : 'Invalid request' });
+        sendJson(res, 400, {
+          error: 'invalid_request',
+          error_description: err instanceof Error ? err.message : 'Invalid request',
+        });
       }
       return;
     }
@@ -290,6 +266,11 @@ export function createStandaloneMcpHttpServer(adapter: McpExchangeAdapter = crea
           }
         }
 
+        const defaultOrganizationId =
+          payload.grant_type === 'client_credentials' && !payload.organization_id
+            ? (await resolveLiveSetupDefaults(cfg.webIngestBaseUrl)).primaryTenantId
+            : undefined;
+
         const exchanged = exchangeOAuthToken({
           grantType: payload.grant_type ?? '',
           clientId,
@@ -300,6 +281,7 @@ export function createStandaloneMcpHttpServer(adapter: McpExchangeAdapter = crea
           refreshToken: payload.refresh_token,
           scope: payload.scope,
           organizationId: payload.organization_id,
+          defaultOrganizationId,
           userEmail: payload.user_email,
           issuerOrigin: issuerBase,
         });
@@ -313,7 +295,10 @@ export function createStandaloneMcpHttpServer(adapter: McpExchangeAdapter = crea
         }
         sendJson(res, 200, exchanged.body, { 'cache-control': 'no-store' });
       } catch (err) {
-        sendJson(res, 400, { error: 'invalid_request', error_description: err instanceof Error ? err.message : 'Invalid token request' });
+        sendJson(res, 400, {
+          error: 'invalid_request',
+          error_description: err instanceof Error ? err.message : 'Invalid token request',
+        });
       }
       return;
     }
@@ -334,6 +319,33 @@ export function createStandaloneMcpHttpServer(adapter: McpExchangeAdapter = crea
     }
 
     if (pathname === '/api/mcp' || pathname === '/mcp') {
+      if (!adapter && (req.method === 'GET' || req.method === 'POST')) {
+        try {
+          const rawBody = req.method === 'POST' ? await readBody(req) : undefined;
+          await proxyMcpToWebBackend({
+            req,
+            res,
+            webBaseUrl: cfg.webIngestBaseUrl,
+            method: req.method,
+            rawBody,
+            search: url.search,
+          });
+        } catch (err) {
+          sendJson(res, 502, {
+            jsonrpc: '2.0',
+            id: null,
+            error: {
+              code: -32002,
+              message:
+                err instanceof Error
+                  ? `Database-backed web MCP backend unavailable: ${err.message}`
+                  : 'Database-backed web MCP backend unavailable',
+            },
+          });
+        }
+        return;
+      }
+
       const auth = verifyMcpBearerToken(req.headers.authorization);
       if (!auth.ok) {
         sendJson(
@@ -358,7 +370,7 @@ export function createStandaloneMcpHttpServer(adapter: McpExchangeAdapter = crea
         return;
       }
 
-      if (req.method === 'POST') {
+      if (req.method === 'POST' && adapter) {
         try {
           const raw = await readBody(req);
           const rpc = JSON.parse(raw) as JsonRpcRequest;
@@ -405,7 +417,9 @@ if (isDirectExecution) {
   const cfg = loadMcpServerConfig();
   const server = createStandaloneMcpHttpServer();
   server.listen(cfg.port, cfg.host, () => {
-    console.log(`[mcp-server] Streamable HTTP MCP + OAuth2 server listening on ${cfg.host}:${cfg.port}`);
+    console.log(
+      `[mcp-server] Streamable HTTP MCP + OAuth2 server listening on ${cfg.host}:${cfg.port} (backend=${cfg.webIngestBaseUrl})`
+    );
   });
   const shutdown = () => {
     server.close(() => process.exit(0));
