@@ -9,7 +9,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import type { IngestedEmailEnvelope } from '../../../../../packages/types/src/index';
-import { verifyIngestionSignature } from '../../../../mail-server/src/hmac-signer';
+import { verifyIngestionSignature } from '@vanguard/mail-core';
 import { TransportService } from './transport.service';
 
 @Controller('api/v1/transport')

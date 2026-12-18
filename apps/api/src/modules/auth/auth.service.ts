@@ -8,7 +8,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { Prisma, prisma } from '@vanguard/database';
-import * as argon2 from 'argon2';
+import * as argon2 from '@node-rs/argon2';
 import { randomUUID } from 'node:crypto';
 import type { AuthLoginInput, DisableMfaInput } from '@vanguard/validators';
 import {

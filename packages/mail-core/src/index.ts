@@ -8,6 +8,7 @@ import type {
   SystemFolderType,
 } from '../../types/src/index';
 import { normalizeEmailAddress } from './client';
+export { signIngestionPayload, verifyIngestionSignature } from './hmac-signer';
 
 export {
   checkCalendarFreeBusyConflicts,

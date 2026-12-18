@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
-import * as argon2 from 'argon2';
+import * as argon2 from '@node-rs/argon2';
 import { randomUUID } from 'node:crypto';
 import { prisma } from '@vanguard/database';
 import { AuthService } from './auth.service';
@@ -58,7 +58,7 @@ describe('authentication service integration', () => {
       },
     });
 
-    const passwordHash = await argon2.hash(password, { type: argon2.argon2id });
+    const passwordHash = await argon2.hash(password, { type: argon2.Algorithm.Argon2id });
     const admin = await prisma.user.create({
       data: {
         organizationId: organization.id,
