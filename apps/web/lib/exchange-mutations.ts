@@ -9,6 +9,7 @@ import {
   extractDomain,
 } from '@/packages/mail-core/src/index';
 import { OutboundRelayService } from '@/apps/mail-server/src/outbound-relay.service';
+import { broadcastExchangeEvent } from './exchange-events';
 import type {
   CalendarEventView,
   ContactView,
