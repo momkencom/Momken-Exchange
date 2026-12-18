@@ -1,0 +1,69 @@
+import { NextRequest } from 'next/server';
+import { exchangeEvents, type ExchangeEventPayload } from '@/apps/web/lib/exchange-events';
+
+export const dynamic = 'force-dynamic';
+export const runtime = 'nodejs';
+
+export async function GET(req: NextRequest) {
+  const { searchParams } = new URL(req.url);
+  const organizationId = searchParams.get('organizationId');
+
+  const encoder = new TextEncoder();
+
+  const stream = new ReadableStream({
+    start(controller) {
+      // Send initial connection message
+      controller.enqueue(
+        encoder.encode(
+          `event: connected\ndata: ${JSON.stringify({ status: 'connected', organizationId, timestamp: new Date().toISOString() })}\n\n`
+        )
+      );
+
+      // Keepalive heartbeat every 15 seconds
+      const heartbeat = setInterval(() => {
+        try {
+          controller.enqueue(encoder.encode(`: ping\n\n`));
+        } catch {
+          clearInterval(heartbeat);
+        }
+      }, 15000);
+
+      const eventChannel = organizationId ? `exchange-event:${organizationId}` : 'exchange-event';
+
+      const handler = (payload: ExchangeEventPayload) => {
+        try {
+          controller.enqueue(
+            encoder.encode(`event: ${payload.type.toLowerCase()}\ndata: ${JSON.stringify(payload)}\n\n`)
+          );
+        } catch {
+          cleanup();
+        }
+      };
+
+      exchangeEvents.on(eventChannel, handler);
+
+      const cleanup = () => {
+        clearInterval(heartbeat);
+        exchangeEvents.off(eventChannel, handler);
+      };
+
+      req.signal.addEventListener('abort', () => {
+        cleanup();
+        try {
+          controller.close();
+        } catch {
+          // ignore stream close errors
+        }
+      });
+    },
+  });
+
+  return new Response(stream, {
+    headers: {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      'Connection': 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    },
+  });
+}

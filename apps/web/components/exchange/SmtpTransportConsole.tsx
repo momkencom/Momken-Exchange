@@ -4,6 +4,7 @@ import React, { useMemo, useState } from 'react';
 import {
   Activity,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Copy,
@@ -13,6 +14,7 @@ import {
   Server,
   ShieldAlert,
   ShieldCheck,
+  Trash2,
 } from 'lucide-react';
 import type {
   IngestedEmailEnvelope,
@@ -91,6 +93,49 @@ export function SmtpTransportConsole({
   const [result, setResult] = useState<IngestResponseState | null>(null);
   const [showRawMimePreview, setShowRawMimePreview] = useState(false);
   const [copiedMime, setCopiedMime] = useState(false);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
+
+  const handleReleaseDelivery = async (messageId: string) => {
+    setActionNotice('Releasing quarantined message...');
+    try {
+      const res = await fetch('/api/exchange/quarantine', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          organizationId,
+          messageId,
+          action: 'RELEASE',
+        }),
+      });
+      if (res.ok) {
+        setActionNotice('Message released to recipient inbox.');
+        await onRefreshWorkspace();
+      }
+    } catch {
+      setActionNotice('Failed to release message.');
+    }
+  };
+
+  const handleRejectDelivery = async (messageId: string) => {
+    setActionNotice('Purging quarantined message...');
+    try {
+      const res = await fetch('/api/exchange/quarantine', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          organizationId,
+          messageId,
+          action: 'REJECT',
+        }),
+      });
+      if (res.ok) {
+        setActionNotice('Message purged.');
+        await onRefreshWorkspace();
+      }
+    } catch {
+      setActionNotice('Failed to purge message.');
+    }
+  };
 
   const [statusFilter, setStatusFilter] = useState<DeliveryStatusFilter>('ALL');
   const [logSearch, setLogSearch] = useState('');
@@ -608,6 +653,19 @@ export function SmtpTransportConsole({
               </div>
             </div>
 
+            {actionNotice && (
+              <div className="mx-4 mt-2 p-2 rounded bg-[#ebf3fc] dark:bg-[#132b45] border border-[#0f6cbd] dark:border-[#479ef5] text-xs font-semibold text-[#0f6cbd] dark:text-[#62abf5] flex items-center justify-between">
+                <span>{actionNotice}</span>
+                <button
+                  type="button"
+                  onClick={() => setActionNotice(null)}
+                  className="text-xs hover:underline cursor-pointer"
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
+
             <div className="divide-y divide-[#ededed] dark:divide-[#292929] overflow-y-auto max-h-[540px]">
               {filteredDeliveries.length === 0 ? (
                 <p className="py-6 text-xs text-center text-[#616161] dark:text-[#adadad]">
@@ -642,6 +700,26 @@ export function SmtpTransportConsole({
                     <p dir="auto" className="text-xs text-[#616161] dark:text-[#adadad] text-start">
                       {d.diagnosticText}
                     </p>
+                    {d.status === 'QUARANTINED' && d.messageId && (
+                      <div className="flex items-center gap-2 mt-1">
+                        <button
+                          type="button"
+                          onClick={() => handleReleaseDelivery(d.messageId!)}
+                          className="px-2 py-0.5 rounded text-[11px] font-semibold bg-[#0f6cbd] hover:bg-[#115ea3] text-white inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <CheckCircle2 className="w-3 h-3" />
+                          <span>Release to Inbox</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRejectDelivery(d.messageId!)}
+                          className="px-2 py-0.5 rounded text-[11px] font-semibold border border-[#d1d1d1] dark:border-[#3d3d3d] hover:bg-rose-50 dark:hover:bg-rose-950/30 text-[#c50f1f] dark:text-rose-400 inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          <span>Purge</span>
+                        </button>
+                      </div>
+                    )}
                   </div>
                 ))
               )}

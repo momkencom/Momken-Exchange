@@ -14,8 +14,10 @@ export {
   filterMessagesAdvanced,
   generateIcsEvent,
   normalizeEmailAddress,
+  parseEmailSearchQuery,
   type AdvancedMailFilter,
   type FreeBusyConflict,
+  type ParsedSearchQuery,
 } from './client';
 
 const DANGEROUS_EXTENSIONS = new Set([

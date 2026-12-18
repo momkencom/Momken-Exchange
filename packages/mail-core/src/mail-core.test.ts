@@ -12,6 +12,7 @@ import {
   generateIcsEvent,
   isDangerousAttachment,
   normalizeSubjectForThreading,
+  parseEmailSearchQuery,
   resolveTenantRecipients,
   type TenantDomainLookupEntry,
 } from './index';
@@ -323,3 +324,129 @@ test('findMailboxOwnedDraft only returns drafts owned by the requesting mailbox'
     undefined
   );
 });
+
+test('parseEmailSearchQuery extracts operators and free text cleanly', () => {
+  const parsed = parseEmailSearchQuery(
+    'from:nadia to:henrik has:attachment is:unread importance:high category:Security Q4 Audit'
+  );
+  assert.equal(parsed.from, 'nadia');
+  assert.equal(parsed.to, 'henrik');
+  assert.equal(parsed.hasAttachment, true);
+  assert.equal(parsed.isUnread, true);
+  assert.equal(parsed.importance, 'HIGH');
+  assert.equal(parsed.category, 'security');
+  assert.equal(parsed.freeText, 'q4 audit');
+});
+
+test('filterMessagesAdvanced evaluates search query operators accurately', () => {
+  const testMsgs: EmailMessageView[] = [
+    {
+      id: 'msg_1',
+      threadId: 't1',
+      mailboxId: 'mbx_1',
+      folder: 'INBOX',
+      internetMessageId: '<1@meridian.com>',
+      direction: 'INBOUND',
+      fromAddress: 'alice@external.com',
+      fromName: 'Alice',
+      toRecipients: [{ address: 'bob@meridian.com', displayName: 'Bob' }],
+      ccRecipients: [],
+      to: [{ address: 'bob@meridian.com', displayName: 'Bob' }],
+      cc: [],
+      bcc: [],
+      subject: 'Security Audit Briefing',
+      snippet: 'Please find attached the report',
+      bodyText: 'Attached is the telemetry report.',
+      importance: 'HIGH',
+      isRead: false,
+      isFlagged: true,
+      categories: ['Security', 'Pinned'],
+      hasAttachments: true,
+      attachments: [{ id: 'a1', filename: 'report.pdf', contentType: 'application/pdf', sizeBytes: 1024, scanStatus: 'CLEAN' }],
+      spfResult: 'pass',
+      dkimResult: 'pass',
+      dmarcResult: 'pass',
+      spamScore: 0,
+      receivedAt: '2026-12-10T12:00:00.000Z',
+    },
+    {
+      id: 'msg_2',
+      threadId: 't2',
+      mailboxId: 'mbx_1',
+      folder: 'INBOX',
+      internetMessageId: '<2@meridian.com>',
+      direction: 'INBOUND',
+      fromAddress: 'carol@partner.com',
+      fromName: 'Carol',
+      toRecipients: [{ address: 'bob@meridian.com', displayName: 'Bob' }],
+      ccRecipients: [],
+      to: [{ address: 'bob@meridian.com', displayName: 'Bob' }],
+      cc: [],
+      bcc: [],
+      subject: 'Lunch Menu',
+      snippet: 'Cafeteria specials for Friday',
+      bodyText: 'Friday pizza special.',
+      importance: 'NORMAL',
+      isRead: true,
+      isFlagged: false,
+      categories: ['General'],
+      hasAttachments: false,
+      attachments: [],
+      spfResult: 'pass',
+      dkimResult: 'pass',
+      dmarcResult: 'pass',
+      spamScore: 0,
+      receivedAt: '2026-12-11T12:00:00.000Z',
+    },
+  ];
+
+  // Operator: has:attachment
+  const withAtt = filterMessagesAdvanced(testMsgs, {
+    folder: 'INBOX',
+    mailboxId: 'ALL',
+    listFilter: 'ALL',
+    searchQuery: 'has:attachment',
+  });
+  assert.equal(withAtt.length, 1);
+  assert.equal(withAtt[0].id, 'msg_1');
+
+  // Operator: from:alice
+  const fromAlice = filterMessagesAdvanced(testMsgs, {
+    folder: 'INBOX',
+    mailboxId: 'ALL',
+    listFilter: 'ALL',
+    searchQuery: 'from:alice',
+  });
+  assert.equal(fromAlice.length, 1);
+  assert.equal(fromAlice[0].id, 'msg_1');
+
+  // Operator: is:unread
+  const unreadOnly = filterMessagesAdvanced(testMsgs, {
+    folder: 'INBOX',
+    mailboxId: 'ALL',
+    listFilter: 'ALL',
+    searchQuery: 'is:unread',
+  });
+  assert.equal(unreadOnly.length, 1);
+  assert.equal(unreadOnly[0].id, 'msg_1');
+
+  // Operator: category:pinned
+  const pinnedOnly = filterMessagesAdvanced(testMsgs, {
+    folder: 'INBOX',
+    mailboxId: 'ALL',
+    listFilter: 'ALL',
+    searchQuery: 'category:pinned',
+  });
+  assert.equal(pinnedOnly.length, 1);
+  assert.equal(pinnedOnly[0].id, 'msg_1');
+
+  // Operator: free text mismatch
+  const noMatch = filterMessagesAdvanced(testMsgs, {
+    folder: 'INBOX',
+    mailboxId: 'ALL',
+    listFilter: 'ALL',
+    searchQuery: 'astronaut',
+  });
+  assert.equal(noMatch.length, 0);
+});
+

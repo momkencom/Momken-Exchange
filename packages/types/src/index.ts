@@ -292,6 +292,7 @@ export type DkimEvaluationStatus = 'SIGNED' | 'PASS' | 'FAIL' | 'NONE' | 'SOFTFA
 export interface MailDeliveryView {
   id: string;
   organizationId: string;
+  messageId?: string;
   internetMessageId: string;
   direction: DeliveryDirection;
   senderAddress: string;

@@ -157,6 +157,7 @@ export interface UiDictionary {
   adminMailboxes: string;
   adminDomains: string;
   adminRulesAudit: string;
+  adminQuarantineQueue: string;
   adminTransport: string;
   adminArchitecture: string;
   adminShortMailboxes: string;
@@ -780,6 +781,7 @@ export const UI_COPY: Record<Locale, UiDictionary> = {
     adminMailboxes: 'Mailboxes & Quotas',
     adminDomains: 'Domains & DNS',
     adminRulesAudit: 'Rules & Audit',
+    adminQuarantineQueue: 'Quarantine Queue',
     adminTransport: 'SMTP Transport',
     adminArchitecture: 'Architecture',
     adminShortMailboxes: 'Mailboxes',
@@ -1397,6 +1399,7 @@ export const UI_COPY: Record<Locale, UiDictionary> = {
     adminMailboxes: 'صناديق البريد والحصص',
     adminDomains: 'النطاقات و DNS',
     adminRulesAudit: 'القواعد والتدقيق',
+    adminQuarantineQueue: 'قائمة عزل الرسائل',
     adminTransport: 'نقل SMTP',
     adminArchitecture: 'البنية التقنية',
     adminShortMailboxes: 'الصناديق',

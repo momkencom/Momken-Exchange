@@ -129,6 +129,56 @@ export function AdminPortalShell({
     [activeOrgId]
   );
 
+  useEffect(() => {
+    if (!activeOrgId) return;
+
+    let eventSource: EventSource | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const connectSSE = () => {
+      try {
+        eventSource = new EventSource(
+          `/api/exchange/events?organizationId=${encodeURIComponent(activeOrgId)}`
+        );
+
+        eventSource.addEventListener('delivery_logged', () => {
+          refreshWorkspace(activeOrgId);
+        });
+
+        eventSource.addEventListener('quarantine_updated', () => {
+          refreshWorkspace(activeOrgId);
+        });
+
+        eventSource.addEventListener('email_received', () => {
+          refreshWorkspace(activeOrgId);
+        });
+
+        eventSource.addEventListener('email_updated', () => {
+          refreshWorkspace(activeOrgId);
+        });
+
+        eventSource.onerror = () => {
+          if (eventSource) {
+            eventSource.close();
+            eventSource = null;
+          }
+          reconnectTimer = setTimeout(connectSSE, 5000);
+        };
+      } catch (err) {
+        console.error('SSE admin connection error:', err);
+      }
+    };
+
+    connectSSE();
+
+    return () => {
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (eventSource) {
+        eventSource.close();
+      }
+    };
+  }, [activeOrgId, refreshWorkspace]);
+
   const handleSwitchTenant = async (newOrgId: string) => {
     setActiveOrgId(newOrgId);
     await refreshWorkspace(newOrgId);

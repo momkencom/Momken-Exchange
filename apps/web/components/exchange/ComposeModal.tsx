@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Clock, FilePlus2, Paperclip, Save, Send, Trash2, X } from 'lucide-react';
 import type {
   ContactView,
@@ -269,6 +269,19 @@ export function ComposeModal({
       setSubmitting(false);
     }
   };
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      } else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+        e.preventDefault();
+        submitMessage(scheduleEnabled ? 'SCHEDULED' : 'SEND');
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [scheduleEnabled, toRaw, subject, bodyText, onClose]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -567,6 +580,13 @@ export function ComposeModal({
               </label>
             )}
 
+            {activePrefs?.signatureText && appendSignature && (
+              <div className="w-full text-[11px] text-[#616161] dark:text-[#adadad] bg-[#fafafa] dark:bg-[#141414] px-2.5 py-1 rounded border border-dashed border-[#d1d1d1] dark:border-[#3d3d3d] flex items-center justify-between">
+                <span className="truncate font-mono">Signature: {activePrefs.signatureText}</span>
+                <span className="text-[10px] text-[#0f6cbd] dark:text-[#62abf5] font-semibold shrink-0">Will append</span>
+              </div>
+            )}
+
             <label className="inline-flex items-center gap-1.5 cursor-pointer font-medium">
               <input
                 type="checkbox"
@@ -602,6 +622,8 @@ export function ComposeModal({
             </button>
 
             <div className="flex items-center gap-2">
+              <span className="text-[10px] text-[#8a8886] hidden sm:inline">Ctrl+Enter to send</span>
+
               <button
                 type="button"
                 disabled={submitting}

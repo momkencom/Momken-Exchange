@@ -161,6 +161,68 @@ export function UserMailShell({
     [activeOrgId]
   );
 
+  useEffect(() => {
+    if (!activeOrgId) return;
+
+    let eventSource: EventSource | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const connectSSE = () => {
+      try {
+        eventSource = new EventSource(
+          `/api/exchange/events?organizationId=${encodeURIComponent(activeOrgId)}`
+        );
+
+        eventSource.addEventListener('email_received', (e) => {
+          try {
+            const data = JSON.parse((e as MessageEvent).data);
+            setToastMessage(data.summary || 'New email received');
+          } catch {
+            setToastMessage('New email received');
+          }
+          refreshWorkspace(activeOrgId);
+        });
+
+        eventSource.addEventListener('email_updated', () => {
+          refreshWorkspace(activeOrgId);
+        });
+
+        eventSource.addEventListener('email_sent', () => {
+          refreshWorkspace(activeOrgId);
+        });
+
+        eventSource.addEventListener('quarantine_updated', (e) => {
+          try {
+            const data = JSON.parse((e as MessageEvent).data);
+            setToastMessage(data.summary || 'Quarantine queue updated');
+          } catch {
+            setToastMessage('Quarantine queue updated');
+          }
+          refreshWorkspace(activeOrgId);
+        });
+
+        eventSource.onerror = () => {
+          if (eventSource) {
+            eventSource.close();
+            eventSource = null;
+          }
+          reconnectTimer = setTimeout(connectSSE, 5000);
+        };
+      } catch (err) {
+        console.error('SSE connection error:', err);
+      }
+    };
+
+    connectSSE();
+
+    return () => {
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (eventSource) {
+        eventSource.close();
+      }
+    };
+  }, [activeOrgId, refreshWorkspace]);
+
   const handleSwitchTenant = async (newOrgId: string) => {
     setActiveOrgId(newOrgId);
     setSelectedMailboxFilter('ALL');

@@ -825,6 +825,7 @@ export async function recordMailDeliveryDb(
   return {
     id: row.id,
     organizationId: row.organizationId,
+    messageId: row.messageId ?? undefined,
     internetMessageId: row.internetMessageId,
     direction: row.direction as DeliveryDirection,
     senderAddress: row.senderAddress,
@@ -1377,6 +1378,23 @@ export async function composeOrSendEmailDb(input: {
 
   const updatedDataset = await getTenantDataset(input.organizationId);
   const message = updatedDataset?.messages.find((m) => m.id === createdSent.id);
+
+  broadcastExchangeEvent({
+    type: 'EMAIL_SENT',
+    organizationId: input.organizationId,
+    mailboxId: input.fromMailboxId,
+    messageId: createdSent.id,
+    summary: `Sent email: ${input.subject}`,
+  });
+
+  for (const rcptId of deliveredMailboxIds) {
+    broadcastExchangeEvent({
+      type: 'EMAIL_RECEIVED',
+      organizationId: input.organizationId,
+      mailboxId: rcptId,
+      summary: `Received email: ${input.subject}`,
+    });
+  }
   return {
     message,
     expandedRecipientsCount: allRecipients.length,
@@ -1565,6 +1583,13 @@ export async function updateEmailMessagesDb(body: {
     }
   }
 
+  broadcastExchangeEvent({
+    type: 'EMAIL_UPDATED',
+    organizationId: body.organizationId,
+    summary: `Messages updated (${body.action}): ${rows.length} message(s)`,
+    data: { action: body.action, messageIds: body.messageIds },
+  });
+
   return { updatedCount: rows.length };
 }
 
@@ -1696,6 +1721,31 @@ export async function ingestInboundEnvelopeDb(params: {
     targetId: deliveredIds[0] ?? envelope.ingestionId,
     ipAddress: envelope.remoteIp,
     details: `HMAC-verified SMTP delivery from ${envelope.envelopeFrom} to ${params.envelopeTo} -> ${envelope.targetFolder}`,
+  });
+
+  if (envelope.targetFolder === 'JUNK' || envelope.authSignals.quarantineRecommended) {
+    broadcastExchangeEvent({
+      type: 'QUARANTINE_UPDATED',
+      organizationId: envelope.organizationId,
+      messageId: deliveredIds[0],
+      summary: `Quarantined incoming mail from ${envelope.envelopeFrom}: ${envelope.subject}`,
+    });
+  }
+
+  for (const mbxId of envelope.targetMailboxIds) {
+    broadcastExchangeEvent({
+      type: 'EMAIL_RECEIVED',
+      organizationId: envelope.organizationId,
+      mailboxId: mbxId,
+      messageId: deliveredIds[0],
+      summary: `New email from ${envelope.envelopeFrom}: ${envelope.subject}`,
+    });
+  }
+
+  broadcastExchangeEvent({
+    type: 'DELIVERY_LOGGED',
+    organizationId: envelope.organizationId,
+    summary: `Inbound SMTP delivery: ${envelope.envelopeFrom} -> ${params.envelopeTo}`,
   });
 
   return deliveredIds;
@@ -2068,4 +2118,136 @@ export async function upsertMailboxPrefsDb(input: {
     oofSubject: updated.autoReplySubject ?? '',
     oofMessage: updated.autoReplyBody ?? '',
   };
+}
+
+export async function releaseQuarantinedMessageDb(input: {
+  organizationId: string;
+  messageId: string;
+  targetFolder?: SystemFolderType;
+  actorEmail?: string;
+}) {
+  const targetFolder = input.targetFolder ?? 'INBOX';
+  const message = await prisma.emailMessage.findFirst({
+    where: { id: input.messageId, organizationId: input.organizationId },
+    include: { folder: true, mailbox: true },
+  });
+  if (!message) throw new Error('Quarantined message not found');
+
+  const inboxFolderId = await ensureSystemFolder(
+    input.organizationId,
+    message.mailboxId,
+    targetFolder
+  );
+
+  const prevCategories = Array.isArray(message.categoriesJson)
+    ? (message.categoriesJson as string[])
+    : [];
+  const updatedCategories = prevCategories
+    .filter((c) => c !== 'Quarantined')
+    .concat('Released from Quarantine');
+
+  const updated = await prisma.emailMessage.update({
+    where: { id: message.id },
+    data: {
+      folderId: inboxFolderId,
+      categoriesJson: updatedCategories,
+      importance: 'NORMAL',
+    },
+  });
+
+  if (message.internetMessageId) {
+    await prisma.mailDelivery.updateMany({
+      where: {
+        organizationId: input.organizationId,
+        internetMessageId: message.internetMessageId,
+      },
+      data: {
+        status: 'DELIVERED',
+        diagnosticText: `Released from Quarantine by admin (${input.actorEmail ?? 'admin'}) to ${targetFolder}`,
+      },
+    });
+  }
+
+  await recordAuditLogDb({
+    organizationId: input.organizationId,
+    actorEmail: input.actorEmail ?? 'admin@vanguard-exchange.local',
+    action: 'QUARANTINE_RELEASED',
+    targetType: 'EmailMessage',
+    targetId: message.id,
+    details: `Admin released quarantined message '${message.subject}' to ${targetFolder}`,
+  });
+
+  broadcastExchangeEvent({
+    type: 'QUARANTINE_UPDATED',
+    organizationId: input.organizationId,
+    messageId: message.id,
+    summary: `Quarantined message '${message.subject}' released to ${targetFolder}`,
+  });
+
+  broadcastExchangeEvent({
+    type: 'EMAIL_RECEIVED',
+    organizationId: input.organizationId,
+    mailboxId: message.mailboxId,
+    messageId: message.id,
+    summary: `Quarantined message released to your ${targetFolder}`,
+  });
+
+  return { success: true, messageId: updated.id, targetFolder };
+}
+
+export async function rejectQuarantinedMessageDb(input: {
+  organizationId: string;
+  messageId: string;
+  reason?: string;
+  actorEmail?: string;
+}) {
+  const message = await prisma.emailMessage.findFirst({
+    where: { id: input.messageId, organizationId: input.organizationId },
+  });
+  if (!message) throw new Error('Quarantined message not found');
+
+  const deletedFolderId = await ensureSystemFolder(
+    input.organizationId,
+    message.mailboxId,
+    'DELETED'
+  );
+
+  await prisma.emailMessage.update({
+    where: { id: message.id },
+    data: {
+      folderId: deletedFolderId,
+      deletedAt: new Date(),
+    },
+  });
+
+  if (message.internetMessageId) {
+    await prisma.mailDelivery.updateMany({
+      where: {
+        organizationId: input.organizationId,
+        internetMessageId: message.internetMessageId,
+      },
+      data: {
+        status: 'REJECTED',
+        diagnosticText: `Admin rejected quarantined message: ${input.reason ?? 'Security violation'}`,
+      },
+    });
+  }
+
+  await recordAuditLogDb({
+    organizationId: input.organizationId,
+    actorEmail: input.actorEmail ?? 'admin@vanguard-exchange.local',
+    action: 'QUARANTINE_REJECTED',
+    targetType: 'EmailMessage',
+    targetId: message.id,
+    details: `Admin rejected/purged quarantined message '${message.subject}': ${input.reason ?? 'Policy violation'}`,
+  });
+
+  broadcastExchangeEvent({
+    type: 'QUARANTINE_UPDATED',
+    organizationId: input.organizationId,
+    messageId: message.id,
+    summary: `Quarantined message '${message.subject}' rejected/purged`,
+  });
+
+  return { success: true, messageId: message.id };
 }

@@ -22,6 +22,7 @@ import {
   MailOpen,
   Paperclip,
   PenSquare,
+  Pin,
   Reply,
   ReplyAll,
   Search,
@@ -208,6 +209,19 @@ export function MailWorkspace({
     return { system: counts, custom: customCounts };
   }, [messages, selectedMailboxFilter]);
 
+  const [beforeDate, setBeforeDate] = useState('');
+  const [afterDate, setAfterDate] = useState('');
+  const [quickReplyMode, setQuickReplyMode] = useState<'REPLY' | 'REPLY_ALL'>('REPLY');
+
+  const handleTogglePin = async (msg: EmailMessageView) => {
+    const isPinned = msg.categories.includes('Pinned');
+    if (isPinned) {
+      await onMutateMessages([msg.id], 'REMOVE_CATEGORY', { category: 'Pinned' });
+    } else {
+      await onMutateMessages([msg.id], 'ADD_CATEGORY', { category: 'Pinned' });
+    }
+  };
+
   const filteredMessages = useMemo(() => {
     return filterMessagesAdvanced(messages, {
       folder: selectedFolder,
@@ -218,6 +232,8 @@ export function MailWorkspace({
       hasAttachmentsOnly,
       importance: importanceFilter,
       category: categoryFilter,
+      beforeDate: beforeDate || undefined,
+      afterDate: afterDate || undefined,
     });
   }, [
     messages,
@@ -229,14 +245,22 @@ export function MailWorkspace({
     hasAttachmentsOnly,
     importanceFilter,
     categoryFilter,
+    beforeDate,
+    afterDate,
   ]);
 
   const displayRows = useMemo(() => {
     if (!conversationView) {
-      return filteredMessages.map((msg) => ({
+      const rows = filteredMessages.map((msg) => ({
         lead: msg,
         threadMessages: [msg],
       }));
+      return rows.sort((a, b) => {
+        const aPinned = a.lead.categories.includes('Pinned') ? 1 : 0;
+        const bPinned = b.lead.categories.includes('Pinned') ? 1 : 0;
+        if (aPinned !== bPinned) return bPinned - aPinned;
+        return Date.parse(b.lead.receivedAt) - Date.parse(a.lead.receivedAt);
+      });
     }
     const grouped = new Map<string, EmailMessageView[]>();
     for (const msg of filteredMessages) {
@@ -244,12 +268,18 @@ export function MailWorkspace({
       list.push(msg);
       grouped.set(msg.threadId, list);
     }
-    return Array.from(grouped.values()).map((items) => {
+    const rows = Array.from(grouped.values()).map((items) => {
       const sorted = [...items].sort((a, b) => Date.parse(b.receivedAt) - Date.parse(a.receivedAt));
       return {
         lead: sorted[0],
         threadMessages: sorted.reverse(),
       };
+    });
+    return rows.sort((a, b) => {
+      const aPinned = a.lead.categories.includes('Pinned') ? 1 : 0;
+      const bPinned = b.lead.categories.includes('Pinned') ? 1 : 0;
+      if (aPinned !== bPinned) return bPinned - aPinned;
+      return Date.parse(b.lead.receivedAt) - Date.parse(a.lead.receivedAt);
     });
   }, [filteredMessages, conversationView]);
 
@@ -892,43 +922,125 @@ export function MailWorkspace({
               </button>
             </div>
 
+            {/* Quick Operator Helper Chips */}
+            <div className="flex items-center gap-1 overflow-x-auto pb-0.5 text-[11px]">
+              <span className="text-[#8a8886] shrink-0 text-[10px] uppercase font-semibold">Filter:</span>
+              {[
+                { label: 'Has Attachments', query: 'has:attachment' },
+                { label: 'Unread', query: 'is:unread' },
+                { label: 'Flagged', query: 'is:flagged' },
+                { label: 'Pinned', query: 'category:Pinned' },
+                { label: 'High Priority', query: 'importance:high' },
+              ].map((chip) => {
+                const isActive = searchQuery.includes(chip.query);
+                return (
+                  <button
+                    key={chip.query}
+                    type="button"
+                    onClick={() => {
+                      if (isActive) {
+                        setSearchQuery((prev) => prev.replace(chip.query, '').trim());
+                      } else {
+                        setSearchQuery((prev) => (prev ? `${prev} ${chip.query}` : chip.query));
+                      }
+                    }}
+                    className={`px-2 py-0.5 rounded-full border shrink-0 font-medium transition-colors cursor-pointer text-[10.5px] ${
+                      isActive
+                        ? 'bg-[#0f6cbd] text-white border-[#0f6cbd]'
+                        : 'border-[#d1d1d1] dark:border-[#3d3d3d] text-[#616161] dark:text-[#adadad] hover:border-[#0f6cbd]'
+                    }`}
+                  >
+                    {chip.label}
+                  </button>
+                );
+              })}
+            </div>
+
             {showFilters && (
-              <div className="grid grid-cols-3 gap-1.5 pb-1 text-xs">
-                <label className="flex items-center gap-1.5 px-2 py-1 rounded border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] cursor-pointer truncate">
-                  <input
-                    type="checkbox"
-                    checked={hasAttachmentsOnly}
-                    onChange={(e) => setHasAttachmentsOnly(e.target.checked)}
-                    className="w-3.5 h-3.5 accent-[#0f6cbd]"
-                  />
-                  <span className="truncate">{t.hasAttachmentsFilter}</span>
-                </label>
+              <div className="flex flex-col gap-1.5 pb-1 text-xs">
+                <div className="grid grid-cols-3 gap-1.5">
+                  <label className="flex items-center gap-1.5 px-2 py-1 rounded border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] cursor-pointer truncate">
+                    <input
+                      type="checkbox"
+                      checked={hasAttachmentsOnly}
+                      onChange={(e) => setHasAttachmentsOnly(e.target.checked)}
+                      className="w-3.5 h-3.5 accent-[#0f6cbd]"
+                    />
+                    <span className="truncate">{t.hasAttachmentsFilter}</span>
+                  </label>
 
-                <select
-                  aria-label={t.importance}
-                  value={importanceFilter}
-                  onChange={(e) => setImportanceFilter(e.target.value as EmailImportance | 'ALL')}
-                  className="px-2 py-1 rounded border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-xs"
-                >
-                  <option value="ALL">{t.allPrioritiesOption}</option>
-                  <option value="HIGH">{t.importanceHigh}</option>
-                  <option value="NORMAL">{t.importanceNormal}</option>
-                  <option value="LOW">{t.importanceLow}</option>
-                </select>
+                  <select
+                    aria-label={t.importance}
+                    value={importanceFilter}
+                    onChange={(e) => setImportanceFilter(e.target.value as EmailImportance | 'ALL')}
+                    className="px-2 py-1 rounded border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-xs"
+                  >
+                    <option value="ALL">{t.allPrioritiesOption}</option>
+                    <option value="HIGH">{t.importanceHigh}</option>
+                    <option value="NORMAL">{t.importanceNormal}</option>
+                    <option value="LOW">{t.importanceLow}</option>
+                  </select>
 
-                <select
-                  aria-label={t.addCategoryAction}
-                  value={categoryFilter}
-                  onChange={(e) => setCategoryFilter(e.target.value)}
-                  className="px-2 py-1 rounded border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-xs"
+                  <select
+                    aria-label={t.addCategoryAction}
+                    value={categoryFilter}
+                    onChange={(e) => setCategoryFilter(e.target.value)}
+                    className="px-2 py-1 rounded border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-xs"
+                  >
+                    <option value="ALL">{t.allCategoriesOption}</option>
+                    {allCategories.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                  <div className="flex items-center gap-1 px-2 py-0.5 rounded border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414]">
+                    <span className="text-[#8a8886] shrink-0">After:</span>
+                    <input
+                      type="date"
+                      value={afterDate}
+                      onChange={(e) => setAfterDate(e.target.value)}
+                      className="w-full bg-transparent text-xs text-[#242424] dark:text-[#f5f5f5] focus:outline-none"
+                    />
+                  </div>
+                  <div className="flex items-center gap-1 px-2 py-0.5 rounded border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414]">
+                    <span className="text-[#8a8886] shrink-0">Before:</span>
+                    <input
+                      type="date"
+                      value={beforeDate}
+                      onChange={(e) => setBeforeDate(e.target.value)}
+                      className="w-full bg-transparent text-xs text-[#242424] dark:text-[#f5f5f5] focus:outline-none"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {(Boolean(searchQuery.trim()) ||
+              Boolean(afterDate) ||
+              Boolean(beforeDate) ||
+              hasAttachmentsOnly ||
+              importanceFilter !== 'ALL' ||
+              categoryFilter !== 'ALL') && (
+              <div className="flex items-center justify-between text-[11px] text-[#0f6cbd] dark:text-[#62abf5] bg-[#ebf3fc] dark:bg-[#132b45] px-2.5 py-1 rounded">
+                <span>Found {filteredMessages.length} matching message(s)</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setAfterDate('');
+                    setBeforeDate('');
+                    setHasAttachmentsOnly(false);
+                    setImportanceFilter('ALL');
+                    setCategoryFilter('ALL');
+                  }}
+                  className="font-semibold underline cursor-pointer"
                 >
-                  <option value="ALL">{t.allCategoriesOption}</option>
-                  {allCategories.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
+                  Clear all
+                </button>
               </div>
             )}
 
@@ -1112,7 +1224,12 @@ export function MailWorkspace({
                             {t.highImportance}
                           </span>
                         )}
-                        {msg.categories.slice(0, 2).map((cat) => (
+                        {msg.categories.includes('Pinned') && (
+                          <span className="text-[#0f6cbd] dark:text-[#479ef5] font-semibold inline-flex items-center gap-0.5">
+                            <Pin className="w-2.5 h-2.5" /> Pinned
+                          </span>
+                        )}
+                        {msg.categories.filter((c) => c !== 'Pinned').slice(0, 2).map((cat) => (
                           <span
                             key={cat}
                             className="text-[#0f6cbd] dark:text-[#62abf5] font-medium"
@@ -1125,9 +1242,23 @@ export function MailWorkspace({
 
                     <button
                       type="button"
+                      onClick={() => handleTogglePin(msg)}
+                      aria-label={`Pin '${msg.subject}'`}
+                      title={msg.categories.includes('Pinned') ? 'Unpin message' : 'Pin to top'}
+                      className={`min-w-[44px] min-h-[44px] lg:min-w-[28px] lg:min-h-[28px] flex items-center justify-center p-2 lg:p-1 rounded-md hover:bg-[#e6e6e6] dark:hover:bg-[#333333] cursor-pointer ${
+                        msg.categories.includes('Pinned')
+                          ? 'text-[#0f6cbd] dark:text-[#479ef5]'
+                          : 'text-[#8a8886] dark:text-[#707070]'
+                      }`}
+                    >
+                      <Pin className="w-4 h-4 lg:w-3.5 lg:h-3.5" />
+                    </button>
+
+                    <button
+                      type="button"
                       onClick={() => onMutateMessages([msg.id], 'TOGGLE_FLAG')}
                       aria-label={`Flag '${msg.subject}'`}
-                      className={`min-w-[44px] min-h-[44px] lg:min-w-[28px] lg:min-h-[28px] flex items-center justify-center p-2 lg:p-1 rounded-md hover:bg-[#e6e6e6] dark:hover:bg-[#333333] ${
+                      className={`min-w-[44px] min-h-[44px] lg:min-w-[28px] lg:min-h-[28px] flex items-center justify-center p-2 lg:p-1 rounded-md hover:bg-[#e6e6e6] dark:hover:bg-[#333333] cursor-pointer ${
                         msg.isFlagged
                           ? 'text-[#c50f1f] dark:text-[#f87171]'
                           : 'text-[#8a8886] dark:text-[#707070]'
@@ -1533,25 +1664,55 @@ export function MailWorkspace({
                     onSubmit={handleSendQuickReply}
                     className="rounded-lg border border-[#e0e0e0] dark:border-[#2e2e2e] bg-white dark:bg-[#1f1f1f] p-3 flex flex-col gap-2 shadow-2xs"
                   >
+                    {/* Canned Quick Responses */}
+                    <div className="flex items-center gap-1.5 overflow-x-auto text-[11px] pb-0.5">
+                      <span className="text-[#8a8886] shrink-0 text-[10px] uppercase font-semibold">Quick:</span>
+                      {[
+                        'Confirmed, thank you.',
+                        'Understood, reviewing now.',
+                        'Looking into this shortly.',
+                        'Received with thanks.',
+                      ].map((canned) => (
+                        <button
+                          key={canned}
+                          type="button"
+                          onClick={() => setQuickReplyText(canned)}
+                          className="px-2 py-0.5 rounded-full border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] hover:bg-[#ebf3fc] dark:hover:bg-[#132b45] text-[#616161] dark:text-[#adadad] shrink-0 cursor-pointer text-[10.5px]"
+                        >
+                          "{canned}"
+                        </button>
+                      ))}
+                    </div>
+
                     <textarea
                       rows={2}
                       dir="auto"
                       value={quickReplyText}
                       onChange={(e) => setQuickReplyText(e.target.value)}
+                      onKeyDown={(e) => {
+                        if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                          e.preventDefault();
+                          handleSendQuickReply(e);
+                        }
+                      }}
                       placeholder={t.quickReplyPlaceholder}
                       className="w-full px-3 py-2 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-xs text-[#242424] dark:text-[#f5f5f5] focus:outline-none focus:border-[#0f6cbd]"
                     />
                     <div className="flex items-center justify-between gap-2">
-                      <span dir="ltr" className="text-[11px] font-mono text-[#616161] dark:text-[#adadad] truncate">
-                        {t.reply}: {activeMessage.fromAddress}
-                      </span>
+                      <div className="flex items-center gap-2 text-[11px]">
+                        <span dir="ltr" className="font-mono text-[#616161] dark:text-[#adadad] truncate">
+                          {t.reply}: {activeMessage.fromAddress}
+                        </span>
+                        <span className="text-[#8a8886]">·</span>
+                        <span className="text-[10px] text-[#8a8886]">Ctrl+Enter to send</span>
+                      </div>
                       <button
                         type="submit"
                         disabled={sendingQuickReply || !quickReplyText.trim()}
-                        className="px-3 py-1.5 rounded-md bg-[#0f6cbd] hover:bg-[#115ea3] dark:bg-[#479ef5] dark:text-[#0b141f] text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 shrink-0"
+                        className="px-3 py-1.5 rounded-md bg-[#0f6cbd] hover:bg-[#115ea3] dark:bg-[#479ef5] dark:text-[#0b141f] text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 shrink-0 cursor-pointer"
                       >
                         <Send className="w-3.5 h-3.5 rtl:-scale-x-100" />
-                        <span>{t.sendQuickReplyBtn}</span>
+                        <span>{sendingQuickReply ? 'Sending...' : t.sendQuickReplyBtn}</span>
                       </button>
                     </div>
                   </form>

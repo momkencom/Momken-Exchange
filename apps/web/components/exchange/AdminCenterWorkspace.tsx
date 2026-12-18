@@ -1,13 +1,16 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
   Check,
+  CheckCircle2,
   Copy,
   Database,
   Download,
   Globe,
+  Inbox,
   KeyRound,
   Layers,
   Lock,
@@ -16,6 +19,8 @@ import {
   Search,
   Server,
   Shield,
+  ShieldAlert,
+  Trash2,
   Users,
   X,
 } from 'lucide-react';
@@ -51,7 +56,7 @@ interface AdminCenterWorkspaceProps {
   onRefreshWorkspace: () => Promise<void>;
 }
 
-export type AdminTab = 'OVERVIEW' | 'MAILBOXES' | 'DOMAINS' | 'RULES_AUDIT' | 'ARCHITECTURE';
+export type AdminTab = 'OVERVIEW' | 'MAILBOXES' | 'DOMAINS' | 'RULES_AUDIT' | 'QUARANTINE' | 'ARCHITECTURE';
 
 export function AdminCenterWorkspace({
   locale = 'en',
@@ -125,6 +130,104 @@ export function AdminCenterWorkspace({
 
   // Health probe status
   const [webHealthOk, setWebHealthOk] = useState<boolean | null>(null);
+
+  // Quarantine Queue state
+  interface QuarantinedEntry {
+    id: string;
+    internetMessageId: string | null;
+    mailboxId: string;
+    mailboxAddress: string;
+    mailboxName: string;
+    fromAddress: string;
+    fromName: string;
+    subject: string;
+    snippet: string;
+    receivedAt: string;
+    spfResult: string;
+    dkimResult: string;
+    dmarcResult: string;
+    hasAttachments: boolean;
+    attachmentCount: number;
+    categories: string[];
+    diagnosticText: string;
+    clientIp: string;
+    tlsVersion: string;
+  }
+  const [quarantinedItems, setQuarantinedItems] = useState<QuarantinedEntry[]>([]);
+  const [quarantineLoading, setQuarantineLoading] = useState(false);
+  const [quarantineNotice, setQuarantineNotice] = useState<string | null>(null);
+  const [quarantineSearch, setQuarantineSearch] = useState('');
+
+  const fetchQuarantine = useCallback(async () => {
+    setQuarantineLoading(true);
+    try {
+      const res = await fetch(
+        `/api/exchange/quarantine?organizationId=${encodeURIComponent(organization.id)}`,
+        { cache: 'no-store' }
+      );
+      if (res.ok) {
+        const data = (await res.json()) as { quarantinedMessages: QuarantinedEntry[] };
+        setQuarantinedItems(data.quarantinedMessages || []);
+      }
+    } finally {
+      setQuarantineLoading(false);
+    }
+  }, [organization.id]);
+
+  useEffect(() => {
+    if (tab === 'QUARANTINE') {
+      fetchQuarantine();
+    }
+  }, [tab, fetchQuarantine]);
+
+  const handleReleaseQuarantine = async (messageId: string) => {
+    setQuarantineNotice('Releasing message to user inbox...');
+    try {
+      const res = await fetch('/api/exchange/quarantine', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          organizationId: organization.id,
+          messageId,
+          action: 'RELEASE',
+        }),
+      });
+      if (res.ok) {
+        setQuarantineNotice('Message released to recipient inbox.');
+        await fetchQuarantine();
+        await onRefreshWorkspace();
+      } else {
+        setQuarantineNotice('Failed to release message.');
+      }
+    } catch {
+      setQuarantineNotice('Failed to release message.');
+    }
+  };
+
+  const handleRejectQuarantine = async (messageId: string) => {
+    setQuarantineNotice('Rejecting and purging quarantined message...');
+    try {
+      const res = await fetch('/api/exchange/quarantine', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          organizationId: organization.id,
+          messageId,
+          action: 'REJECT',
+          reason: 'Security violation (DMARC / anti-spoofing policy)',
+        }),
+      });
+      if (res.ok) {
+        setQuarantineNotice('Message rejected and purged.');
+        await fetchQuarantine();
+        await onRefreshWorkspace();
+      } else {
+        setQuarantineNotice('Failed to reject message.');
+      }
+    } catch {
+      setQuarantineNotice('Failed to reject message.');
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -499,6 +602,7 @@ export function AdminCenterWorkspace({
                 { id: 'MAILBOXES', label: t.adminShortMailboxes },
                 { id: 'DOMAINS', label: t.adminDomains },
                 { id: 'RULES_AUDIT', label: t.adminRulesAudit },
+                { id: 'QUARANTINE', label: t.adminQuarantineQueue },
                 { id: 'ARCHITECTURE', label: t.adminArchitecture },
               ] as const
             ).map((item) => (
@@ -515,6 +619,209 @@ export function AdminCenterWorkspace({
                 {item.label}
               </button>
             ))}
+          </div>
+        </div>
+      )}
+
+      {tab === 'QUARANTINE' && (
+        <div className="flex flex-col gap-4 text-start">
+          {/* Top KPI Cards for Quarantine */}
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+            <div className="p-3.5 rounded-lg border border-[#e0e0e0] dark:border-[#2e2e2e] bg-white dark:bg-[#1f1f1f] shadow-2xs">
+              <span className="text-[11px] font-semibold text-[#616161] dark:text-[#adadad] uppercase tracking-wider block">
+                Total Quarantined
+              </span>
+              <span className="text-xl font-bold text-[#c50f1f] dark:text-rose-400 mt-1 block tabular-nums">
+                {quarantinedItems.length}
+              </span>
+            </div>
+            <div className="p-3.5 rounded-lg border border-[#e0e0e0] dark:border-[#2e2e2e] bg-white dark:bg-[#1f1f1f] shadow-2xs">
+              <span className="text-[11px] font-semibold text-[#616161] dark:text-[#adadad] uppercase tracking-wider block">
+                DMARC Failures
+              </span>
+              <span className="text-xl font-bold text-amber-600 dark:text-amber-400 mt-1 block tabular-nums">
+                {quarantinedItems.filter((m) => m.dmarcResult === 'fail').length}
+              </span>
+            </div>
+            <div className="p-3.5 rounded-lg border border-[#e0e0e0] dark:border-[#2e2e2e] bg-white dark:bg-[#1f1f1f] shadow-2xs">
+              <span className="text-[11px] font-semibold text-[#616161] dark:text-[#adadad] uppercase tracking-wider block">
+                SPF / DKIM Alerts
+              </span>
+              <span className="text-xl font-bold text-[#242424] dark:text-white mt-1 block tabular-nums">
+                {quarantinedItems.filter((m) => m.spfResult === 'fail' || m.dkimResult === 'fail').length}
+              </span>
+            </div>
+            <div className="p-3.5 rounded-lg border border-[#e0e0e0] dark:border-[#2e2e2e] bg-white dark:bg-[#1f1f1f] shadow-2xs">
+              <span className="text-[11px] font-semibold text-[#616161] dark:text-[#adadad] uppercase tracking-wider block">
+                Dangerous Attachments
+              </span>
+              <span className="text-xl font-bold text-[#0f6cbd] dark:text-[#479ef5] mt-1 block tabular-nums">
+                {quarantinedItems.filter((m) => m.hasAttachments).length}
+              </span>
+            </div>
+          </div>
+
+          {/* Quarantine Notice */}
+          {quarantineNotice && (
+            <div className="p-3 rounded-lg bg-[#ebf3fc] dark:bg-[#132b45] border border-[#0f6cbd] dark:border-[#479ef5] text-xs font-semibold text-[#0f6cbd] dark:text-[#62abf5] flex items-center justify-between">
+              <span>{quarantineNotice}</span>
+              <button
+                type="button"
+                onClick={() => setQuarantineNotice(null)}
+                className="text-xs hover:underline cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
+          {/* Main Quarantine Container */}
+          <div className="border border-[#e0e0e0] dark:border-[#2e2e2e] rounded-xl lg:rounded-lg bg-white dark:bg-[#1f1f1f] p-4 md:p-5 shadow-2xs">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#e0e0e0] dark:border-[#2e2e2e]">
+              <div>
+                <h3 className="text-sm font-semibold text-[#242424] dark:text-white flex items-center gap-2">
+                  <ShieldAlert className="w-4 h-4 text-[#c50f1f] dark:text-rose-400" />
+                  <span>Security Quarantine Queue</span>
+                </h3>
+                <p className="text-xs text-[#616161] dark:text-[#adadad] mt-0.5">
+                  Review suspicious inbound messages stopped by DMARC, SPF, or transport rules before release.
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-[#616161] dark:text-[#adadad] absolute top-2.5 start-2.5 pointer-events-none" />
+                  <input
+                    type="search"
+                    value={quarantineSearch}
+                    onChange={(e) => setQuarantineSearch(e.target.value)}
+                    placeholder="Filter quarantined..."
+                    className="w-full sm:w-56 min-h-[32px] ps-8 pe-2.5 py-1 text-xs rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-[#242424] dark:text-[#f5f5f5]"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={fetchQuarantine}
+                  disabled={quarantineLoading}
+                  className="px-2.5 py-1 min-h-[32px] rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] hover:bg-[#f0f0f0] dark:hover:bg-[#242424] text-xs font-medium text-[#242424] dark:text-white shrink-0"
+                >
+                  {quarantineLoading ? 'Refreshing...' : 'Refresh'}
+                </button>
+              </div>
+            </div>
+
+            <div className="divide-y divide-[#ededed] dark:divide-[#292929] mt-2">
+              {quarantinedItems.length === 0 ? (
+                <div className="py-12 text-center flex flex-col items-center justify-center gap-2">
+                  <CheckCircle2 className="w-8 h-8 text-emerald-600 dark:text-emerald-400" />
+                  <p className="text-sm font-semibold text-[#242424] dark:text-white">
+                    Quarantine Queue is Clear
+                  </p>
+                  <p className="text-xs text-[#616161] dark:text-[#adadad] max-w-md">
+                    No inbound emails are currently quarantined for organization '{organization.name}'. Suspicious messages will appear here for administrator review.
+                  </p>
+                </div>
+              ) : (
+                quarantinedItems
+                  .filter((item) => {
+                    if (!quarantineSearch.trim()) return true;
+                    const query = quarantineSearch.toLowerCase();
+                    return (
+                      item.subject.toLowerCase().includes(query) ||
+                      item.fromAddress.toLowerCase().includes(query) ||
+                      item.fromName.toLowerCase().includes(query) ||
+                      item.mailboxAddress.toLowerCase().includes(query)
+                    );
+                  })
+                  .map((item) => (
+                    <div key={item.id} className="py-3.5 flex flex-col gap-2">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="font-semibold text-xs text-[#242424] dark:text-white">
+                            {item.subject || '(No Subject)'}
+                          </span>
+                          {item.hasAttachments && (
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-rose-100 dark:bg-rose-950/40 text-[#c50f1f] dark:text-rose-400 border border-rose-200 dark:border-rose-900/50">
+                              {item.attachmentCount} Attachment(s)
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-[11px] text-[#616161] dark:text-[#adadad] tabular-nums">
+                          {formatUtcFullDateTime(item.receivedAt, locale)}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <span className="font-mono text-[#616161] dark:text-[#adadad]">
+                          From: <strong className="text-[#242424] dark:text-white">{item.fromAddress}</strong>
+                        </span>
+                        <span className="text-[#8a8886]">·</span>
+                        <span className="font-mono text-[#616161] dark:text-[#adadad]">
+                          Target Mailbox: <strong className="text-[#242424] dark:text-white">{item.mailboxAddress}</strong>
+                        </span>
+                      </div>
+
+                      {/* Security Assessment Badges */}
+                      <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-mono font-semibold uppercase ${
+                            item.dmarcResult === 'pass'
+                              ? 'bg-emerald-100 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300'
+                              : 'bg-rose-100 dark:bg-rose-950/40 text-rose-800 dark:text-rose-300'
+                          }`}
+                        >
+                          DMARC: {item.dmarcResult || 'none'}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-mono font-semibold uppercase ${
+                            item.spfResult === 'pass'
+                              ? 'bg-emerald-100 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300'
+                              : 'bg-amber-100 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300'
+                          }`}
+                        >
+                          SPF: {item.spfResult || 'none'}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-mono font-semibold uppercase ${
+                            item.dkimResult === 'pass'
+                              ? 'bg-emerald-100 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300'
+                              : 'bg-amber-100 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300'
+                          }`}
+                        >
+                          DKIM: {item.dkimResult || 'none'}
+                        </span>
+                        <span className="text-[11px] text-[#616161] dark:text-[#adadad] italic ms-1">
+                          {item.diagnosticText}
+                        </span>
+                      </div>
+
+                      <p className="text-xs text-[#424242] dark:text-[#d6d6d6] bg-[#fafafa] dark:bg-[#141414] p-2 rounded border border-[#ededed] dark:border-[#292929] line-clamp-2">
+                        {item.snippet}
+                      </p>
+
+                      {/* Action Bar */}
+                      <div className="flex items-center gap-2 mt-1">
+                        <button
+                          type="button"
+                          onClick={() => handleReleaseQuarantine(item.id)}
+                          className="px-3 py-1 rounded-md bg-[#0f6cbd] hover:bg-[#115ea3] dark:bg-[#479ef5] dark:text-[#0b141f] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                        >
+                          <Inbox className="w-3.5 h-3.5" />
+                          <span>Release to Inbox</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRejectQuarantine(item.id)}
+                          className="px-3 py-1 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] hover:bg-rose-50 dark:hover:bg-rose-950/30 text-[#c50f1f] dark:text-rose-400 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Reject & Purge</span>
+                        </button>
+                      </div>
+                    </div>
+                  ))
+              )}
+            </div>
           </div>
         </div>
       )}

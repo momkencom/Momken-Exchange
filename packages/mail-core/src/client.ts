@@ -117,13 +117,75 @@ export interface AdvancedMailFilter {
   hasAttachmentsOnly?: boolean;
   importance?: EmailImportance | 'ALL';
   category?: string | 'ALL';
+  beforeDate?: string;
+  afterDate?: string;
+}
+
+export interface ParsedSearchQuery {
+  freeText: string;
+  from?: string;
+  to?: string;
+  subject?: string;
+  hasAttachment?: boolean;
+  isUnread?: boolean;
+  isRead?: boolean;
+  isFlagged?: boolean;
+  importance?: EmailImportance;
+  category?: string;
+  beforeDate?: number;
+  afterDate?: number;
+}
+
+export function parseEmailSearchQuery(query: string): ParsedSearchQuery {
+  const result: ParsedSearchQuery = { freeText: '' };
+  const tokens = query.trim().split(/\s+/);
+  const freeTextTokens: string[] = [];
+
+  for (const token of tokens) {
+    if (!token) continue;
+    const lower = token.toLowerCase();
+
+    if (lower.startsWith('from:')) {
+      result.from = token.slice(5).trim().toLowerCase();
+    } else if (lower.startsWith('to:')) {
+      result.to = token.slice(3).trim().toLowerCase();
+    } else if (lower.startsWith('subject:')) {
+      result.subject = token.slice(8).trim().toLowerCase();
+    } else if (lower === 'has:attachment' || lower === 'has:attachments') {
+      result.hasAttachment = true;
+    } else if (lower === 'is:unread') {
+      result.isUnread = true;
+    } else if (lower === 'is:read') {
+      result.isRead = true;
+    } else if (lower === 'is:flagged') {
+      result.isFlagged = true;
+    } else if (lower.startsWith('importance:')) {
+      const imp = token.slice(11).toUpperCase();
+      if (imp === 'HIGH' || imp === 'LOW' || imp === 'NORMAL') {
+        result.importance = imp as EmailImportance;
+      }
+    } else if (lower.startsWith('category:')) {
+      result.category = token.slice(9).trim().toLowerCase();
+    } else if (lower.startsWith('before:')) {
+      const ts = Date.parse(token.slice(7));
+      if (!Number.isNaN(ts)) result.beforeDate = ts;
+    } else if (lower.startsWith('after:')) {
+      const ts = Date.parse(token.slice(6));
+      if (!Number.isNaN(ts)) result.afterDate = ts;
+    } else {
+      freeTextTokens.push(token);
+    }
+  }
+
+  result.freeText = freeTextTokens.join(' ').trim().toLowerCase();
+  return result;
 }
 
 export function filterMessagesAdvanced(
   messages: EmailMessageView[],
   filter: AdvancedMailFilter
 ): EmailMessageView[] {
-  const q = (filter.searchQuery ?? '').trim().toLowerCase();
+  const q = (filter.searchQuery ?? '').trim();
 
   return messages.filter((msg) => {
     if (filter.customFolderName) {
@@ -143,11 +205,85 @@ export function filterMessagesAdvanced(
       return false;
     }
 
+    if (filter.beforeDate) {
+      const limit = Date.parse(filter.beforeDate);
+      const msgTs = Date.parse(msg.receivedAt);
+      if (!Number.isNaN(limit) && !Number.isNaN(msgTs) && msgTs >= limit) return false;
+    }
+
+    if (filter.afterDate) {
+      const limit = Date.parse(filter.afterDate);
+      const msgTs = Date.parse(msg.receivedAt);
+      if (!Number.isNaN(limit) && !Number.isNaN(msgTs) && msgTs <= limit) return false;
+    }
+
     if (q) {
-      const hay = `${msg.subject} ${msg.fromName} ${msg.fromAddress} ${msg.snippet} ${msg.internetMessageId} ${msg.categories.join(' ')}`.toLowerCase();
-      if (!hay.includes(q)) return false;
+      const parsed = parseEmailSearchQuery(q);
+
+      if (parsed.from) {
+        const fromMatches =
+          msg.fromAddress.toLowerCase().includes(parsed.from) ||
+          msg.fromName.toLowerCase().includes(parsed.from);
+        if (!fromMatches) return false;
+      }
+
+      if (parsed.to) {
+        const toMatches = msg.toRecipients.some(
+          (r) =>
+            r.address.toLowerCase().includes(parsed.to!) ||
+            r.displayName.toLowerCase().includes(parsed.to!)
+        );
+        if (!toMatches) return false;
+      }
+
+      if (parsed.subject) {
+        if (!msg.subject.toLowerCase().includes(parsed.subject)) return false;
+      }
+
+      if (parsed.hasAttachment !== undefined) {
+        if (msg.hasAttachments !== parsed.hasAttachment) return false;
+      }
+
+      if (parsed.isUnread !== undefined) {
+        if (msg.isRead === parsed.isUnread) return false;
+      }
+
+      if (parsed.isRead !== undefined) {
+        if (msg.isRead !== parsed.isRead) return false;
+      }
+
+      if (parsed.isFlagged !== undefined) {
+        if (msg.isFlagged !== parsed.isFlagged) return false;
+      }
+
+      if (parsed.importance) {
+        if (msg.importance !== parsed.importance) return false;
+      }
+
+      if (parsed.category) {
+        const hasCategory = msg.categories.some((c) =>
+          c.toLowerCase().includes(parsed.category!)
+        );
+        if (!hasCategory) return false;
+      }
+
+      if (parsed.beforeDate) {
+        const msgTs = Date.parse(msg.receivedAt);
+        if (!Number.isNaN(msgTs) && msgTs >= parsed.beforeDate) return false;
+      }
+
+      if (parsed.afterDate) {
+        const msgTs = Date.parse(msg.receivedAt);
+        if (!Number.isNaN(msgTs) && msgTs <= parsed.afterDate) return false;
+      }
+
+      if (parsed.freeText) {
+        const hay = `${msg.subject} ${msg.fromName} ${msg.fromAddress} ${msg.snippet} ${msg.bodyText} ${msg.internetMessageId} ${msg.categories.join(' ')}`.toLowerCase();
+        if (!hay.includes(parsed.freeText)) return false;
+      }
     }
 
     return true;
   });
 }
+

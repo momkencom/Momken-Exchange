@@ -631,6 +631,7 @@ export async function getTenantDataset(organizationId: string): Promise<Exchange
   const deliveryViews: MailDeliveryView[] = deliveries.map((d) => ({
     id: d.id,
     organizationId: d.organizationId,
+    messageId: d.messageId ?? undefined,
     internetMessageId: d.internetMessageId,
     direction: d.direction as DeliveryDirection,
     senderAddress: d.senderAddress,
