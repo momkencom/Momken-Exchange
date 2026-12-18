@@ -1,5 +1,6 @@
 FROM node:22-alpine AS builder
 WORKDIR /app
+ENV NODE_ENV=development
 
 COPY package*.json ./
 COPY apps/api ./apps/api
@@ -8,6 +9,7 @@ COPY packages ./packages
 RUN npm install --no-audit --no-fund
 RUN npm run --prefix packages/database db:generate:postgresql
 RUN npm run build --workspace=apps/api
+RUN npm prune --omit=dev
 
 FROM node:22-alpine AS runner
 WORKDIR /app
