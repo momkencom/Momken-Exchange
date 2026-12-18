@@ -46,7 +46,7 @@ export async function GET(req: NextRequest) {
       organizationId,
       status: 'QUARANTINED',
     },
-    orderBy: { createdAt: 'desc' },
+    orderBy: { processedAt: 'desc' },
     take: 50,
   });
 
