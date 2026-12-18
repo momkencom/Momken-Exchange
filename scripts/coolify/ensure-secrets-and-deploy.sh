@@ -67,10 +67,13 @@ for key in ACCESS_TOKEN_SECRET INGEST_SHARED_SECRET; do
       '[.[] | select(.key == $key and (.is_preview // false) == $preview)] | first // empty' "$env_file")"
     if [[ -z "$entry" ]]; then
       value="$(openssl rand -hex 32)"
-      jq -n --arg key "$key" --arg value "$value" --argjson preview "$preview" --arg marker "$MARKER" \
-        '{key:$key,value:$value,is_preview:$preview,is_literal:true,is_multiline:false,is_shown_once:true,is_runtime:true,is_buildtime:true,comment:$marker}' > "$workdir/body.json"
+      jq -n --arg key "$key" --arg value "$value" --argjson preview "$preview" \
+        '{key:$key,value:$value,is_preview:$preview,is_literal:true,is_multiline:false,is_shown_once:false}' > "$workdir/body.json"
       api POST "/applications/$APP_UUID/envs" "$workdir/body.json"
-      echo "Created $key (preview=$preview)."
+      jq -n --arg key "$key" --arg value "$value" --argjson preview "$preview" --arg marker "$MARKER" \
+        '{key:$key,value:$value,is_preview:$preview,is_shown_once:true,is_runtime:true,is_buildtime:true,comment:$marker}' > "$workdir/body.json"
+      api PATCH "/applications/$APP_UUID/envs" "$workdir/body.json"
+      echo "Created and configured $key (preview=$preview)."
       unset value
       continue
     fi
@@ -105,11 +108,13 @@ done
 echo "Verifying all four environment entries..."
 api GET "/applications/$APP_UUID/envs"
 jq -e --arg marker "$MARKER" '
-  [ ["ACCESS_TOKEN_SECRET",false], ["ACCESS_TOKEN_SECRET",true],
-    ["INGEST_SHARED_SECRET",false], ["INGEST_SHARED_SECRET",true] ] as $required
+  . as $envs
+  | [ ["ACCESS_TOKEN_SECRET",false], ["ACCESS_TOKEN_SECRET",true],
+      ["INGEST_SHARED_SECRET",false], ["INGEST_SHARED_SECRET",true] ] as $required
   | all($required[];
       . as $wanted
-      | any(.[]; .key == $wanted[0]
+      | any($envs[];
+          .key == $wanted[0]
           and (.is_preview // false) == $wanted[1]
           and (.is_runtime == true)
           and (.is_buildtime == true)
