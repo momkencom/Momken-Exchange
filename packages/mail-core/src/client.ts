@@ -228,10 +228,10 @@ export function filterMessagesAdvanced(
       }
 
       if (parsed.to) {
-        const toMatches = msg.toRecipients.some(
+        const toMatches = msg.to.some(
           (r) =>
             r.address.toLowerCase().includes(parsed.to!) ||
-            r.displayName.toLowerCase().includes(parsed.to!)
+            (r.name ?? '').toLowerCase().includes(parsed.to!)
         );
         if (!toMatches) return false;
       }

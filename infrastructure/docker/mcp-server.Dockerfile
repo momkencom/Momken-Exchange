@@ -6,7 +6,7 @@ COPY package*.json ./
 COPY apps/mcp-server ./apps/mcp-server
 COPY packages/types ./packages/types
 
-RUN npm install --no-audit --no-fund
+RUN npm install --no-audit --no-fund && npm install --no-save tsx@4.19.3
 RUN chown -R node:node /app
 
 USER node
