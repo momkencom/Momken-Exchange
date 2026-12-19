@@ -88,10 +88,11 @@ function getOrCreatePrismaClient(): PrismaClient {
     log: process.env.NODE_ENV === 'development' ? ['warn', 'error'] : ['error'],
   }) as PrismaClient;
 
-  if (process.env.NODE_ENV !== 'production') {
-    globalForPrisma.prisma = instance;
-    globalForPrisma.prismaProvider = databaseConfig.provider;
-  }
+  // Keep one Prisma pool per Node.js process in every environment.
+  // In production, creating a client on every access exhausts PostgreSQL
+  // connections because the exported proxy resolves the client lazily.
+  globalForPrisma.prisma = instance;
+  globalForPrisma.prismaProvider = databaseConfig.provider;
 
   return instance;
 }
