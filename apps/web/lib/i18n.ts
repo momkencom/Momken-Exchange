@@ -582,6 +582,15 @@ export interface UiDictionary {
   relayTestTransmitting: string;
   relayTestSuccessNotice: string;
   relayNoTransmissionsFound: string;
+  relayModeLive: string;
+  relayModeCapture: string;
+  relayFlushQueueBtn: string;
+  relayFlushingQueueBtn: string;
+  relayRetryBtn: string;
+  relayRetryingBtn: string;
+  relayFlushSuccessNotice: string;
+  relayRetrySuccessNotice: string;
+  relayQueueActionFailed: string;
 
   // First-Time Setup Wizard, Deployment, Coolify & Multi-Auth API Keys
   adminSetup: string;
@@ -629,6 +638,102 @@ export interface UiDictionary {
   apiKeyLastUsedHeader: string;
   multiAuthHeading: string;
   multiAuthSubtitle: string;
+
+  // Quarantine Queue, Preview Drawer & Bulk Actions
+  adminShortQuarantine: string;
+  quarantineTitle: string;
+  quarantineSubtitle: string;
+  quarantineKpiTotal: string;
+  quarantineKpiDmarc: string;
+  quarantineKpiSpfDkim: string;
+  quarantineKpiAttachments: string;
+  quarantineSearchPlaceholder: string;
+  quarantineRefreshBtn: string;
+  quarantineRefreshingBtn: string;
+  quarantineEmptyTitle: string;
+  quarantineEmptyBodyPrefix: string;
+  quarantineEmptyBodySuffix: string;
+  quarantineNoSubject: string;
+  quarantineAttachmentBadgeSuffix: string;
+  quarantineFromLabel: string;
+  quarantineTargetMailboxLabel: string;
+  quarantineReleaseBtn: string;
+  quarantineRejectBtn: string;
+  quarantinePurgeShortBtn: string;
+  quarantineDismissBtn: string;
+  quarantineReleasingNotice: string;
+  quarantineReleasedNotice: string;
+  quarantineReleaseFailedNotice: string;
+  quarantineRejectingNotice: string;
+  quarantineRejectedNotice: string;
+  quarantineRejectFailedNotice: string;
+  quarantineSelectAllLabel: string;
+  quarantineSelectedSuffix: string;
+  quarantineReleaseSelectedBtn: string;
+  quarantinePurgeSelectedBtn: string;
+  quarantinePreviewBtn: string;
+  quarantineDrawerTitle: string;
+  quarantineDrawerClose: string;
+  quarantineDrawerAuthHeading: string;
+  quarantineDrawerBodyHeading: string;
+  quarantineDrawerTranscriptHeading: string;
+  quarantineDrawerNoTranscript: string;
+  quarantineDrawerClientIpLabel: string;
+  quarantineDrawerTlsLabel: string;
+  quarantineDrawerHeloLabel: string;
+  quarantineDrawerSpamLabel: string;
+  quarantineDrawerDiagnosticLabel: string;
+  quarantineDrawerRecipientsLabel: string;
+  quarantineDrawerPlainBtn: string;
+  quarantineDrawerHtmlBtn: string;
+
+  // Search Operator Chips, Date Range, Pinning & Quick Reply
+  searchFilterLabel: string;
+  chipHasAttachments: string;
+  chipUnread: string;
+  chipFlagged: string;
+  chipPinned: string;
+  chipHighPriority: string;
+  dateAfterLabel: string;
+  dateBeforeLabel: string;
+  searchMatchCountPrefix: string;
+  searchMatchCountSuffix: string;
+  searchClearAllBtn: string;
+  pinnedBadgeLabel: string;
+  pinMessageTitle: string;
+  unpinMessageTitle: string;
+  quickLabel: string;
+  cannedConfirmed: string;
+  cannedReviewing: string;
+  cannedLookingInto: string;
+  cannedReceived: string;
+  ctrlEnterHint: string;
+  quickReplyModeReply: string;
+  quickReplyModeReplyAll: string;
+  attachmentDownloadFailed: string;
+  attachmentFileTooLarge: string;
+  attachmentQuarantinedError: string;
+
+  // Compose Rich-Text Toolbar & Signature Preview
+  composeSignaturePreviewLabel: string;
+  composeSignatureWillAppend: string;
+  toolbarBold: string;
+  toolbarItalic: string;
+  toolbarUnderline: string;
+  toolbarBulletList: string;
+  toolbarNumberedList: string;
+  toolbarLink: string;
+  toolbarClearFormat: string;
+  toolbarLinkUrlPlaceholder: string;
+  toolbarLinkApplyBtn: string;
+  toolbarLinkCancelBtn: string;
+
+  // Live SSE Toast Fallbacks
+  sseEmailReceivedFallback: string;
+  sseQuarantineUpdatedFallback: string;
+  sseCalendarUpdatedFallback: string;
+  sseTaskUpdatedFallback: string;
+  sseContactUpdatedFallback: string;
 }
 
 export const UI_COPY: Record<Locale, UiDictionary> = {
@@ -1203,6 +1308,15 @@ export const UI_COPY: Record<Locale, UiDictionary> = {
     relayTestTransmitting: 'Transmitting over SMTP...',
     relayTestSuccessNotice: 'Relay probe dispatched successfully',
     relayNoTransmissionsFound: 'No matching relay transmissions found for this filter.',
+    relayModeLive: 'Live SMTP Relay',
+    relayModeCapture: 'Stream Capture Mode',
+    relayFlushQueueBtn: 'Flush Queue',
+    relayFlushingQueueBtn: 'Flushing...',
+    relayRetryBtn: 'Retry',
+    relayRetryingBtn: 'Retrying...',
+    relayFlushSuccessNotice: 'Outbound queue flushed successfully',
+    relayRetrySuccessNotice: 'Delivery retry dispatched',
+    relayQueueActionFailed: 'Queue action failed',
 
     adminSetup: 'Setup & Deploy',
     adminShortSetup: 'Setup',
@@ -1249,6 +1363,98 @@ export const UI_COPY: Record<Locale, UiDictionary> = {
     apiKeyLastUsedHeader: 'Last Used',
     multiAuthHeading: 'Supported Authentication Methods (REST API & MCP)',
     multiAuthSubtitle: 'Connect AI agents, CI/CD pipelines, or custom apps via any standard auth scheme.',
+
+    adminShortQuarantine: 'Quarantine',
+    quarantineTitle: 'Security Quarantine Queue',
+    quarantineSubtitle: 'Review suspicious inbound messages stopped by DMARC, SPF, or transport rules before release.',
+    quarantineKpiTotal: 'Total Quarantined',
+    quarantineKpiDmarc: 'DMARC Failures',
+    quarantineKpiSpfDkim: 'SPF / DKIM Alerts',
+    quarantineKpiAttachments: 'With Attachments',
+    quarantineSearchPlaceholder: 'Filter quarantined...',
+    quarantineRefreshBtn: 'Refresh',
+    quarantineRefreshingBtn: 'Refreshing...',
+    quarantineEmptyTitle: 'Quarantine Queue is Clear',
+    quarantineEmptyBodyPrefix: 'No inbound emails are currently quarantined for',
+    quarantineEmptyBodySuffix: 'Suspicious messages will appear here for administrator review.',
+    quarantineNoSubject: '(No Subject)',
+    quarantineAttachmentBadgeSuffix: 'Attachment(s)',
+    quarantineFromLabel: 'From',
+    quarantineTargetMailboxLabel: 'Target Mailbox',
+    quarantineReleaseBtn: 'Release to Inbox',
+    quarantineRejectBtn: 'Reject & Purge',
+    quarantinePurgeShortBtn: 'Purge',
+    quarantineDismissBtn: 'Dismiss',
+    quarantineReleasingNotice: 'Releasing quarantined message(s) to inbox...',
+    quarantineReleasedNotice: 'Message(s) released to recipient inbox.',
+    quarantineReleaseFailedNotice: 'Failed to release message(s).',
+    quarantineRejectingNotice: 'Rejecting and purging quarantined message(s)...',
+    quarantineRejectedNotice: 'Message(s) rejected and purged.',
+    quarantineRejectFailedNotice: 'Failed to reject message(s).',
+    quarantineSelectAllLabel: 'Select all quarantined messages',
+    quarantineSelectedSuffix: 'selected',
+    quarantineReleaseSelectedBtn: 'Release selected',
+    quarantinePurgeSelectedBtn: 'Purge selected',
+    quarantinePreviewBtn: 'Inspect & Transcript',
+    quarantineDrawerTitle: 'Quarantined Message Inspection',
+    quarantineDrawerClose: 'Close inspector',
+    quarantineDrawerAuthHeading: 'Authentication & Policy Signals',
+    quarantineDrawerBodyHeading: 'Message Content Preview',
+    quarantineDrawerTranscriptHeading: 'SMTP Session Transcript',
+    quarantineDrawerNoTranscript: 'No raw SMTP transcript recorded for this message.',
+    quarantineDrawerClientIpLabel: 'Client IP',
+    quarantineDrawerTlsLabel: 'TLS Version',
+    quarantineDrawerHeloLabel: 'HELO Host',
+    quarantineDrawerSpamLabel: 'Spam Score',
+    quarantineDrawerDiagnosticLabel: 'Diagnostic',
+    quarantineDrawerRecipientsLabel: 'Recipients',
+    quarantineDrawerPlainBtn: 'Plain text',
+    quarantineDrawerHtmlBtn: 'Sandboxed HTML',
+
+    searchFilterLabel: 'Filter:',
+    chipHasAttachments: 'Has Attachments',
+    chipUnread: 'Unread',
+    chipFlagged: 'Flagged',
+    chipPinned: 'Pinned',
+    chipHighPriority: 'High Priority',
+    dateAfterLabel: 'After:',
+    dateBeforeLabel: 'Before:',
+    searchMatchCountPrefix: 'Found',
+    searchMatchCountSuffix: 'matching message(s)',
+    searchClearAllBtn: 'Clear all',
+    pinnedBadgeLabel: 'Pinned',
+    pinMessageTitle: 'Pin to top',
+    unpinMessageTitle: 'Unpin message',
+    quickLabel: 'Quick:',
+    cannedConfirmed: 'Confirmed, thank you.',
+    cannedReviewing: 'Understood, reviewing now.',
+    cannedLookingInto: 'Looking into this shortly.',
+    cannedReceived: 'Received with thanks.',
+    ctrlEnterHint: 'Ctrl+Enter to send',
+    quickReplyModeReply: 'Reply',
+    quickReplyModeReplyAll: 'Reply all',
+    attachmentDownloadFailed: 'Could not download attachment file content.',
+    attachmentFileTooLarge: 'Each attachment must be 10 MB or smaller.',
+    attachmentQuarantinedError: 'Quarantined attachment cannot be downloaded.',
+
+    composeSignaturePreviewLabel: 'Signature:',
+    composeSignatureWillAppend: 'Will append',
+    toolbarBold: 'Bold',
+    toolbarItalic: 'Italic',
+    toolbarUnderline: 'Underline',
+    toolbarBulletList: 'Bullet list',
+    toolbarNumberedList: 'Numbered list',
+    toolbarLink: 'Insert link',
+    toolbarClearFormat: 'Clear formatting',
+    toolbarLinkUrlPlaceholder: 'https://example.com',
+    toolbarLinkApplyBtn: 'Apply',
+    toolbarLinkCancelBtn: 'Cancel',
+
+    sseEmailReceivedFallback: 'New email received',
+    sseQuarantineUpdatedFallback: 'Quarantine queue updated',
+    sseCalendarUpdatedFallback: 'Calendar updated',
+    sseTaskUpdatedFallback: 'Tasks & notes updated',
+    sseContactUpdatedFallback: 'Contacts directory updated',
   },
   ar: {
     brand: 'فانغارد إكستشينج',
@@ -1821,6 +2027,15 @@ export const UI_COPY: Record<Locale, UiDictionary> = {
     relayTestTransmitting: 'جارٍ الإرسال عبر SMTP...',
     relayTestSuccessNotice: 'تم إرسال حزمة الاختبار بنجاح',
     relayNoTransmissionsFound: 'لم يتم العثور على عمليات نقل مطابقة لهذا الفلتر.',
+    relayModeLive: 'مرحل SMTP مباشر',
+    relayModeCapture: 'وضع التقاط البث',
+    relayFlushQueueBtn: 'تصريف الطابور',
+    relayFlushingQueueBtn: 'جارٍ التصريف...',
+    relayRetryBtn: 'إعادة المحاولة',
+    relayRetryingBtn: 'جارٍ إعادة الإرسال...',
+    relayFlushSuccessNotice: 'تم تصريف طابور الإرسال الصادر بنجاح',
+    relayRetrySuccessNotice: 'تم إرسال طلب إعادة التسليم',
+    relayQueueActionFailed: 'تعذر تنفيذ إجراء الطابور',
 
     adminSetup: 'التثبيت والنشر',
     adminShortSetup: 'التثبيت',
@@ -1867,5 +2082,97 @@ export const UI_COPY: Record<Locale, UiDictionary> = {
     apiKeyLastUsedHeader: 'آخر استخدام',
     multiAuthHeading: 'طرق المصادقة المدعومة (REST API و MCP)',
     multiAuthSubtitle: 'اربط الوكلاء الذكيين وخطوط النشر عبر أي معيار مصادقة قياسي.',
+
+    adminShortQuarantine: 'الحجر',
+    quarantineTitle: 'قائمة انتظار الحجر الأمني',
+    quarantineSubtitle: 'مراجعة الرسائل الواردة المشبوهة الموقوفة بواسطة سياسات DMARC أو SPF أو قواعد النقل قبل الإفراج عنها.',
+    quarantineKpiTotal: 'إجمالي المحجوزة',
+    quarantineKpiDmarc: 'إخفاقات DMARC',
+    quarantineKpiSpfDkim: 'تنبيهات SPF / DKIM',
+    quarantineKpiAttachments: 'تحوي مرفقات',
+    quarantineSearchPlaceholder: 'تصفية الرسائل المحجوزة...',
+    quarantineRefreshBtn: 'تحديث',
+    quarantineRefreshingBtn: 'جارٍ التحديث...',
+    quarantineEmptyTitle: 'قائمة الحجر الأمني فارغة',
+    quarantineEmptyBodyPrefix: 'لا توجد رسائل واردة محجوزة حالياً لمؤسسة',
+    quarantineEmptyBodySuffix: 'ستظهر الرسائل المشبوهة هنا لمراجعة مدير النظام.',
+    quarantineNoSubject: '(بلا موضوع)',
+    quarantineAttachmentBadgeSuffix: 'مرفق',
+    quarantineFromLabel: 'من',
+    quarantineTargetMailboxLabel: 'الصندوق الهدف',
+    quarantineReleaseBtn: 'إفراج إلى الوارد',
+    quarantineRejectBtn: 'رفض وحذف',
+    quarantinePurgeShortBtn: 'حذف نهائي',
+    quarantineDismissBtn: 'إغلاق',
+    quarantineReleasingNotice: 'جارٍ الإفراج عن الرسالة/الرسائل إلى صندوق الوارد...',
+    quarantineReleasedNotice: 'تم الإفراج عن الرسالة/الرسائل إلى صندوق المستلم.',
+    quarantineReleaseFailedNotice: 'تعذّر الإفراج عن الرسالة/الرسائل.',
+    quarantineRejectingNotice: 'جارٍ رفض وحذف الرسالة/الرسائل المحجوزة...',
+    quarantineRejectedNotice: 'تم رفض وحذف الرسالة/الرسائل نهائياً.',
+    quarantineRejectFailedNotice: 'تعذّر رفض وحذف الرسالة/الرسائل.',
+    quarantineSelectAllLabel: 'تحديد جميع الرسائل المحجوزة',
+    quarantineSelectedSuffix: 'محدد',
+    quarantineReleaseSelectedBtn: 'إفراج المحدد',
+    quarantinePurgeSelectedBtn: 'حذف المحدد',
+    quarantinePreviewBtn: 'معاينة وسجل SMTP',
+    quarantineDrawerTitle: 'فحص الرسالة المحجوزة',
+    quarantineDrawerClose: 'إغلاق الفحص',
+    quarantineDrawerAuthHeading: 'إشارات المصادقة والسياسات',
+    quarantineDrawerBodyHeading: 'معاينة محتوى الرسالة',
+    quarantineDrawerTranscriptHeading: 'سجل جلسة SMTP',
+    quarantineDrawerNoTranscript: 'لا يوجد سجل SMTP مسجّل لهذه الرسالة.',
+    quarantineDrawerClientIpLabel: 'عنوان IP للعميل',
+    quarantineDrawerTlsLabel: 'إصدار TLS',
+    quarantineDrawerHeloLabel: 'مضيف HELO',
+    quarantineDrawerSpamLabel: 'درجة السبام',
+    quarantineDrawerDiagnosticLabel: 'التشخيص',
+    quarantineDrawerRecipientsLabel: 'المستلمون',
+    quarantineDrawerPlainBtn: 'نص عادي',
+    quarantineDrawerHtmlBtn: 'HTML معزول',
+
+    searchFilterLabel: 'تصفية:',
+    chipHasAttachments: 'تحوي مرفقات',
+    chipUnread: 'غير مقروء',
+    chipFlagged: 'مميز بعلم',
+    chipPinned: 'مثبّت',
+    chipHighPriority: 'أولوية عالية',
+    dateAfterLabel: 'بعد:',
+    dateBeforeLabel: 'قبل:',
+    searchMatchCountPrefix: 'تم العثور على',
+    searchMatchCountSuffix: 'رسالة مطابقة',
+    searchClearAllBtn: 'مسح الكل',
+    pinnedBadgeLabel: 'مثبّت',
+    pinMessageTitle: 'تثبيت في الأعلى',
+    unpinMessageTitle: 'إلغاء التثبيت',
+    quickLabel: 'رد سريع:',
+    cannedConfirmed: 'تم التأكيد، شكراً لك.',
+    cannedReviewing: 'مفهوم، جارٍ المراجعة الآن.',
+    cannedLookingInto: 'سأتابع الموضوع قريباً.',
+    cannedReceived: 'تم الاستلام مع الشكر.',
+    ctrlEnterHint: 'Ctrl+Enter للإرسال',
+    quickReplyModeReply: 'رد',
+    quickReplyModeReplyAll: 'رد على الكل',
+    attachmentDownloadFailed: 'تعذّر تنزيل ملف المرفق المخزّن.',
+    attachmentFileTooLarge: 'يجب ألا يتجاوز حجم كل مرفق 10 ميجابايت.',
+    attachmentQuarantinedError: 'لا يمكن تنزيل مرفق محجوز أمنياً.',
+
+    composeSignaturePreviewLabel: 'التوقيع:',
+    composeSignatureWillAppend: 'سيُضاف تلقائياً',
+    toolbarBold: 'عريض',
+    toolbarItalic: 'مائل',
+    toolbarUnderline: 'تسطير',
+    toolbarBulletList: 'قائمة نقطية',
+    toolbarNumberedList: 'قائمة مرقمة',
+    toolbarLink: 'إدراج رابط',
+    toolbarClearFormat: 'مسح التنسيق',
+    toolbarLinkUrlPlaceholder: 'https://example.com',
+    toolbarLinkApplyBtn: 'تطبيق',
+    toolbarLinkCancelBtn: 'إلغاء',
+
+    sseEmailReceivedFallback: 'تم استلام بريد جديد',
+    sseQuarantineUpdatedFallback: 'تم تحديث قائمة الحجر الأمني',
+    sseCalendarUpdatedFallback: 'تم تحديث التقويم',
+    sseTaskUpdatedFallback: 'تم تحديث المهام والملاحظات',
+    sseContactUpdatedFallback: 'تم تحديث دليل جهات الاتصال',
   },
 };

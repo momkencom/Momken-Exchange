@@ -36,6 +36,9 @@ export async function POST(req: NextRequest) {
   const startedAt = Date.now();
   try {
     const rawBodyText = await req.text();
+    if (rawBodyText.length > 26 * 1024 * 1024) {
+      return NextResponse.json({ error: 'Ingestion payload exceeds 25 MB limit' }, { status: 413 });
+    }
     const hmacHeader = req.headers.get('x-vanguard-signature')?.trim();
 
     if (hmacHeader) {
@@ -73,7 +76,12 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    const json = JSON.parse(rawBodyText) as unknown;
+    let json: unknown;
+    try {
+      json = JSON.parse(rawBodyText) as unknown;
+    } catch {
+      return NextResponse.json({ error: 'Invalid JSON ingestion payload' }, { status: 400 });
+    }
     const parsed = IngestConsoleSchema.safeParse(json);
     if (!parsed.success) {
       return NextResponse.json(

@@ -1,7 +1,22 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
-import { Clock, FilePlus2, Paperclip, Save, Send, Trash2, X } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Bold,
+  Clock,
+  FilePlus2,
+  Italic,
+  Link2,
+  List,
+  ListOrdered,
+  Paperclip,
+  RemoveFormatting,
+  Save,
+  Send,
+  Trash2,
+  Underline,
+  X,
+} from 'lucide-react';
 import type {
   ContactView,
   DistributionGroupView,
@@ -12,10 +27,52 @@ import type {
 } from '@/packages/types/src/index';
 import { UI_COPY, type Locale } from '@/lib/i18n';
 
+const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+const MAX_ATTACHMENTS = 15;
+
 interface ComposeAttachmentDraft {
   filename: string;
   contentType: string;
   sizeBytes: number;
+  contentBase64?: string;
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function plainTextToHtml(text: string): string {
+  return escapeHtml(text).replace(/\r\n|\r|\n/g, '<br>');
+}
+
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const chunk = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode(...chunk);
+  }
+  return btoa(binary);
+}
+
+function validateHttpUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 interface ComposeModalProps {
@@ -39,6 +96,7 @@ interface ComposeModalProps {
     bcc: string[];
     subject: string;
     bodyText: string;
+    bodyHtml?: string;
     importance: EmailImportance;
     inReplyTo?: string;
     scheduledAt?: string;
@@ -114,10 +172,10 @@ export function ComposeModal({
   const [showBcc, setShowBcc] = useState(Boolean(initialBcc));
   const [subject, setSubject] = useState(initialSubject);
   const [bodyText, setBodyText] = useState(initialBody);
+  const [bodyHtml, setBodyHtml] = useState(() => (initialBody ? plainTextToHtml(initialBody) : ''));
   const [importance, setImportance] = useState<EmailImportance>(
     sourceMessage?.importance ?? 'NORMAL'
   );
-  const [manualAttachmentName, setManualAttachmentName] = useState('');
   const [attachments, setAttachments] = useState<ComposeAttachmentDraft[]>(
     mode === 'draft' && sourceMessage?.attachments?.length
       ? sourceMessage.attachments.map((att) => ({
@@ -127,6 +185,9 @@ export function ComposeModal({
         }))
       : []
   );
+  const [readingFiles, setReadingFiles] = useState(false);
+  const [linkPopoverOpen, setLinkPopoverOpen] = useState(false);
+  const [linkUrlInput, setLinkUrlInput] = useState('https://');
   const [readReceiptRequested, setReadReceiptRequested] = useState(
     sourceMessage?.readReceiptRequested ?? false
   );
@@ -135,6 +196,15 @@ export function ComposeModal({
   const [scheduledAt, setScheduledAt] = useState(getDefaultScheduleValue);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const editorRef = useRef<HTMLDivElement>(null);
+  const editorInitializedRef = useRef(false);
+  const savedRangeRef = useRef<Range | null>(null);
+
+  useEffect(() => {
+    if (editorInitializedRef.current || !editorRef.current) return;
+    editorInitializedRef.current = true;
+    editorRef.current.innerHTML = initialBody ? plainTextToHtml(initialBody) : '';
+  }, [initialBody]);
 
   const activePrefs = mailboxPreferences.find((p) => p.mailboxId === fromMailboxId);
 
@@ -167,51 +237,126 @@ export function ComposeModal({
     }
   };
 
-  const handleFileInput = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files ?? []);
-    if (files.length === 0) return;
-    setAttachments((prev) => [
-      ...prev,
-      ...files.map((file) => ({
-        filename: file.name,
-        contentType: file.type || 'application/octet-stream',
-        sizeBytes: file.size,
-      })),
-    ]);
-    e.target.value = '';
+  const syncEditorContent = useCallback(() => {
+    const el = editorRef.current;
+    if (!el) return;
+    setBodyText(el.innerText ?? '');
+    setBodyHtml(el.innerHTML ?? '');
+  }, []);
+
+  const execFormat = useCallback(
+    (command: string, value?: string) => {
+      const el = editorRef.current;
+      if (!el) return;
+      el.focus();
+      document.execCommand(command, false, value);
+      syncEditorContent();
+    },
+    [syncEditorContent]
+  );
+
+  const openLinkPopover = () => {
+    const selection = window.getSelection();
+    if (selection && selection.rangeCount > 0) {
+      savedRangeRef.current = selection.getRangeAt(0).cloneRange();
+    } else {
+      savedRangeRef.current = null;
+    }
+    setLinkUrlInput('https://');
+    setLinkPopoverOpen(true);
   };
 
-  const handleAddManualAttachment = () => {
-    const name = manualAttachmentName.trim();
-    if (!name) return;
-    setAttachments((prev) => [
-      ...prev,
-      {
-        filename: name,
-        contentType: name.endsWith('.csv')
-          ? 'text/csv'
-          : name.endsWith('.txt')
-            ? 'text/plain'
-            : 'application/pdf',
-        sizeBytes: 64 * 1024,
-      },
-    ]);
-    setManualAttachmentName('');
+  const handleApplyLink = () => {
+    const safeUrl = validateHttpUrl(linkUrlInput);
+    if (!safeUrl) {
+      setError('https:// / http:// URL required');
+      return;
+    }
+    const el = editorRef.current;
+    if (!el) return;
+    el.focus();
+    const selection = window.getSelection();
+    if (savedRangeRef.current && selection) {
+      selection.removeAllRanges();
+      selection.addRange(savedRangeRef.current);
+    }
+    const selectedText = selection?.toString().trim();
+    const anchor = document.createElement('a');
+    anchor.href = safeUrl;
+    anchor.target = '_blank';
+    anchor.rel = 'noopener noreferrer';
+    anchor.textContent = selectedText || safeUrl;
+    if (selection && selection.rangeCount > 0) {
+      const range = selection.getRangeAt(0);
+      if (el.contains(range.commonAncestorContainer)) {
+        range.deleteContents();
+        range.insertNode(anchor);
+        range.setStartAfter(anchor);
+        range.collapse(true);
+        selection.removeAllRanges();
+        selection.addRange(range);
+      } else {
+        el.appendChild(anchor);
+      }
+    } else {
+      el.appendChild(anchor);
+    }
+    setLinkPopoverOpen(false);
+    savedRangeRef.current = null;
+    syncEditorContent();
+  };
+
+  const handleFileInput = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = '';
+    if (files.length === 0) return;
+    setError(null);
+    setReadingFiles(true);
+    try {
+      const remaining = Math.max(0, MAX_ATTACHMENTS - attachments.length);
+      const selected = files.slice(0, remaining);
+      const readDrafts: ComposeAttachmentDraft[] = [];
+      for (const file of selected) {
+        if (file.size > MAX_ATTACHMENT_BYTES) {
+          setError(`${t.attachmentFileTooLarge} (${file.name})`);
+          continue;
+        }
+        const buffer = await file.arrayBuffer();
+        readDrafts.push({
+          filename: file.name,
+          contentType: file.type || 'application/octet-stream',
+          sizeBytes: file.size,
+          contentBase64: arrayBufferToBase64(buffer),
+        });
+      }
+      if (readDrafts.length > 0) {
+        setAttachments((prev) => [...prev, ...readDrafts]);
+      }
+    } finally {
+      setReadingFiles(false);
+    }
   };
 
   const applyTemplate = (templateId: string) => {
+    let nextBody = '';
     if (templateId === 'MAINTENANCE') {
       setSubject('Scheduled SMTP Relay & TLS Maintenance Window');
-      setBodyText(
-        'Team,\n\nWe will perform a rolling update on our inbound/outbound SMTP transport gateways during the upcoming maintenance window. No mail loss is expected; queued messages will deliver automatically.'
-      );
+      nextBody =
+        'Team,\n\nWe will perform a rolling update on our inbound/outbound SMTP transport gateways during the upcoming maintenance window. No mail loss is expected; queued messages will deliver automatically.';
       setImportance('HIGH');
     } else if (templateId === 'SECURITY') {
       setSubject('DMARC Policy Enforcement & DKIM Key Alignment Update');
-      setBodyText(
-        'Colleagues,\n\nAll outbound domains now enforce DKIM signing and DMARC p=reject alignment. Please verify third-party senders before onboarding new external relays.'
-      );
+      nextBody =
+        'Colleagues,\n\nAll outbound domains now enforce DKIM signing and DMARC p=reject alignment. Please verify third-party senders before onboarding new external relays.';
       setImportance('NORMAL');
+    } else {
+      return;
+    }
+    const nextHtml = plainTextToHtml(nextBody);
+    setBodyText(nextBody);
+    setBodyHtml(nextHtml);
+    if (editorRef.current) {
+      editorRef.current.innerHTML = nextHtml;
     }
   };
 
@@ -221,67 +366,101 @@ export function ComposeModal({
     return `${(bytes / (1024 * 1024)).toFixed(1)} ${t.unitMb}`;
   };
 
-  const submitMessage = async (actionMode: 'SEND' | 'DRAFT' | 'SCHEDULED') => {
-    setError(null);
-    const to = parseList(toRaw);
-    const cc = parseList(ccRaw);
-    const bcc = parseList(bccRaw);
+  const submitMessage = useCallback(
+    async (actionMode: 'SEND' | 'DRAFT' | 'SCHEDULED') => {
+      setError(null);
+      const to = parseList(toRaw);
+      const cc = parseList(ccRaw);
+      const bcc = parseList(bccRaw);
+      const currentText = (editorRef.current?.innerText ?? bodyText).trim();
+      const currentHtml = (editorRef.current?.innerHTML ?? bodyHtml).trim();
+      const hasRichMarkup = /<(?:b|strong|i|em|u|ul|ol|li|a\s)/i.test(currentHtml);
 
-    if (actionMode !== 'DRAFT') {
-      if (to.length === 0) {
-        setError(t.errRecipientRequired);
-        return;
+      if (actionMode !== 'DRAFT') {
+        if (to.length === 0) {
+          setError(t.errRecipientRequired);
+          return;
+        }
+        if (!subject.trim()) {
+          setError(t.errSubjectRequired);
+          return;
+        }
+        if (!currentText) {
+          setError(t.errBodyRequired);
+          return;
+        }
       }
-      if (!subject.trim()) {
-        setError(t.errSubjectRequired);
-        return;
-      }
-      if (!bodyText.trim()) {
-        setError(t.errBodyRequired);
-        return;
-      }
-    }
 
-    setSubmitting(true);
-    try {
-      await onSend({
-        organizationId,
-        fromMailboxId,
-        actionMode,
-        draftMessageId: mode === 'draft' ? sourceMessage?.id : undefined,
-        to,
-        cc,
-        bcc,
-        subject: subject.trim(),
-        bodyText: bodyText.trim(),
-        importance,
-        inReplyTo:
-          mode === 'reply' || mode === 'replyAll' ? sourceMessage?.internetMessageId : undefined,
-        scheduledAt: actionMode === 'SCHEDULED' ? new Date(scheduledAt).toISOString() : undefined,
-        readReceiptRequested,
-        appendSignature,
-        attachments,
-      });
-      onClose();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t.errSendFailed);
-    } finally {
-      setSubmitting(false);
-    }
-  };
+      setSubmitting(true);
+      try {
+        await onSend({
+          organizationId,
+          fromMailboxId,
+          actionMode,
+          draftMessageId: mode === 'draft' ? sourceMessage?.id : undefined,
+          to,
+          cc,
+          bcc,
+          subject: subject.trim(),
+          bodyText: currentText,
+          bodyHtml: hasRichMarkup ? currentHtml : undefined,
+          importance,
+          inReplyTo:
+            mode === 'reply' || mode === 'replyAll' ? sourceMessage?.internetMessageId : undefined,
+          scheduledAt: actionMode === 'SCHEDULED' ? new Date(scheduledAt).toISOString() : undefined,
+          readReceiptRequested,
+          appendSignature,
+          attachments,
+        });
+        onClose();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : t.errSendFailed);
+      } finally {
+        setSubmitting(false);
+      }
+    },
+    [
+      appendSignature,
+      attachments,
+      bccRaw,
+      bodyHtml,
+      bodyText,
+      ccRaw,
+      fromMailboxId,
+      importance,
+      mode,
+      onClose,
+      onSend,
+      organizationId,
+      readReceiptRequested,
+      scheduledAt,
+      sourceMessage?.id,
+      sourceMessage?.internetMessageId,
+      subject,
+      t.errBodyRequired,
+      t.errRecipientRequired,
+      t.errSendFailed,
+      t.errSubjectRequired,
+      toRaw,
+    ]
+  );
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (linkPopoverOpen) {
+          setLinkPopoverOpen(false);
+          return;
+        }
         onClose();
       } else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
         e.preventDefault();
-        submitMessage(scheduleEnabled ? 'SCHEDULED' : 'SEND');
+        void submitMessage(scheduleEnabled ? 'SCHEDULED' : 'SEND');
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [scheduleEnabled, toRaw, subject, bodyText, onClose]);
+  }, [linkPopoverOpen, onClose, scheduleEnabled, submitMessage]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -473,58 +652,151 @@ export function ComposeModal({
             />
           </label>
 
-          <label className="flex flex-col gap-1 text-xs font-medium text-[#616161] dark:text-[#adadad]">
-            <span className="sr-only">{t.composeBodyLabel}</span>
-            <textarea
-              rows={6}
-              dir="auto"
-              value={bodyText}
-              onChange={(e) => setBodyText(e.target.value)}
-              placeholder={t.composeBodyPlaceholder}
-              className="px-3 py-2.5 rounded-md border border-[#e0e0e0] dark:border-[#333333] bg-[#fafafa] dark:bg-[#141414] text-sm text-[#242424] dark:text-[#f5f5f5] focus:outline-none focus:border-[#0f6cbd] dark:focus:border-[#479ef5]"
-            />
-          </label>
+          {/* Rich-Text Formatting Toolbar + Editor */}
+          <div className="flex flex-col rounded-md border border-[#e0e0e0] dark:border-[#333333] bg-[#fafafa] dark:bg-[#141414] overflow-hidden focus-within:border-[#0f6cbd] dark:focus-within:border-[#479ef5]">
+            <div
+              role="toolbar"
+              aria-label={t.composeBodyLabel}
+              className="flex flex-wrap items-center gap-1 px-2 py-1.5 border-b border-[#e0e0e0] dark:border-[#2e2e2e] bg-[#f3f2f1] dark:bg-[#1b1b1b]"
+            >
+              <button
+                type="button"
+                onClick={() => execFormat('bold')}
+                title={t.toolbarBold}
+                aria-label={t.toolbarBold}
+                className="p-1.5 rounded hover:bg-[#e0e0e0] dark:hover:bg-[#2e2e2e] text-[#424242] dark:text-[#d6d6d6]"
+              >
+                <Bold className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => execFormat('italic')}
+                title={t.toolbarItalic}
+                aria-label={t.toolbarItalic}
+                className="p-1.5 rounded hover:bg-[#e0e0e0] dark:hover:bg-[#2e2e2e] text-[#424242] dark:text-[#d6d6d6]"
+              >
+                <Italic className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => execFormat('underline')}
+                title={t.toolbarUnderline}
+                aria-label={t.toolbarUnderline}
+                className="p-1.5 rounded hover:bg-[#e0e0e0] dark:hover:bg-[#2e2e2e] text-[#424242] dark:text-[#d6d6d6]"
+              >
+                <Underline className="w-3.5 h-3.5" />
+              </button>
+              <span aria-hidden="true" className="w-px h-4 bg-[#d1d1d1] dark:bg-[#3d3d3d] mx-1" />
+              <button
+                type="button"
+                onClick={() => execFormat('insertUnorderedList')}
+                title={t.toolbarBulletList}
+                aria-label={t.toolbarBulletList}
+                className="p-1.5 rounded hover:bg-[#e0e0e0] dark:hover:bg-[#2e2e2e] text-[#424242] dark:text-[#d6d6d6]"
+              >
+                <List className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => execFormat('insertOrderedList')}
+                title={t.toolbarNumberedList}
+                aria-label={t.toolbarNumberedList}
+                className="p-1.5 rounded hover:bg-[#e0e0e0] dark:hover:bg-[#2e2e2e] text-[#424242] dark:text-[#d6d6d6]"
+              >
+                <ListOrdered className="w-3.5 h-3.5" />
+              </button>
+              <span aria-hidden="true" className="w-px h-4 bg-[#d1d1d1] dark:bg-[#3d3d3d] mx-1" />
+              <button
+                type="button"
+                onClick={openLinkPopover}
+                title={t.toolbarLink}
+                aria-label={t.toolbarLink}
+                className="p-1.5 rounded hover:bg-[#e0e0e0] dark:hover:bg-[#2e2e2e] text-[#424242] dark:text-[#d6d6d6]"
+              >
+                <Link2 className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => execFormat('removeFormat')}
+                title={t.toolbarClearFormat}
+                aria-label={t.toolbarClearFormat}
+                className="p-1.5 rounded hover:bg-[#e0e0e0] dark:hover:bg-[#2e2e2e] text-[#424242] dark:text-[#d6d6d6]"
+              >
+                <RemoveFormatting className="w-3.5 h-3.5" />
+              </button>
+            </div>
 
-          {/* Multi-Attachment Picker & Quick Manual Attachment */}
+            {linkPopoverOpen && (
+              <div className="flex flex-wrap items-center gap-2 px-3 py-2 border-b border-[#e0e0e0] dark:border-[#2e2e2e] bg-[#ebf3fc] dark:bg-[#132b45] text-xs">
+                <input
+                  type="url"
+                  dir="ltr"
+                  value={linkUrlInput}
+                  onChange={(e) => setLinkUrlInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleApplyLink();
+                    }
+                  }}
+                  placeholder={t.toolbarLinkUrlPlaceholder}
+                  aria-label={t.toolbarLinkUrlPlaceholder}
+                  className="flex-1 min-w-[180px] min-h-[30px] px-2 py-1 rounded border border-[#0f6cbd]/40 bg-white dark:bg-[#1f1f1f] text-xs text-[#242424] dark:text-[#f5f5f5]"
+                />
+                <button
+                  type="button"
+                  onClick={handleApplyLink}
+                  className="min-h-[30px] px-2.5 rounded bg-[#0f6cbd] text-white font-semibold hover:bg-[#115ea3]"
+                >
+                  {t.toolbarLinkApplyBtn}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLinkPopoverOpen(false)}
+                  className="min-h-[30px] px-2.5 rounded border border-[#d1d1d1] dark:border-[#3d3d3d] text-[#424242] dark:text-[#d6d6d6] hover:bg-white dark:hover:bg-[#242424]"
+                >
+                  {t.toolbarLinkCancelBtn}
+                </button>
+              </div>
+            )}
+
+            <div className="relative">
+              {!bodyText.trim() && (
+                <span className="pointer-events-none absolute top-2.5 start-3 text-sm text-[#8a8886]">
+                  {t.composeBodyPlaceholder}
+                </span>
+              )}
+              <div
+                ref={editorRef}
+                role="textbox"
+                aria-multiline="true"
+                aria-label={t.composeBodyLabel}
+                contentEditable
+                suppressContentEditableWarning
+                dir="auto"
+                onInput={syncEditorContent}
+                className="min-h-[150px] max-h-[320px] overflow-y-auto px-3 py-2.5 text-sm text-[#242424] dark:text-[#f5f5f5] focus:outline-none [&_ul]:list-disc [&_ul]:ps-5 [&_ol]:list-decimal [&_ol]:ps-5 [&_a]:text-[#0f6cbd] dark:[&_a]:text-[#62abf5] [&_a]:underline"
+              />
+            </div>
+          </div>
+
+          {/* Real Multi-Attachment Picker */}
           <div className="flex flex-col gap-2 text-xs text-[#616161] dark:text-[#adadad]">
             <div className="flex flex-wrap items-center gap-2">
               <label className="min-h-[36px] px-3 py-1.5 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#242424] hover:bg-[#f0f0f0] dark:hover:bg-[#2e2e2e] text-xs font-medium text-[#242424] dark:text-[#e0e0e0] inline-flex items-center gap-1.5 cursor-pointer">
                 <FilePlus2 className="w-3.5 h-3.5 text-[#0f6cbd] dark:text-[#479ef5]" />
-                <span>{t.addFilesBtn}</span>
+                <span>{readingFiles ? t.sending : t.addFilesBtn}</span>
                 <input
                   type="file"
                   multiple
+                  disabled={readingFiles || attachments.length >= MAX_ATTACHMENTS}
                   onChange={handleFileInput}
                   className="sr-only"
                 />
               </label>
-
-              <div className="flex items-center gap-1.5 flex-1 min-w-[180px]">
-                <Paperclip className="w-3.5 h-3.5 text-[#0f6cbd] dark:text-[#479ef5] shrink-0" />
-                <input
-                  type="text"
-                  dir="ltr"
-                  value={manualAttachmentName}
-                  onChange={(e) => setManualAttachmentName(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      handleAddManualAttachment();
-                    }
-                  }}
-                  placeholder={t.attachFileName + ' architecture_brief.pdf'}
-                  className="min-h-[36px] flex-1 min-w-0 px-2.5 py-1 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-xs text-[#242424] dark:text-[#f5f5f5]"
-                />
-                {manualAttachmentName.trim() && (
-                  <button
-                    type="button"
-                    onClick={handleAddManualAttachment}
-                    className="min-h-[36px] px-2.5 py-1 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] text-xs font-semibold text-[#0f6cbd] dark:text-[#62abf5]"
-                  >
-                    {t.addBtn}
-                  </button>
-                )}
-              </div>
+              <span className="text-[11px] text-[#8a8886]">
+                {attachments.length}/{MAX_ATTACHMENTS}
+              </span>
             </div>
 
             {attachments.length > 0 && (
@@ -581,9 +853,13 @@ export function ComposeModal({
             )}
 
             {activePrefs?.signatureText && appendSignature && (
-              <div className="w-full text-[11px] text-[#616161] dark:text-[#adadad] bg-[#fafafa] dark:bg-[#141414] px-2.5 py-1 rounded border border-dashed border-[#d1d1d1] dark:border-[#3d3d3d] flex items-center justify-between">
-                <span className="truncate font-mono">Signature: {activePrefs.signatureText}</span>
-                <span className="text-[10px] text-[#0f6cbd] dark:text-[#62abf5] font-semibold shrink-0">Will append</span>
+              <div className="w-full text-[11px] text-[#616161] dark:text-[#adadad] bg-[#fafafa] dark:bg-[#141414] px-2.5 py-1 rounded border border-dashed border-[#d1d1d1] dark:border-[#3d3d3d] flex items-center justify-between gap-2">
+                <span className="truncate font-mono">
+                  {t.composeSignaturePreviewLabel} {activePrefs.signatureText}
+                </span>
+                <span className="text-[10px] text-[#0f6cbd] dark:text-[#62abf5] font-semibold shrink-0">
+                  {t.composeSignatureWillAppend}
+                </span>
               </div>
             )}
 
@@ -622,7 +898,7 @@ export function ComposeModal({
             </button>
 
             <div className="flex items-center gap-2">
-              <span className="text-[10px] text-[#8a8886] hidden sm:inline">Ctrl+Enter to send</span>
+              <span className="text-[10px] text-[#8a8886] hidden sm:inline">{t.ctrlEnterHint}</span>
 
               <button
                 type="button"

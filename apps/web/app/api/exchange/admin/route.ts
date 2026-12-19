@@ -4,6 +4,7 @@ import {
   CreateDistributionGroupSchema,
   CreateMailboxSchema,
   CreateTransportRuleSchema,
+  PatchAdminEntitySchema,
 } from '@/packages/validators/src/index';
 import { getDefaultOrganizationId, getTenantDataset } from '@/lib/exchange-store';
 import {
@@ -14,7 +15,6 @@ import {
   provisionMailboxDb,
 } from '@/lib/exchange-mutations';
 import { authenticateAnyRequest } from '@/lib/mcp-adapter';
-import type { RbacRole, TenantPlan } from '@/packages/types/src/index';
 
 export const dynamic = 'force-dynamic';
 
@@ -161,30 +161,22 @@ export async function PATCH(req: NextRequest) {
   const auth = await verifyAdminRequestAuth(req);
   if (!auth.ok) return auth.response;
 
-  const body = (await req.json()) as {
-    organizationId: string;
-    kind:
-      | 'TOGGLE_RULE'
-      | 'TOGGLE_HOLD'
-      | 'MAILBOX_ADD_DELEGATE'
-      | 'MAILBOX_REMOVE_DELEGATE'
-      | 'MAILBOX_ADD_ALIAS'
-      | 'MAILBOX_REMOVE_ALIAS'
-      | 'GROUP_ADD_MEMBER'
-      | 'GROUP_REMOVE_MEMBER'
-      | 'DOMAIN_VERIFY'
-      | 'DOMAIN_ROTATE_DKIM'
-      | 'DOMAIN_SET_DMARC'
-      | 'ORG_POLICY'
-      | 'RBAC_ASSIGN';
-    targetId: string;
-    value?: string;
-    enforceMfa?: boolean;
-    retentionDays?: number;
-    plan?: TenantPlan;
-    role?: RbacRole;
-  };
+  let rawBody: unknown;
+  try {
+    rawBody = await req.json();
+  } catch {
+    return NextResponse.json({ error: 'Invalid JSON request body' }, { status: 400 });
+  }
 
+  const parsed = PatchAdminEntitySchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: parsed.error.issues[0]?.message ?? 'Invalid admin update payload' },
+      { status: 400 }
+    );
+  }
+
+  const body = parsed.data;
   const dataset = await getTenantDataset(body.organizationId);
   if (!dataset) {
     return NextResponse.json({ error: 'Tenant organization not found' }, { status: 404 });

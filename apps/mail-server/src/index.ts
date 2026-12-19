@@ -98,11 +98,15 @@ if (isDirectExecution) {
     onEnvelopeIngested: dispatcher,
   });
 
+  const relayAuthUser = process.env.SMTP_RELAY_USER?.trim();
+  const relayAuthPass = process.env.SMTP_RELAY_PASS;
   const relayService = new OutboundRelayService({
     host: cfg.relayHost,
     port: cfg.relayPort,
     secure: cfg.relaySecure,
     captureStreamOnly: process.env.SMTP_RELAY_CAPTURE_ONLY === 'true',
+    auth: relayAuthUser && relayAuthPass ? { user: relayAuthUser, pass: relayAuthPass } : undefined,
+    rejectUnauthorizedTls: process.env.SMTP_RELAY_TLS_REJECT_UNAUTHORIZED !== 'false',
     dkim:
       cfg.dkimDomain && cfg.dkimPrivateKey
         ? {

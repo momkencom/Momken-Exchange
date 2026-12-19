@@ -14,12 +14,14 @@ import {
   Pause,
   Play,
   RefreshCw,
+  RotateCcw,
   Search,
   Server,
   ShieldAlert,
   ShieldCheck,
   Terminal,
   X,
+  Zap,
 } from 'lucide-react';
 import type { MailDeliveryView } from '@/packages/types/src/index';
 import { formatUtcShortDateTime, formatUtcTime } from '@/lib/date-format';
@@ -77,8 +79,12 @@ export function SmtpRelayLogViewer({
   const [pollingInterval, setPollingInterval] = useState<PollingInterval>(5000);
   const [isFetching, setIsFetching] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState<Date>(new Date());
+  const [relayMode, setRelayMode] = useState<'LIVE_SMTP' | 'STREAM_CAPTURE' | null>(null);
+  const [isFlushingQueue, setIsFlushingQueue] = useState(false);
+  const [retryingId, setRetryingId] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toastTone, setToastTone] = useState<'success' | 'error'>('success');
 
   // Relay Test Modal State
   const [testModalOpen, setTestModalOpen] = useState(false);
@@ -109,6 +115,9 @@ export function SmtpRelayLogViewer({
         const res = await fetch(`/api/exchange/transmissions?${params.toString()}`);
         if (res.ok) {
           const data = await res.json();
+          if (data.stats?.relayMode === 'LIVE_SMTP' || data.stats?.relayMode === 'STREAM_CAPTURE') {
+            setRelayMode(data.stats.relayMode);
+          }
           if (Array.isArray(data.deliveries)) {
             setTransmissions(data.deliveries);
             setLastSyncedAt(new Date());
@@ -130,13 +139,21 @@ export function SmtpRelayLogViewer({
     [organizationId]
   );
 
-  // Polling effect
+  // Initial metadata sync (for live relayMode) + polling effect
   useEffect(() => {
-    if (pollingInterval === 0) return;
+    const initTimer = window.setTimeout(() => {
+      void fetchTransmissions(false);
+    }, 0);
+    if (pollingInterval === 0) {
+      return () => window.clearTimeout(initTimer);
+    }
     const intervalId = window.setInterval(() => {
-      fetchTransmissions(false);
+      void fetchTransmissions(false);
     }, pollingInterval);
-    return () => window.clearInterval(intervalId);
+    return () => {
+      window.clearTimeout(initTimer);
+      window.clearInterval(intervalId);
+    };
   }, [pollingInterval, fetchTransmissions]);
 
   // Filtered Transmissions Calculation
@@ -367,11 +384,15 @@ export function SmtpRelayLogViewer({
       });
 
       const data = await res.json();
+      if (data.deliveryMode === 'LIVE_SMTP' || data.deliveryMode === 'STREAM_CAPTURE') {
+        setRelayMode(data.deliveryMode);
+      }
       if (res.ok && data.transmission) {
         // Prepend new transmission to state immediately
         setTransmissions((prev) => [data.transmission, ...prev]);
         setSelectedTransmission(data.transmission);
         setTestModalOpen(false);
+        setToastTone('success');
         setToastMessage(t.relayTestSuccessNotice);
 
         // Notify parent workspace to refresh if needed
@@ -379,13 +400,89 @@ export function SmtpRelayLogViewer({
           await onRefreshWorkspace();
         }
       } else {
-        setToastMessage(data.error || 'Failed to dispatch transmission');
+        setToastTone('error');
+        setToastMessage(data.error || t.relayQueueActionFailed);
       }
     } catch (err) {
       console.error('Relay test execution failed:', err);
-      setToastMessage('Relay transmission test error');
+      setToastTone('error');
+      setToastMessage(t.relayQueueActionFailed);
     } finally {
       setIsTransmitting(false);
+    }
+  };
+
+  // Flush outbound queue via worker tick
+  const handleFlushQueue = async () => {
+    setIsFlushingQueue(true);
+    try {
+      const res = await fetch('/api/exchange/transmissions', {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          organizationId,
+          action: 'FLUSH_QUEUE',
+        }),
+      });
+      const data = await res.json();
+      if (data.relayMode === 'LIVE_SMTP' || data.relayMode === 'STREAM_CAPTURE') {
+        setRelayMode(data.relayMode);
+      }
+      if (res.ok && data.success) {
+        const processed = (data.scheduledDispatched ?? 0) + (data.deliveriesDelivered ?? 0);
+        setToastTone('success');
+        setToastMessage(`${t.relayFlushSuccessNotice} (${processed})`);
+        await fetchTransmissions(false);
+        if (onRefreshWorkspace) {
+          await onRefreshWorkspace();
+        }
+      } else {
+        setToastTone('error');
+        setToastMessage(data.error || t.relayQueueActionFailed);
+      }
+    } catch (err) {
+      console.error('Queue flush failed:', err);
+      setToastTone('error');
+      setToastMessage(t.relayQueueActionFailed);
+    } finally {
+      setIsFlushingQueue(false);
+    }
+  };
+
+  // Retry a single queued or rejected outbound delivery
+  const handleRetryDelivery = async (deliveryId: string) => {
+    setRetryingId(deliveryId);
+    try {
+      const res = await fetch('/api/exchange/transmissions', {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          organizationId,
+          action: 'RETRY_DELIVERY',
+          deliveryId,
+        }),
+      });
+      const data = await res.json();
+      if (data.relayMode === 'LIVE_SMTP' || data.relayMode === 'STREAM_CAPTURE') {
+        setRelayMode(data.relayMode);
+      }
+      if (res.ok && data.success) {
+        setToastTone('success');
+        setToastMessage(t.relayRetrySuccessNotice);
+        await fetchTransmissions(false);
+        if (onRefreshWorkspace) {
+          await onRefreshWorkspace();
+        }
+      } else {
+        setToastTone('error');
+        setToastMessage(data.error || t.relayQueueActionFailed);
+      }
+    } catch (err) {
+      console.error('Delivery retry failed:', err);
+      setToastTone('error');
+      setToastMessage(t.relayQueueActionFailed);
+    } finally {
+      setRetryingId(null);
     }
   };
 
@@ -395,9 +492,15 @@ export function SmtpRelayLogViewer({
       {toastMessage && (
         <div
           role="status"
-          className="fixed bottom-5 start-5 z-50 flex items-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold shadow-lg animate-in fade-in slide-in-from-bottom-2 duration-200"
+          className={`fixed bottom-5 start-5 z-50 flex items-center gap-2 px-4 py-2.5 rounded-lg text-white text-xs font-semibold shadow-lg animate-in fade-in slide-in-from-bottom-2 duration-200 ${
+            toastTone === 'error' ? 'bg-rose-600' : 'bg-emerald-600'
+          }`}
         >
-          <Check className="w-4 h-4 shrink-0" />
+          {toastTone === 'error' ? (
+            <ShieldAlert className="w-4 h-4 shrink-0" />
+          ) : (
+            <Check className="w-4 h-4 shrink-0" />
+          )}
           <span>{toastMessage}</span>
         </div>
       )}
@@ -405,40 +508,52 @@ export function SmtpRelayLogViewer({
       {/* Header Bar: Title, Live Status Indicator, Controls */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 p-4 md:p-5 rounded-xl border border-[#e0e0e0] dark:border-[#2e2e2e] bg-white dark:bg-[#1f1f1f] shadow-2xs">
         <div>
-          <div className="flex items-center gap-2.5">
-            <h2 className="text-base font-semibold text-[#242424] dark:text-white flex items-center gap-2">
-              <Server className="w-5 h-5 text-[#0f6cbd] dark:text-[#479ef5]" />
-              <span>{t.relayViewerTitle}</span>
-            </h2>
-            <span
-              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
-                pollingInterval > 0
-                  ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300'
-                  : 'bg-zinc-100 dark:bg-zinc-800/60 border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-400'
-              }`}
-            >
-              {pollingInterval > 0 ? (
-                <>
-                  <span className="relative flex h-2 w-2">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                    <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
-                  </span>
-                  <span>
-                    {pollingInterval === 3000
-                      ? t.relayPolling3s
-                      : pollingInterval === 5000
-                        ? t.relayPolling5s
-                        : t.relayPolling10s}
-                  </span>
-                </>
-              ) : (
-                <>
-                  <span className="inline-flex rounded-full h-2 w-2 bg-amber-400"></span>
-                  <span>{t.relayPollingPaused}</span>
-                </>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h2 className="text-base font-semibold text-[#242424] dark:text-white flex items-center gap-2">
+                <Server className="w-5 h-5 text-[#0f6cbd] dark:text-[#479ef5]" />
+                <span>{t.relayViewerTitle}</span>
+              </h2>
+              {relayMode && (
+                <span
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-[11px] font-semibold border ${
+                    relayMode === 'LIVE_SMTP'
+                      ? 'bg-[#ebf3fc] dark:bg-[#132b45] border-[#b4d6fa] dark:border-[#1e4976] text-[#0f6cbd] dark:text-[#62abf5]'
+                      : 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300'
+                  }`}
+                >
+                  <Zap className="w-3 h-3" />
+                  <span>{relayMode === 'LIVE_SMTP' ? t.relayModeLive : t.relayModeCapture}</span>
+                </span>
               )}
-            </span>
-          </div>
+              <span
+                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
+                  pollingInterval > 0
+                    ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300'
+                    : 'bg-zinc-100 dark:bg-zinc-800/60 border-zinc-300 dark:border-zinc-700 text-zinc-600 dark:text-zinc-400'
+                }`}
+              >
+                {pollingInterval > 0 ? (
+                  <>
+                    <span className="relative flex h-2 w-2">
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                      <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+                    </span>
+                    <span>
+                      {pollingInterval === 3000
+                        ? t.relayPolling3s
+                        : pollingInterval === 5000
+                          ? t.relayPolling5s
+                          : t.relayPolling10s}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span className="inline-flex rounded-full h-2 w-2 bg-amber-400"></span>
+                    <span>{t.relayPollingPaused}</span>
+                  </>
+                )}
+              </span>
+            </div>
           <p className="text-xs text-[#616161] dark:text-[#adadad] mt-1">
             {t.relayViewerSubtitle} ·{' '}
             <span dir="ltr" className="font-mono">
@@ -531,6 +646,17 @@ export function SmtpRelayLogViewer({
           >
             <FileCode2 className="w-3.5 h-3.5 text-[#0f6cbd] dark:text-[#479ef5]" />
             <span>JSON</span>
+          </button>
+
+          {/* Flush Outbound Queue Button */}
+          <button
+            type="button"
+            onClick={handleFlushQueue}
+            disabled={isFlushingQueue}
+            className="px-2.5 py-1.5 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/50 text-xs font-semibold text-amber-800 dark:text-amber-300 inline-flex items-center gap-1.5 disabled:opacity-60 transition-colors"
+          >
+            <Zap className={`w-3.5 h-3.5 ${isFlushingQueue ? 'animate-pulse' : ''}`} />
+            <span>{isFlushingQueue ? t.relayFlushingQueueBtn : t.relayFlushQueueBtn}</span>
           </button>
 
           {/* Transmit Relay Test Button */}
@@ -903,22 +1029,45 @@ export function SmtpRelayLogViewer({
                           </span>
                         </td>
 
-                        {/* Action: Inspect */}
+                        {/* Action: Retry + Inspect */}
                         <td className="py-2.5 px-3 text-center whitespace-nowrap">
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setSelectedTransmission(item);
-                            }}
-                            className={`px-2 py-1 rounded text-[11px] font-semibold border transition-colors ${
-                              isSelected
-                                ? 'bg-[#0f6cbd] text-white dark:bg-[#479ef5] dark:text-[#0b141f] border-transparent'
-                                : 'border-[#d1d1d1] dark:border-[#3d3d3d] text-[#0f6cbd] dark:text-[#479ef5] hover:bg-[#ebf3fc] dark:hover:bg-[#132b45]'
-                            }`}
-                          >
-                            {t.relayInspectBtn}
-                          </button>
+                          <div className="inline-flex items-center gap-1.5">
+                            {item.direction === 'OUTBOUND' &&
+                              (item.status === 'QUEUED' || item.status === 'REJECTED') && (
+                                <button
+                                  type="button"
+                                  disabled={retryingId === item.id}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void handleRetryDelivery(item.id);
+                                  }}
+                                  className="px-2 py-1 rounded text-[11px] font-semibold border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/50 inline-flex items-center gap-1 disabled:opacity-60 transition-colors"
+                                >
+                                  <RotateCcw
+                                    className={`w-3 h-3 ${
+                                      retryingId === item.id ? 'animate-spin' : ''
+                                    }`}
+                                  />
+                                  <span>
+                                    {retryingId === item.id ? t.relayRetryingBtn : t.relayRetryBtn}
+                                  </span>
+                                </button>
+                              )}
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedTransmission(item);
+                              }}
+                              className={`px-2 py-1 rounded text-[11px] font-semibold border transition-colors ${
+                                isSelected
+                                  ? 'bg-[#0f6cbd] text-white dark:bg-[#479ef5] dark:text-[#0b141f] border-transparent'
+                                  : 'border-[#d1d1d1] dark:border-[#3d3d3d] text-[#0f6cbd] dark:text-[#479ef5] hover:bg-[#ebf3fc] dark:hover:bg-[#132b45]'
+                              }`}
+                            >
+                              {t.relayInspectBtn}
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -956,14 +1105,37 @@ export function SmtpRelayLogViewer({
                 </p>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setSelectedTransmission(null)}
-                aria-label={t.relayDrawerClose}
-                className="p-1 rounded-md text-[#616161] dark:text-[#adadad] hover:text-[#242424] dark:hover:text-white hover:bg-[#f0f0f0] dark:hover:bg-[#2b2b2b]"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {selectedTransmission.direction === 'OUTBOUND' &&
+                  (selectedTransmission.status === 'QUEUED' ||
+                    selectedTransmission.status === 'REJECTED') && (
+                    <button
+                      type="button"
+                      disabled={retryingId === selectedTransmission.id}
+                      onClick={() => void handleRetryDelivery(selectedTransmission.id)}
+                      className="px-2.5 py-1 rounded-md border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/50 text-[11px] font-semibold inline-flex items-center gap-1 disabled:opacity-60 transition-colors"
+                    >
+                      <RotateCcw
+                        className={`w-3 h-3 ${
+                          retryingId === selectedTransmission.id ? 'animate-spin' : ''
+                        }`}
+                      />
+                      <span>
+                        {retryingId === selectedTransmission.id
+                          ? t.relayRetryingBtn
+                          : t.relayRetryBtn}
+                      </span>
+                    </button>
+                  )}
+                <button
+                  type="button"
+                  onClick={() => setSelectedTransmission(null)}
+                  aria-label={t.relayDrawerClose}
+                  className="p-1 rounded-md text-[#616161] dark:text-[#adadad] hover:text-[#242424] dark:hover:text-white hover:bg-[#f0f0f0] dark:hover:bg-[#2b2b2b]"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
 
             {/* Core Message Metadata Summary */}

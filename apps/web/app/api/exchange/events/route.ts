@@ -1,13 +1,27 @@
 import { NextRequest } from 'next/server';
+import { z } from 'zod';
 import { exchangeEvents, type ExchangeEventPayload } from '@/apps/web/lib/exchange-events';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
+const EventsQuerySchema = z.object({
+  organizationId: z.string().trim().min(1).max(128).optional(),
+});
+
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
-  const organizationId = searchParams.get('organizationId');
+  const rawOrgId = searchParams.get('organizationId') ?? undefined;
+  const parsed = EventsQuerySchema.safeParse({ organizationId: rawOrgId || undefined });
 
+  if (!parsed.success) {
+    return new Response(JSON.stringify({ error: 'Invalid organizationId parameter' }), {
+      status: 400,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+
+  const organizationId = parsed.data.organizationId ?? null;
   const encoder = new TextEncoder();
 
   const stream = new ReadableStream({

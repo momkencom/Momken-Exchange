@@ -17,21 +17,23 @@ export const ComposeEmailSchema = z
     cc: z.array(EmailAddressSchema).default([]),
     bcc: z.array(EmailAddressSchema).default([]),
     subject: z.string().trim().max(998).default(''),
-    bodyText: z.string().default(''),
-    bodyHtml: z.string().optional(),
+    bodyText: z.string().max(1_000_000).default(''),
+    bodyHtml: z.string().max(2_000_000).optional(),
     importance: z.enum(['LOW', 'NORMAL', 'HIGH']).default('NORMAL'),
-    inReplyTo: z.string().optional(),
-    scheduledAt: z.string().optional(),
+    inReplyTo: z.string().max(500).optional(),
+    scheduledAt: z.string().max(64).optional(),
     readReceiptRequested: z.boolean().default(false),
     appendSignature: z.boolean().default(true),
     attachments: z
       .array(
         z.object({
-          filename: z.string().min(1).max(255),
-          contentType: z.string().min(1),
-          sizeBytes: z.number().int().nonnegative().max(25 * 1024 * 1024),
+          filename: z.string().trim().min(1).max(255),
+          contentType: z.string().trim().min(1).max(160),
+          sizeBytes: z.number().int().nonnegative().max(10 * 1024 * 1024),
+          contentBase64: z.string().max(14_500_000).optional(),
         })
       )
+      .max(15)
       .default([]),
   })
   .superRefine((data, ctx) => {
@@ -236,3 +238,166 @@ export const UpdateMessageSchema = z.object({
 });
 export type CreateDraftInput = z.infer<typeof CreateDraftSchema>;
 export type UpdateMessageInput = z.infer<typeof UpdateMessageSchema>;
+
+const SystemFolderEnum = z.enum([
+  'INBOX',
+  'SENT',
+  'DRAFTS',
+  'DELETED',
+  'JUNK',
+  'ARCHIVE',
+  'OUTBOX',
+  'CUSTOM',
+]);
+
+export const QuarantineQuerySchema = z.object({
+  organizationId: z.string().trim().min(1).max(128),
+});
+
+export const QuarantineActionSchema = z
+  .object({
+    organizationId: z.string().trim().min(1).max(128),
+    messageId: z.string().trim().min(1).max(128).optional(),
+    messageIds: z.array(z.string().trim().min(1).max(128)).max(100).optional(),
+    action: z.enum(['RELEASE', 'REJECT']),
+    targetFolder: SystemFolderEnum.optional(),
+    reason: z.string().trim().max(500).optional(),
+    actorEmail: z.string().trim().max(320).optional(),
+  })
+  .refine(
+    (data) => Boolean(data.messageId) || (Array.isArray(data.messageIds) && data.messageIds.length > 0),
+    {
+      message: 'Provide messageId or at least one id in messageIds',
+      path: ['messageIds'],
+    }
+  );
+
+export const PatchEmailsSchema = z.object({
+  organizationId: z.string().trim().min(1).max(128),
+  messageIds: z.array(z.string().trim().min(1).max(128)).max(200).optional(),
+  action: z.enum([
+    'MARK_READ',
+    'MARK_UNREAD',
+    'TOGGLE_FLAG',
+    'MOVE_FOLDER',
+    'MOVE_CUSTOM_FOLDER',
+    'ADD_CATEGORY',
+    'REMOVE_CATEGORY',
+    'DELETE_PERMANENT',
+    'DISPATCH_SCHEDULED',
+    'EMPTY_FOLDER',
+  ]),
+  targetFolder: SystemFolderEnum.optional(),
+  customFolderName: z.string().trim().max(80).optional(),
+  category: z.string().trim().max(60).optional(),
+  mailboxId: z.string().trim().max(128).optional(),
+});
+
+export const PatchCalendarEventSchema = z.object({
+  organizationId: z.string().trim().min(1).max(128),
+  eventId: z.string().trim().min(1).max(128),
+  attendeeEmail: EmailAddressSchema,
+  responseStatus: z.enum(['ACCEPTED', 'TENTATIVE', 'DECLINED']),
+});
+
+export const DeleteCalendarEventSchema = z.object({
+  organizationId: z.string().trim().min(1).max(128),
+  eventId: z.string().trim().min(1).max(128),
+});
+
+export const PatchContactSchema = z.object({
+  organizationId: z.string().trim().min(1).max(128),
+  contactId: z.string().trim().min(1).max(128),
+  displayName: z.string().trim().min(1).max(120).optional(),
+  phone: z.string().trim().max(60).optional(),
+  department: z.string().trim().max(80).optional(),
+  jobTitle: z.string().trim().max(80).optional(),
+  company: z.string().trim().max(120).optional(),
+});
+
+export const DeleteContactSchema = z.object({
+  organizationId: z.string().trim().min(1).max(128),
+  contactId: z.string().trim().min(1).max(128),
+});
+
+export const PatchTaskOrNoteSchema = z
+  .object({
+    organizationId: z.string().trim().min(1).max(128),
+    kind: z.enum(['TASK', 'NOTE']).optional(),
+    taskId: z.string().trim().min(1).max(128).optional(),
+    status: z.enum(['NOT_STARTED', 'IN_PROGRESS', 'COMPLETED']).optional(),
+    noteId: z.string().trim().min(1).max(128).optional(),
+    color: z.enum(['YELLOW', 'BLUE', 'GREEN', 'PINK']).optional(),
+    content: z.string().max(2000).optional(),
+  })
+  .refine(
+    (data) => (data.kind === 'NOTE' ? Boolean(data.noteId) : Boolean(data.taskId)),
+    {
+      message: 'Valid taskId or noteId is required',
+    }
+  );
+
+export const DeleteTaskOrNoteSchema = z.object({
+  organizationId: z.string().trim().min(1).max(128),
+  kind: z.enum(['TASK', 'NOTE']).optional(),
+  targetId: z.string().trim().min(1).max(128),
+});
+
+export const TransmissionsQuerySchema = z.object({
+  organizationId: z.string().trim().min(1).max(128).optional(),
+  query: z.string().trim().max(200).default(''),
+  direction: z.enum(['ALL', 'OUTBOUND', 'INBOUND', 'INTERNAL']).default('ALL'),
+  status: z.enum(['ALL', 'DELIVERED', 'QUEUED', 'QUARANTINED', 'REJECTED']).default('ALL'),
+  dkimStatus: z.enum(['ALL', 'SIGNED', 'PASS', 'FAIL', 'SOFTFAIL', 'NONE']).default('ALL'),
+  domain: z.string().trim().max(255).default('ALL'),
+  limit: z.coerce.number().int().min(1).max(500).default(200),
+});
+
+export const TransmissionsTestSchema = z.object({
+  organizationId: z.string().trim().min(1).max(128).optional(),
+  fromAddress: EmailAddressSchema.optional(),
+  recipientAddress: EmailAddressSchema,
+  subject: z.string().trim().max(998).optional(),
+  bodyText: z.string().max(100_000).optional(),
+  scenario: z
+    .enum(['STANDARD', 'DKIM_KEY_ROTATE', 'TLS_HANDSHAKE', 'BOUNCE_SIM'])
+    .default('STANDARD'),
+});
+
+export const TransmissionsActionSchema = z
+  .object({
+    organizationId: z.string().trim().min(1).max(128),
+    action: z.enum(['RETRY_DELIVERY', 'FLUSH_QUEUE']),
+    deliveryId: z.string().trim().min(1).max(128).optional(),
+  })
+  .refine((data) => (data.action === 'RETRY_DELIVERY' ? Boolean(data.deliveryId) : true), {
+    message: 'deliveryId is required for RETRY_DELIVERY',
+    path: ['deliveryId'],
+  });
+
+export const PatchAdminEntitySchema = z.object({
+  organizationId: z.string().trim().min(1).max(128),
+  kind: z.enum([
+    'TOGGLE_RULE',
+    'TOGGLE_HOLD',
+    'MAILBOX_ADD_DELEGATE',
+    'MAILBOX_REMOVE_DELEGATE',
+    'MAILBOX_ADD_ALIAS',
+    'MAILBOX_REMOVE_ALIAS',
+    'GROUP_ADD_MEMBER',
+    'GROUP_REMOVE_MEMBER',
+    'DOMAIN_VERIFY',
+    'DOMAIN_ROTATE_DKIM',
+    'DOMAIN_SET_DMARC',
+    'ORG_POLICY',
+    'RBAC_ASSIGN',
+  ]),
+  targetId: z.string().trim().min(1).max(128),
+  value: z.string().trim().max(320).optional(),
+  enforceMfa: z.boolean().optional(),
+  retentionDays: z.number().int().min(30).max(3650).optional(),
+  plan: z.enum(['STANDARD', 'ENTERPRISE', 'SOVEREIGN']).optional(),
+  role: z.enum(['ORG_ADMIN', 'SECURITY_AUDITOR', 'HELPDESK', 'USER']).optional(),
+});
+
+

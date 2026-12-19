@@ -15,6 +15,7 @@ import {
   Rocket,
   Server,
   Shield,
+  ShieldAlert,
   SlidersHorizontal,
   Sun,
   X,
@@ -65,6 +66,7 @@ export function AdminPortalShell({
   const [darkMode, setDarkMode] = useState(initialDarkMode);
   const [mobilePrefsOpen, setMobilePrefsOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [quarantineVersion, setQuarantineVersion] = useState(0);
   const notificationsRef = useRef<HTMLDivElement>(null);
 
   const t = UI_COPY[locale];
@@ -146,14 +148,28 @@ export function AdminPortalShell({
         });
 
         eventSource.addEventListener('quarantine_updated', () => {
+          setQuarantineVersion((v) => v + 1);
           refreshWorkspace(activeOrgId);
         });
 
         eventSource.addEventListener('email_received', () => {
+          setQuarantineVersion((v) => v + 1);
           refreshWorkspace(activeOrgId);
         });
 
         eventSource.addEventListener('email_updated', () => {
+          refreshWorkspace(activeOrgId);
+        });
+
+        eventSource.addEventListener('calendar_updated', () => {
+          refreshWorkspace(activeOrgId);
+        });
+
+        eventSource.addEventListener('task_updated', () => {
+          refreshWorkspace(activeOrgId);
+        });
+
+        eventSource.addEventListener('contact_updated', () => {
           refreshWorkspace(activeOrgId);
         });
 
@@ -202,16 +218,31 @@ export function AdminPortalShell({
     await refreshWorkspace(activeOrgId);
   };
 
+  const quarantinedCount = dataset.messages.filter(
+    (m) =>
+      m.folder === 'JUNK' ||
+      m.categories.some((c) => c.toLowerCase() === 'quarantined') ||
+      m.dmarcResult === 'fail'
+  ).length;
+
   const navItems: Array<{
     key: AdminPortalSection;
     label: string;
     shortLabel: string;
     icon: React.ComponentType<{ className?: string }>;
+    badgeCount?: number;
   }> = [
     { key: 'OVERVIEW', label: t.adminOverview, shortLabel: t.adminOverview, icon: Activity },
     { key: 'MAILBOXES', label: t.adminMailboxes, shortLabel: t.adminShortMailboxes, icon: Mail },
     { key: 'DOMAINS', label: t.adminDomains, shortLabel: t.adminShortDomains, icon: Globe },
     { key: 'RULES_AUDIT', label: t.adminRulesAudit, shortLabel: t.adminShortRules, icon: Shield },
+    {
+      key: 'QUARANTINE',
+      label: t.adminQuarantineQueue,
+      shortLabel: t.adminShortQuarantine,
+      icon: ShieldAlert,
+      badgeCount: quarantinedCount,
+    },
     { key: 'TRANSPORT', label: t.adminTransport, shortLabel: t.adminShortTransport, icon: Server },
     { key: 'MCP', label: t.adminMcp, shortLabel: t.adminShortMcp, icon: Plug },
     { key: 'SETUP', label: t.adminSetup, shortLabel: t.adminShortSetup, icon: Rocket },
@@ -231,21 +262,26 @@ export function AdminPortalShell({
           </span>
         </div>
 
-        <nav aria-label={t.adminBrand} className="hidden lg:flex items-center gap-4">
-          {navItems.slice(0, 7).map((item) => {
+        <nav aria-label={t.adminBrand} className="hidden lg:flex items-center gap-3.5 overflow-x-auto">
+          {navItems.slice(0, 8).map((item) => {
             const active = section === item.key;
             return (
               <button
                 key={item.key}
                 type="button"
                 onClick={() => setSection(item.key)}
-                className={`h-12 text-xs font-medium whitespace-nowrap shrink-0 border-b-2 transition-colors ${
+                className={`h-12 text-xs font-medium whitespace-nowrap shrink-0 border-b-2 transition-colors inline-flex items-center gap-1.5 ${
                   active
                     ? 'border-[#479ef5] text-white font-semibold'
                     : 'border-transparent text-white/75 hover:text-white'
                 }`}
               >
-                {item.label}
+                <span>{item.shortLabel}</span>
+                {typeof item.badgeCount === 'number' && item.badgeCount > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-rose-600 text-white leading-none tabular-nums">
+                    {item.badgeCount}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -382,14 +418,21 @@ export function AdminPortalShell({
                     type="button"
                     onClick={() => setSection(item.key)}
                     aria-current={active ? 'page' : undefined}
-                    className={`w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 rounded-md text-[13px] transition-colors text-start ${
+                    className={`w-full min-h-[38px] flex items-center justify-between gap-2 px-3 py-2 rounded-md text-[13px] transition-colors text-start ${
                       active
                         ? 'bg-[#ebf3fc] dark:bg-[#132b45] text-[#0f6cbd] dark:text-[#62abf5] font-semibold'
                         : 'text-[#424242] dark:text-[#d6d6d6] hover:bg-[#ededed] dark:hover:bg-[#292929]'
                     }`}
                   >
-                    <Icon className="w-4 h-4 shrink-0" />
-                    <span className="truncate">{item.label}</span>
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <Icon className="w-4 h-4 shrink-0" />
+                      <span className="truncate">{item.label}</span>
+                    </span>
+                    {typeof item.badgeCount === 'number' && item.badgeCount > 0 && (
+                      <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[#c50f1f] text-white leading-none tabular-nums shrink-0">
+                        {item.badgeCount}
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -489,6 +532,7 @@ export function AdminPortalShell({
                   auditLogs={dataset.auditLogs}
                   domainBoundaries={domainBoundaries}
                   activeTab={section}
+                  quarantineVersion={quarantineVersion}
                   onTabChange={(next) => setSection(next)}
                   onOpenTransport={() => setSection('TRANSPORT')}
                   hideHeader
@@ -500,10 +544,10 @@ export function AdminPortalShell({
         </main>
       </div>
 
-      {/* Mobile Bottom Navigation for Admin Portal (8 Admin Sections) */}
+      {/* Mobile Bottom Navigation for Admin Portal */}
       <nav
         aria-label={t.adminBrand}
-        className="lg:hidden fixed bottom-0 inset-x-0 z-40 h-[60px] bg-white/95 dark:bg-[#1f1f1f]/95 backdrop-blur-md border-t border-[#e0e0e0] dark:border-[#2e2e2e] grid grid-cols-8 items-center px-1"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-40 h-[60px] bg-white/95 dark:bg-[#1f1f1f]/95 backdrop-blur-md border-t border-[#e0e0e0] dark:border-[#2e2e2e] flex items-center gap-0.5 overflow-x-auto px-1"
       >
         {navItems.map((item) => {
           const Icon = item.icon;
@@ -515,13 +559,18 @@ export function AdminPortalShell({
               onClick={() => setSection(item.key)}
               aria-label={item.label}
               aria-current={active ? 'page' : undefined}
-              className={`min-h-[48px] flex flex-col items-center justify-center rounded-xl transition-colors ${
+              className={`min-w-[54px] flex-1 min-h-[48px] relative flex flex-col items-center justify-center rounded-xl transition-colors shrink-0 ${
                 active
                   ? 'bg-[#ebf3fc] dark:bg-[#132b45] text-[#0f6cbd] dark:text-[#479ef5] font-semibold'
                   : 'text-[#616161] dark:text-[#adadad] hover:text-[#242424] dark:hover:text-[#f5f5f5]'
               }`}
             >
               <Icon className="w-[18px] h-[18px] shrink-0" />
+              {typeof item.badgeCount === 'number' && item.badgeCount > 0 && (
+                <span className="absolute top-1 end-2 min-w-[14px] h-[14px] px-1 rounded-full bg-[#c50f1f] text-white text-[9px] font-bold flex items-center justify-center leading-none tabular-nums">
+                  {item.badgeCount}
+                </span>
+              )}
               <span className="text-[10px] leading-tight mt-0.5 truncate max-w-[56px]">
                 {item.shortLabel}
               </span>

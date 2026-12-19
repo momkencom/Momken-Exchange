@@ -96,7 +96,7 @@ export function SmtpTransportConsole({
   const [actionNotice, setActionNotice] = useState<string | null>(null);
 
   const handleReleaseDelivery = async (messageId: string) => {
-    setActionNotice('Releasing quarantined message...');
+    setActionNotice(t.quarantineReleasingNotice);
     try {
       const res = await fetch('/api/exchange/quarantine', {
         method: 'POST',
@@ -108,16 +108,18 @@ export function SmtpTransportConsole({
         }),
       });
       if (res.ok) {
-        setActionNotice('Message released to recipient inbox.');
+        setActionNotice(t.quarantineReleasedNotice);
         await onRefreshWorkspace();
+      } else {
+        setActionNotice(t.quarantineReleaseFailedNotice);
       }
     } catch {
-      setActionNotice('Failed to release message.');
+      setActionNotice(t.quarantineReleaseFailedNotice);
     }
   };
 
   const handleRejectDelivery = async (messageId: string) => {
-    setActionNotice('Purging quarantined message...');
+    setActionNotice(t.quarantineRejectingNotice);
     try {
       const res = await fetch('/api/exchange/quarantine', {
         method: 'POST',
@@ -129,11 +131,13 @@ export function SmtpTransportConsole({
         }),
       });
       if (res.ok) {
-        setActionNotice('Message purged.');
+        setActionNotice(t.quarantineRejectedNotice);
         await onRefreshWorkspace();
+      } else {
+        setActionNotice(t.quarantineRejectFailedNotice);
       }
     } catch {
-      setActionNotice('Failed to purge message.');
+      setActionNotice(t.quarantineRejectFailedNotice);
     }
   };
 
@@ -654,14 +658,14 @@ export function SmtpTransportConsole({
             </div>
 
             {actionNotice && (
-              <div className="mx-4 mt-2 p-2 rounded bg-[#ebf3fc] dark:bg-[#132b45] border border-[#0f6cbd] dark:border-[#479ef5] text-xs font-semibold text-[#0f6cbd] dark:text-[#62abf5] flex items-center justify-between">
+              <div className="mx-4 mt-2 p-2 rounded bg-[#ebf3fc] dark:bg-[#132b45] border border-[#0f6cbd] dark:border-[#479ef5] text-xs font-semibold text-[#0f6cbd] dark:text-[#62abf5] flex items-center justify-between gap-2">
                 <span>{actionNotice}</span>
                 <button
                   type="button"
                   onClick={() => setActionNotice(null)}
-                  className="text-xs hover:underline cursor-pointer"
+                  className="text-xs hover:underline cursor-pointer shrink-0"
                 >
-                  Dismiss
+                  {t.quarantineDismissBtn}
                 </button>
               </div>
             )}
@@ -708,7 +712,7 @@ export function SmtpTransportConsole({
                           className="px-2 py-0.5 rounded text-[11px] font-semibold bg-[#0f6cbd] hover:bg-[#115ea3] text-white inline-flex items-center gap-1 cursor-pointer"
                         >
                           <CheckCircle2 className="w-3 h-3" />
-                          <span>Release to Inbox</span>
+                          <span>{t.quarantineReleaseBtn}</span>
                         </button>
                         <button
                           type="button"
@@ -716,7 +720,7 @@ export function SmtpTransportConsole({
                           className="px-2 py-0.5 rounded text-[11px] font-semibold border border-[#d1d1d1] dark:border-[#3d3d3d] hover:bg-rose-50 dark:hover:bg-rose-950/30 text-[#c50f1f] dark:text-rose-400 inline-flex items-center gap-1 cursor-pointer"
                         >
                           <Trash2 className="w-3 h-3" />
-                          <span>Purge</span>
+                          <span>{t.quarantinePurgeShortBtn}</span>
                         </button>
                       </div>
                     )}

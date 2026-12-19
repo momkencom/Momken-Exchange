@@ -7,6 +7,8 @@ export type ExchangeEventType =
   | 'QUARANTINE_UPDATED'
   | 'DELIVERY_LOGGED'
   | 'CALENDAR_UPDATED'
+  | 'TASK_UPDATED'
+  | 'CONTACT_UPDATED'
   | 'WORKSPACE_REFRESH';
 
 export interface ExchangeEventPayload {

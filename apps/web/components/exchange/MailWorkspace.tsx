@@ -64,7 +64,11 @@ interface MailWorkspaceProps {
   onCreateCustomFolder: (name: string) => Promise<void>;
   onDeleteCustomFolder: (folderId: string) => Promise<void>;
   onCreateTaskFromEmail: (msg: EmailMessageView) => Promise<void>;
-  onQuickReply?: (sourceMessage: EmailMessageView, replyText: string) => Promise<void>;
+  onQuickReply?: (
+    sourceMessage: EmailMessageView,
+    replyText: string,
+    mode: 'REPLY' | 'REPLY_ALL'
+  ) => Promise<void>;
   onDispatchScheduled?: (messageId: string) => Promise<void>;
   onEmptyFolder?: (folder: 'JUNK' | 'DELETED') => Promise<void>;
   onMutateMessages: (
@@ -159,6 +163,7 @@ export function MailWorkspace({
   const [renderMode, setRenderMode] = useState<'TEXT' | 'HTML'>('TEXT');
   const [quickReplyText, setQuickReplyText] = useState('');
   const [sendingQuickReply, setSendingQuickReply] = useState(false);
+  const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [confirmEmptyPending, setConfirmEmptyPending] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
@@ -399,30 +404,38 @@ export function MailWorkspace({
     setNewFolderName('');
   };
 
-  const handleDownloadAttachment = (
+  const handleDownloadAttachment = async (
     att: EmailMessageView['attachments'][number],
     msg: EmailMessageView
   ) => {
-    if (att.scanStatus === 'QUARANTINED') return;
-    const sampleContent = [
-      `Vanguard Exchange Attachment Export`,
-      `Filename: ${att.filename}`,
-      `Content-Type: ${att.contentType}`,
-      `Size-Bytes: ${att.sizeBytes}`,
-      `Scan-Status: ${att.scanStatus}`,
-      `Message-ID: ${msg.internetMessageId}`,
-      `From: ${msg.fromName} <${msg.fromAddress}>`,
-      `Subject: ${msg.subject}`,
-    ].join('\n');
-    const blob = new Blob([sampleContent], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = att.filename;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(url);
+    setAttachmentError(null);
+    if (att.scanStatus === 'QUARANTINED') {
+      setAttachmentError(t.attachmentQuarantinedError);
+      return;
+    }
+    try {
+      const url = `/api/exchange/attachments/${encodeURIComponent(att.id)}?organizationId=${encodeURIComponent(msg.organizationId)}`;
+      const res = await fetch(url, { cache: 'no-store' });
+      if (res.status === 403) {
+        setAttachmentError(t.attachmentQuarantinedError);
+        return;
+      }
+      if (!res.ok) {
+        setAttachmentError(t.attachmentDownloadFailed);
+        return;
+      }
+      const blob = await res.blob();
+      const objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      link.download = att.filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(objectUrl);
+    } catch {
+      setAttachmentError(t.attachmentDownloadFailed);
+    }
   };
 
   const handleSendQuickReply = async (e: React.FormEvent) => {
@@ -430,12 +443,34 @@ export function MailWorkspace({
     if (!activeMessage || !quickReplyText.trim() || !onQuickReply) return;
     setSendingQuickReply(true);
     try {
-      await onQuickReply(activeMessage, quickReplyText.trim());
+      await onQuickReply(activeMessage, quickReplyText.trim(), quickReplyMode);
       setQuickReplyText('');
     } finally {
       setSendingQuickReply(false);
     }
   };
+
+  const quickReplyRecipientSummary = useMemo(() => {
+    if (!activeMessage) return '';
+    if (quickReplyMode === 'REPLY') {
+      return activeMessage.fromAddress;
+    }
+    const ownMailbox = mailboxes.find((m) => m.id === activeMessage.mailboxId);
+    const ownAddr = ownMailbox?.primaryAddress.toLowerCase();
+    const seen = new Set<string>();
+    const list: string[] = [];
+    for (const addr of [
+      activeMessage.fromAddress,
+      ...activeMessage.to.map((r) => r.address),
+      ...activeMessage.cc.map((r) => r.address),
+    ]) {
+      const norm = addr.trim().toLowerCase();
+      if (!norm || seen.has(norm) || (ownAddr && norm === ownAddr && list.length > 0)) continue;
+      seen.add(norm);
+      list.push(addr.trim());
+    }
+    return list.join(', ');
+  }, [activeMessage, mailboxes, quickReplyMode]);
 
   const renderFolderListContent = (onPicked?: () => void) => (
     <div className="flex flex-col gap-3">
@@ -924,13 +959,15 @@ export function MailWorkspace({
 
             {/* Quick Operator Helper Chips */}
             <div className="flex items-center gap-1 overflow-x-auto pb-0.5 text-[11px]">
-              <span className="text-[#8a8886] shrink-0 text-[10px] uppercase font-semibold">Filter:</span>
+              <span className="text-[#8a8886] shrink-0 text-[10px] uppercase font-semibold">
+                {t.searchFilterLabel}
+              </span>
               {[
-                { label: 'Has Attachments', query: 'has:attachment' },
-                { label: 'Unread', query: 'is:unread' },
-                { label: 'Flagged', query: 'is:flagged' },
-                { label: 'Pinned', query: 'category:Pinned' },
-                { label: 'High Priority', query: 'importance:high' },
+                { label: t.chipHasAttachments, query: 'has:attachment' },
+                { label: t.chipUnread, query: 'is:unread' },
+                { label: t.chipFlagged, query: 'is:flagged' },
+                { label: t.chipPinned, query: 'category:Pinned' },
+                { label: t.chipHighPriority, query: 'importance:high' },
               ].map((chip) => {
                 const isActive = searchQuery.includes(chip.query);
                 return (
@@ -998,7 +1035,7 @@ export function MailWorkspace({
 
                 <div className="grid grid-cols-2 gap-1.5 text-[11px]">
                   <div className="flex items-center gap-1 px-2 py-0.5 rounded border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414]">
-                    <span className="text-[#8a8886] shrink-0">After:</span>
+                    <span className="text-[#8a8886] shrink-0">{t.dateAfterLabel}</span>
                     <input
                       type="date"
                       value={afterDate}
@@ -1007,7 +1044,7 @@ export function MailWorkspace({
                     />
                   </div>
                   <div className="flex items-center gap-1 px-2 py-0.5 rounded border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414]">
-                    <span className="text-[#8a8886] shrink-0">Before:</span>
+                    <span className="text-[#8a8886] shrink-0">{t.dateBeforeLabel}</span>
                     <input
                       type="date"
                       value={beforeDate}
@@ -1026,7 +1063,9 @@ export function MailWorkspace({
               importanceFilter !== 'ALL' ||
               categoryFilter !== 'ALL') && (
               <div className="flex items-center justify-between text-[11px] text-[#0f6cbd] dark:text-[#62abf5] bg-[#ebf3fc] dark:bg-[#132b45] px-2.5 py-1 rounded">
-                <span>Found {filteredMessages.length} matching message(s)</span>
+                <span>
+                  {t.searchMatchCountPrefix} {filteredMessages.length} {t.searchMatchCountSuffix}
+                </span>
                 <button
                   type="button"
                   onClick={() => {
@@ -1039,7 +1078,7 @@ export function MailWorkspace({
                   }}
                   className="font-semibold underline cursor-pointer"
                 >
-                  Clear all
+                  {t.searchClearAllBtn}
                 </button>
               </div>
             )}
@@ -1226,7 +1265,7 @@ export function MailWorkspace({
                         )}
                         {msg.categories.includes('Pinned') && (
                           <span className="text-[#0f6cbd] dark:text-[#479ef5] font-semibold inline-flex items-center gap-0.5">
-                            <Pin className="w-2.5 h-2.5" /> Pinned
+                            <Pin className="w-2.5 h-2.5" /> {t.pinnedBadgeLabel}
                           </span>
                         )}
                         {msg.categories.filter((c) => c !== 'Pinned').slice(0, 2).map((cat) => (
@@ -1243,8 +1282,8 @@ export function MailWorkspace({
                     <button
                       type="button"
                       onClick={() => handleTogglePin(msg)}
-                      aria-label={`Pin '${msg.subject}'`}
-                      title={msg.categories.includes('Pinned') ? 'Unpin message' : 'Pin to top'}
+                      aria-label={`${msg.categories.includes('Pinned') ? t.unpinMessageTitle : t.pinMessageTitle}: ${msg.subject}`}
+                      title={msg.categories.includes('Pinned') ? t.unpinMessageTitle : t.pinMessageTitle}
                       className={`min-w-[44px] min-h-[44px] lg:min-w-[28px] lg:min-h-[28px] flex items-center justify-center p-2 lg:p-1 rounded-md hover:bg-[#e6e6e6] dark:hover:bg-[#333333] cursor-pointer ${
                         msg.categories.includes('Pinned')
                           ? 'text-[#0f6cbd] dark:text-[#479ef5]'
@@ -1603,39 +1642,57 @@ export function MailWorkspace({
                       </div>
 
                       {threadMsg.attachments.length > 0 && (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                          {threadMsg.attachments.map((att) => (
+                        <div className="flex flex-col gap-2">
+                          {attachmentError && (
                             <div
-                              key={att.id}
-                              className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-md border border-[#e0e0e0] dark:border-[#333333] bg-[#fafafa] dark:bg-[#262626]"
+                              role="alert"
+                              className="flex items-center justify-between gap-2 px-3 py-2 rounded-md border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/40 text-xs text-rose-800 dark:text-rose-200"
                             >
-                              <div className="flex items-center gap-2 min-w-0">
-                                <Paperclip className="w-3.5 h-3.5 text-[#0f6cbd] dark:text-[#479ef5] shrink-0" />
-                                <div className="min-w-0">
-                                  <p className="text-xs font-medium text-[#242424] dark:text-[#f5f5f5] truncate">
-                                    {att.filename}
-                                  </p>
-                                  <p className="text-[11px] tabular-nums text-[#616161] dark:text-[#adadad]">
-                                    {formatBytes(att.sizeBytes)} ·{' '}
-                                    {att.scanStatus === 'CLEAN'
-                                      ? t.cleanScanStatus
-                                      : t.quarantinedScanStatus}
-                                  </p>
-                                </div>
-                              </div>
-                              {att.scanStatus === 'CLEAN' && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleDownloadAttachment(att, threadMsg)}
-                                  aria-label={`${t.downloadAttachmentLabel} ${att.filename}`}
-                                  className="px-2 py-1 rounded border border-[#d1d1d1] dark:border-[#3d3d3d] hover:bg-white dark:hover:bg-[#1f1f1f] text-[11px] font-medium text-[#0f6cbd] dark:text-[#62abf5] inline-flex items-center gap-1 shrink-0"
-                                >
-                                  <Download className="w-3 h-3" />
-                                  <span>{t.downloadAttachmentLabel}</span>
-                                </button>
-                              )}
+                              <span>{attachmentError}</span>
+                              <button
+                                type="button"
+                                onClick={() => setAttachmentError(null)}
+                                aria-label={t.quarantineDismissBtn}
+                                className="p-0.5 rounded hover:bg-rose-100 dark:hover:bg-rose-900/50"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
                             </div>
-                          ))}
+                          )}
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            {threadMsg.attachments.map((att) => (
+                              <div
+                                key={att.id}
+                                className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-md border border-[#e0e0e0] dark:border-[#333333] bg-[#fafafa] dark:bg-[#262626]"
+                              >
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <Paperclip className="w-3.5 h-3.5 text-[#0f6cbd] dark:text-[#479ef5] shrink-0" />
+                                  <div className="min-w-0">
+                                    <p dir="ltr" className="text-xs font-medium text-[#242424] dark:text-[#f5f5f5] truncate text-start">
+                                      {att.filename}
+                                    </p>
+                                    <p className="text-[11px] tabular-nums text-[#616161] dark:text-[#adadad]">
+                                      {formatBytes(att.sizeBytes)} ·{' '}
+                                      {att.scanStatus === 'CLEAN'
+                                        ? t.cleanScanStatus
+                                        : t.quarantinedScanStatus}
+                                    </p>
+                                  </div>
+                                </div>
+                                {att.scanStatus === 'CLEAN' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleDownloadAttachment(att, threadMsg)}
+                                    aria-label={`${t.downloadAttachmentLabel} ${att.filename}`}
+                                    className="px-2 py-1 rounded border border-[#d1d1d1] dark:border-[#3d3d3d] hover:bg-white dark:hover:bg-[#1f1f1f] text-[11px] font-medium text-[#0f6cbd] dark:text-[#62abf5] inline-flex items-center gap-1 shrink-0"
+                                  >
+                                    <Download className="w-3 h-3" />
+                                    <span>{t.downloadAttachmentLabel}</span>
+                                  </button>
+                                )}
+                              </div>
+                            ))}
+                          </div>
                         </div>
                       )}
 
@@ -1664,24 +1721,57 @@ export function MailWorkspace({
                     onSubmit={handleSendQuickReply}
                     className="rounded-lg border border-[#e0e0e0] dark:border-[#2e2e2e] bg-white dark:bg-[#1f1f1f] p-3 flex flex-col gap-2 shadow-2xs"
                   >
-                    {/* Canned Quick Responses */}
-                    <div className="flex items-center gap-1.5 overflow-x-auto text-[11px] pb-0.5">
-                      <span className="text-[#8a8886] shrink-0 text-[10px] uppercase font-semibold">Quick:</span>
-                      {[
-                        'Confirmed, thank you.',
-                        'Understood, reviewing now.',
-                        'Looking into this shortly.',
-                        'Received with thanks.',
-                      ].map((canned) => (
+                    {/* Reply / Reply All mode switch + Canned Quick Responses */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      <div className="inline-flex items-center rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] overflow-hidden shrink-0">
                         <button
-                          key={canned}
                           type="button"
-                          onClick={() => setQuickReplyText(canned)}
-                          className="px-2 py-0.5 rounded-full border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] hover:bg-[#ebf3fc] dark:hover:bg-[#132b45] text-[#616161] dark:text-[#adadad] shrink-0 cursor-pointer text-[10.5px]"
+                          aria-pressed={quickReplyMode === 'REPLY'}
+                          onClick={() => setQuickReplyMode('REPLY')}
+                          className={`px-2.5 py-1 text-[11px] font-semibold inline-flex items-center gap-1 transition-colors ${
+                            quickReplyMode === 'REPLY'
+                              ? 'bg-[#0f6cbd] text-white'
+                              : 'bg-[#fafafa] dark:bg-[#141414] text-[#424242] dark:text-[#d6d6d6] hover:bg-[#ededed] dark:hover:bg-[#292929]'
+                          }`}
                         >
-                          "{canned}"
+                          <Reply className="w-3 h-3" />
+                          <span>{t.quickReplyModeReply}</span>
                         </button>
-                      ))}
+                        <button
+                          type="button"
+                          aria-pressed={quickReplyMode === 'REPLY_ALL'}
+                          onClick={() => setQuickReplyMode('REPLY_ALL')}
+                          className={`px-2.5 py-1 text-[11px] font-semibold inline-flex items-center gap-1 border-s border-[#d1d1d1] dark:border-[#3d3d3d] transition-colors ${
+                            quickReplyMode === 'REPLY_ALL'
+                              ? 'bg-[#0f6cbd] text-white'
+                              : 'bg-[#fafafa] dark:bg-[#141414] text-[#424242] dark:text-[#d6d6d6] hover:bg-[#ededed] dark:hover:bg-[#292929]'
+                          }`}
+                        >
+                          <ReplyAll className="w-3 h-3" />
+                          <span>{t.quickReplyModeReplyAll}</span>
+                        </button>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 min-w-0">
+                        <span className="text-[#8a8886] shrink-0 text-[10px] uppercase font-semibold">
+                          {t.quickLabel}
+                        </span>
+                        {[
+                          t.cannedConfirmed,
+                          t.cannedReviewing,
+                          t.cannedLookingInto,
+                          t.cannedReceived,
+                        ].map((canned) => (
+                          <button
+                            key={canned}
+                            type="button"
+                            onClick={() => setQuickReplyText(canned)}
+                            className="px-2 py-0.5 rounded-full border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] hover:bg-[#ebf3fc] dark:hover:bg-[#132b45] text-[#616161] dark:text-[#adadad] shrink-0 cursor-pointer text-[10.5px]"
+                          >
+                            &ldquo;{canned}&rdquo;
+                          </button>
+                        ))}
+                      </div>
                     </div>
 
                     <textarea
@@ -1692,19 +1782,21 @@ export function MailWorkspace({
                       onKeyDown={(e) => {
                         if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
                           e.preventDefault();
-                          handleSendQuickReply(e);
+                          void handleSendQuickReply(e);
                         }
                       }}
                       placeholder={t.quickReplyPlaceholder}
                       className="w-full px-3 py-2 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-xs text-[#242424] dark:text-[#f5f5f5] focus:outline-none focus:border-[#0f6cbd]"
                     />
                     <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 text-[11px]">
+                      <div className="flex items-center gap-2 text-[11px] min-w-0">
                         <span dir="ltr" className="font-mono text-[#616161] dark:text-[#adadad] truncate">
-                          {t.reply}: {activeMessage.fromAddress}
+                          {quickReplyMode === 'REPLY_ALL' ? t.quickReplyModeReplyAll : t.quickReplyModeReply}: {quickReplyRecipientSummary}
                         </span>
-                        <span className="text-[#8a8886]">·</span>
-                        <span className="text-[10px] text-[#8a8886]">Ctrl+Enter to send</span>
+                        <span className="text-[#8a8886] shrink-0">·</span>
+                        <span className="text-[10px] text-[#8a8886] shrink-0 hidden sm:inline">
+                          {t.ctrlEnterHint}
+                        </span>
                       </div>
                       <button
                         type="submit"
@@ -1712,7 +1804,7 @@ export function MailWorkspace({
                         className="px-3 py-1.5 rounded-md bg-[#0f6cbd] hover:bg-[#115ea3] dark:bg-[#479ef5] dark:text-[#0b141f] text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 shrink-0 cursor-pointer"
                       >
                         <Send className="w-3.5 h-3.5 rtl:-scale-x-100" />
-                        <span>{sendingQuickReply ? 'Sending...' : t.sendQuickReplyBtn}</span>
+                        <span>{sendingQuickReply ? t.sending : t.sendQuickReplyBtn}</span>
                       </button>
                     </div>
                   </form>

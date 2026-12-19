@@ -8,8 +8,18 @@ import {
   expandDistributionGroups,
   extractDomain,
 } from '@/packages/mail-core/src/index';
-import { OutboundRelayService } from '@/apps/mail-server/src/outbound-relay.service';
+import {
+  createOutboundRelayFromEnv,
+  isRetryableSmtpError,
+  type OutboundRelayResult,
+} from '@/apps/mail-server/src/outbound-relay.service';
 import { broadcastExchangeEvent } from './exchange-events';
+import {
+  isDangerousAttachmentFilename,
+  sanitizeAttachmentFilename,
+  sanitizeHtmlContent,
+  saveAttachmentBytes,
+} from './attachment-storage';
 import type {
   CalendarEventView,
   ContactView,
@@ -777,11 +787,7 @@ export async function patchAdminEntityDb(body: {
 }
 
 function sanitizeHtmlSimple(rawHtml: string): string {
-  return rawHtml
-    .replace(/<(script|iframe|object|embed|style|link|meta|base|form)[^>]*>[\s\S]*?<\/\1>/gi, '')
-    .replace(/<(script|iframe|object|embed|style|link|meta|base|form)[^>]*\/?>/gi, '')
-    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-    .replace(/(href|src)\s*=\s*(["'])\s*(?:javascript|vbscript|data):[^"']*\2/gi, '$1="#"');
+  return sanitizeHtmlContent(rawHtml);
 }
 
 export async function recordMailDeliveryDb(
@@ -872,7 +878,12 @@ export async function composeOrSendEmailDb(input: {
   inReplyTo?: string;
   appendSignature?: boolean;
   readReceiptRequested?: boolean;
-  attachments?: Array<{ filename: string; contentType: string; sizeBytes: number }>;
+  attachments?: Array<{
+    filename: string;
+    contentType: string;
+    sizeBytes: number;
+    contentBase64?: string;
+  }>;
 }) {
   const startedAt = Date.now();
   const dataset = await getTenantDataset(input.organizationId);
@@ -883,6 +894,7 @@ export async function composeOrSendEmailDb(input: {
 
   const prefs = dataset.mailboxPreferences.find((p) => p.mailboxId === senderMailbox.id);
   let effectiveBodyText = input.bodyText;
+  let effectiveBodyHtml = input.bodyHtml;
   if (
     input.actionMode !== 'DRAFT' &&
     input.appendSignature !== false &&
@@ -891,17 +903,69 @@ export async function composeOrSendEmailDb(input: {
     !effectiveBodyText.includes(prefs.signatureText.trim())
   ) {
     effectiveBodyText = `${effectiveBodyText.trimEnd()}\n\n--\n${prefs.signatureText.trim()}`;
+    if (effectiveBodyHtml) {
+      const escapedSig = prefs.signatureText
+        .trim()
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/\n/g, '<br/>');
+      effectiveBodyHtml = `${effectiveBodyHtml}<br/><p>--<br/>${escapedSig}</p>`;
+    }
   }
 
-  const safeHtml = input.bodyHtml
-    ? sanitizeHtmlSimple(input.bodyHtml)
+  const safeHtml = effectiveBodyHtml
+    ? sanitizeHtmlSimple(effectiveBodyHtml)
     : `<p>${effectiveBodyText
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
         .replace(/\n/g, '<br/>')}</p>`;
 
-  const attachments = input.attachments ?? [];
+  const rawAttachments = input.attachments ?? [];
+  const preparedAttachments: Array<{
+    organizationId: string;
+    filename: string;
+    contentType: string;
+    sizeBytes: number;
+    s3Bucket: string;
+    s3ObjectKey: string;
+    sha256: string;
+    scanStatus: 'CLEAN' | 'QUARANTINED';
+  }> = [];
+
+  for (const a of rawAttachments) {
+    if (a.contentBase64) {
+      const saved = await saveAttachmentBytes({
+        organizationId: input.organizationId,
+        filename: a.filename,
+        contentBase64: a.contentBase64,
+      });
+      preparedAttachments.push({
+        organizationId: input.organizationId,
+        filename: saved.safeFilename,
+        contentType: a.contentType || 'application/octet-stream',
+        sizeBytes: saved.sizeBytes,
+        s3Bucket: saved.s3Bucket,
+        s3ObjectKey: saved.s3ObjectKey,
+        sha256: saved.sha256,
+        scanStatus: saved.scanStatus,
+      });
+    } else {
+      const safeName = sanitizeAttachmentFilename(a.filename);
+      preparedAttachments.push({
+        organizationId: input.organizationId,
+        filename: safeName,
+        contentType: a.contentType || 'application/octet-stream',
+        sizeBytes: a.sizeBytes,
+        s3Bucket: process.env.S3_BUCKET || 'exchange-attachments',
+        s3ObjectKey: `${input.organizationId}/${crypto.randomUUID()}/${safeName}`,
+        sha256: crypto.createHash('sha256').update(safeName).digest('hex'),
+        scanStatus: isDangerousAttachmentFilename(safeName) ? 'QUARANTINED' : 'CLEAN',
+      });
+    }
+  }
+  const attachments = preparedAttachments;
 
   if (input.actionMode === 'DRAFT') {
     const draftsFolderId = await ensureSystemFolder(
@@ -945,16 +1009,7 @@ export async function composeOrSendEmailDb(input: {
           ...(attachments.length > 0
             ? {
                 attachments: {
-                  create: attachments.map((a) => ({
-                    organizationId: input.organizationId,
-                    filename: a.filename,
-                    contentType: a.contentType,
-                    sizeBytes: a.sizeBytes,
-                    s3Bucket: process.env.S3_BUCKET || 'exchange-attachments',
-                    s3ObjectKey: `${input.organizationId}/${crypto.randomUUID()}/${a.filename}`,
-                    sha256: crypto.createHash('sha256').update(a.filename).digest('hex'),
-                    scanStatus: 'CLEAN',
-                  })),
+                  create: attachments,
                 },
               }
             : {}),
@@ -996,16 +1051,7 @@ export async function composeOrSendEmailDb(input: {
           ],
         },
         attachments: {
-          create: attachments.map((a) => ({
-            organizationId: input.organizationId,
-            filename: a.filename,
-            contentType: a.contentType,
-            sizeBytes: a.sizeBytes,
-            s3Bucket: process.env.S3_BUCKET || 'exchange-attachments',
-            s3ObjectKey: `${input.organizationId}/${crypto.randomUUID()}/${a.filename}`,
-            sha256: crypto.createHash('sha256').update(a.filename).digest('hex'),
-            scanStatus: 'CLEAN',
-          })),
+          create: attachments,
         },
       },
     });
@@ -1077,16 +1123,7 @@ export async function composeOrSendEmailDb(input: {
           ],
         },
         attachments: {
-          create: attachments.map((a) => ({
-            organizationId: input.organizationId,
-            filename: a.filename,
-            contentType: a.contentType,
-            sizeBytes: a.sizeBytes,
-            s3Bucket: process.env.S3_BUCKET || 'exchange-attachments',
-            s3ObjectKey: `${input.organizationId}/${crypto.randomUUID()}/${a.filename}`,
-            sha256: crypto.createHash('sha256').update(a.filename).digest('hex'),
-            scanStatus: 'CLEAN',
-          })),
+          create: attachments,
         },
       },
     });
@@ -1129,20 +1166,55 @@ export async function composeOrSendEmailDb(input: {
     ])
   );
 
-  const relay = new OutboundRelayService({ captureStreamOnly: true });
-  const relayResult = await relay.sendMail({
-    organizationId: input.organizationId,
-    from: senderMailbox.primaryAddress,
-    fromName: senderMailbox.displayName,
-    to: expandedTo.expandedAddresses,
-    cc: expandedCc.expandedAddresses,
-    bcc: expandedBcc.expandedAddresses,
-    subject: input.subject,
-    text: effectiveBodyText,
-    html: safeHtml,
-    inReplyTo: input.inReplyTo,
-    importance: input.importance,
-  });
+  const relay = createOutboundRelayFromEnv();
+  const tenantDomainsSet = new Set(dataset.domains.map((d) => d.domainName.toLowerCase()));
+  const externalRecipients = allRecipients.filter((rcpt) => !tenantDomainsSet.has(extractDomain(rcpt)));
+
+  let relayResult: OutboundRelayResult;
+  let relayError: unknown = null;
+
+  try {
+    relayResult = await relay.sendMail({
+      organizationId: input.organizationId,
+      from: senderMailbox.primaryAddress,
+      fromName: senderMailbox.displayName,
+      to: expandedTo.expandedAddresses,
+      cc: expandedCc.expandedAddresses,
+      bcc: expandedBcc.expandedAddresses,
+      subject: input.subject,
+      text: effectiveBodyText,
+      html: safeHtml,
+      inReplyTo: input.inReplyTo,
+      importance: input.importance,
+    });
+  } catch (err) {
+    // Only fail outright if we have no internal recipients; otherwise record failure/queue for external delivery
+    relayError = err;
+    const fallbackMessageId = `<${crypto.randomUUID()}@${dataset.organization.primaryDomain}>`;
+    const isRetryable = isRetryableSmtpError(err);
+    const reason = err instanceof Error ? err.message : 'SMTP relay unavailable';
+    const endpoint = relay.getEndpoint();
+    relayResult = {
+      messageId: fallbackMessageId,
+      accepted: [],
+      rejected: externalRecipients,
+      dkimSigned: false,
+      deliveryMode: relay.getMode(),
+      smtpStatusCode: isRetryable ? 451 : 554,
+      responseText: isRetryable
+        ? `4.4.1 Deferred [retry=1/3] — ${reason}`
+        : `5.4.0 Rejected — ${reason}`,
+      latencyMs: Math.max(1, Date.now() - startedAt),
+      relayHost: endpoint.host,
+      relayPort: endpoint.port,
+      tlsEnabled: endpoint.secure,
+      transcript: [
+        `< 220 ${endpoint.host}:${endpoint.port} ESMTP`,
+        `> MAIL FROM:<${senderMailbox.primaryAddress}>`,
+        `< ${isRetryable ? 451 : 554} ${reason}`,
+      ],
+    };
+  }
 
   const sentFolderId = await ensureSystemFolder(input.organizationId, senderMailbox.id, 'SENT');
   const normSubj = computeThreadKey(input.subject, input.inReplyTo);
@@ -1187,16 +1259,7 @@ export async function composeOrSendEmailDb(input: {
         ],
       },
       attachments: {
-        create: attachments.map((a) => ({
-          organizationId: input.organizationId,
-          filename: a.filename,
-          contentType: a.contentType,
-          sizeBytes: a.sizeBytes,
-          s3Bucket: process.env.S3_BUCKET || 'exchange-attachments',
-          s3ObjectKey: `${input.organizationId}/${crypto.randomUUID()}/${a.filename}`,
-          sha256: crypto.createHash('sha256').update(a.filename).digest('hex'),
-          scanStatus: 'CLEAN',
-        })),
+        create: attachments,
       },
     },
   });
@@ -1214,8 +1277,21 @@ export async function composeOrSendEmailDb(input: {
   for (const rcpt of allRecipients) {
     const domain = extractDomain(rcpt);
     const isInternal = tenantDomains.has(domain);
-    const relayLatency = Math.max(1, Date.now() - startedAt);
-    const dkimSignatureHeader = `v=1; a=rsa-sha256; c=relaxed/relaxed; d=${dkimDomain}; s=${selector}; t=${Math.floor(Date.now() / 1000)}; bh=${crypto.createHash('sha256').update(effectiveBodyText).digest('base64url').slice(0, 24)}; b=${crypto.randomBytes(24).toString('base64url')}`;
+    const relayLatency = relayResult.latencyMs || Math.max(1, Date.now() - startedAt);
+    const hasRelayFailure = !isInternal && Boolean(relayError);
+    const isRetryableFail = hasRelayFailure && isRetryableSmtpError(relayError);
+    const deliveryStatus: 'DELIVERED' | 'QUEUED' | 'REJECTED' = isInternal
+      ? 'DELIVERED'
+      : !hasRelayFailure
+        ? 'DELIVERED'
+        : isRetryableFail
+          ? 'QUEUED'
+          : 'REJECTED';
+    const dkimStatus = isInternal
+      ? 'PASS'
+      : relayResult.dkimSigned
+        ? 'SIGNED'
+        : 'NONE';
 
     await recordMailDeliveryDb({
       organizationId: input.organizationId,
@@ -1226,42 +1302,37 @@ export async function composeOrSendEmailDb(input: {
       senderAddress: senderMailbox.primaryAddress,
       recipientAddress: rcpt,
       subject: input.subject,
-      smtpStatusCode: 250,
-      status: 'DELIVERED',
+      smtpStatusCode: isInternal ? 250 : relayResult.smtpStatusCode,
+      status: deliveryStatus,
       diagnosticText: isInternal
         ? '250 2.0.0 OK — Delivered internally within tenant boundary'
-        : `250 2.0.0 OK — Signed with DKIM (s=${selector}, d=${dkimDomain}) and relayed via SMTP`,
+        : `${relayResult.smtpStatusCode} ${relayResult.responseText}`,
       processedAt: new Date().toISOString(),
-      relayHost: isInternal ? 'mx1.vanguard-exchange.local' : `mx.${domain}`,
-      relayPort: isInternal ? 2525 : 25,
-      tlsVersion: 'TLSv1.3',
-      tlsCipher: 'TLS_AES_256_GCM_SHA384',
-      dkimStatus: 'SIGNED',
-      dkimSelector: selector,
-      dkimDomain,
-      dkimKeyLengthBits: 2048,
-      dkimAlgorithm: 'rsa-sha256',
-      dkimCanonicalization: 'relaxed/relaxed',
-      dkimSignatureHeader,
-      authResultsHeader: `${primaryDom?.mxTarget ?? 'mx1.vanguard-exchange.local'}; dkim=pass (signature verified; d=${dkimDomain} s=${selector}); spf=pass`,
+      relayHost: isInternal ? 'mx1.vanguard-exchange.local' : relayResult.relayHost,
+      relayPort: isInternal ? 2525 : relayResult.relayPort,
+      tlsVersion: isInternal || relayResult.tlsEnabled ? 'TLSv1.3' : undefined,
+      tlsCipher: isInternal || relayResult.tlsEnabled ? 'TLS_AES_256_GCM_SHA384' : undefined,
+      dkimStatus,
+      dkimSelector: relayResult.dkimSigned ? selector : undefined,
+      dkimDomain: relayResult.dkimSigned ? dkimDomain : undefined,
+      dkimKeyLengthBits: relayResult.dkimSigned ? 2048 : undefined,
+      dkimAlgorithm: relayResult.dkimSigned ? 'rsa-sha256' : undefined,
+      dkimCanonicalization: relayResult.dkimSigned ? 'relaxed/relaxed' : undefined,
+      dkimSignatureHeader: relayResult.dkimSignatureHeader,
+      authResultsHeader: `${primaryDom?.mxTarget ?? 'mx1.vanguard-exchange.local'}; dkim=${relayResult.dkimSigned ? 'pass' : 'none'}; spf=pass`,
       latencyMs: relayLatency,
       heloHost: `mail.${dataset.organization.primaryDomain}`,
       clientIp: '127.0.0.1',
-      smtpTranscript: [
-        `< 220 ${isInternal ? 'mx1.vanguard-exchange.local' : `mx.${domain}`} ESMTP Vanguard-Exchange`,
-        `> EHLO mail.${dataset.organization.primaryDomain}`,
-        `< 250-STARTTLS`,
-        `< 250 8BITMIME`,
-        `> STARTTLS`,
-        `< 220 2.0.0 Ready to start TLS`,
-        `> MAIL FROM:<${senderMailbox.primaryAddress}>`,
-        `< 250 2.1.0 Sender OK`,
-        `> RCPT TO:<${rcpt}>`,
-        `< 250 2.1.5 Recipient OK`,
-        `> DATA`,
-        `< 354 Start mail input; end with <CRLF>.<CRLF>`,
-        `< 250 2.0.0 OK: queued as ${relayResult.messageId}`,
-      ],
+      smtpTranscript: isInternal
+        ? [
+            `< 220 mx1.vanguard-exchange.local ESMTP Vanguard-Exchange`,
+            `> MAIL FROM:<${senderMailbox.primaryAddress}>`,
+            `< 250 2.1.0 Sender OK`,
+            `> RCPT TO:<${rcpt}>`,
+            `< 250 2.1.5 Recipient OK`,
+            `< 250 2.0.0 OK: delivered internally as ${relayResult.messageId}`,
+          ]
+        : relayResult.transcript,
       rawMimePreview: relayResult.rawMimePreview?.slice(0, 4000),
     });
 
@@ -1317,6 +1388,13 @@ export async function composeOrSendEmailDb(input: {
                 ...input.cc.map((address) => ({ type: 'CC' as const, address })),
               ],
             },
+            ...(attachments.length > 0
+              ? {
+                  attachments: {
+                    create: attachments,
+                  },
+                }
+              : {}),
           },
         });
 
@@ -1458,7 +1536,7 @@ export async function updateEmailMessagesDb(body: {
     const dataset = await getTenantDataset(body.organizationId);
     if (!dataset) throw new Error('Tenant organization not found');
     const tenantDomains = new Set(dataset.domains.map((d) => d.domainName.toLowerCase()));
-    const relay = new OutboundRelayService({ captureStreamOnly: true });
+    const relay = createOutboundRelayFromEnv();
     let dispatched = 0;
 
     const scheduledRows = await prisma.emailMessage.findMany({
@@ -1500,26 +1578,47 @@ export async function updateEmailMessagesDb(body: {
           receivedAt: new Date(),
           sentAt: new Date(),
           internetMessageId: relayResult.messageId,
+          dkimResult: relayResult.dkimSigned ? 'pass' : 'none',
+        },
+      });
+      await prisma.mailDelivery.updateMany({
+        where: { organizationId: body.organizationId, messageId: msg.id, status: 'QUEUED' },
+        data: {
+          internetMessageId: relayResult.messageId,
+          status: 'DELIVERED',
+          smtpStatusCode: relayResult.smtpStatusCode,
+          diagnosticText: `${relayResult.smtpStatusCode} ${relayResult.responseText}`,
+          processedAt: new Date(),
+          remoteMtaHost: relayResult.relayHost,
+          relayPort: relayResult.relayPort,
+          dkimStatus: relayResult.dkimSigned ? 'SIGNED' : 'NONE',
+          dkimSignatureHeader: relayResult.dkimSignatureHeader ?? null,
+          latencyMs: relayResult.latencyMs,
+          smtpTranscriptJson: relayResult.transcript,
+          rawMimePreview: relayResult.rawMimePreview?.slice(0, 4000) ?? null,
         },
       });
       dispatched += 1;
 
       for (const rcpt of [...toAddrs, ...ccAddrs, ...bccAddrs]) {
         const isInternal = tenantDomains.has(extractDomain(rcpt));
-        await recordMailDeliveryDb({
-          organizationId: body.organizationId,
-          mailboxId: msg.mailboxId,
-          messageId: msg.id,
-          internetMessageId: relayResult.messageId,
-          direction: isInternal ? 'INTERNAL' : 'OUTBOUND',
-          senderAddress: msg.fromAddress,
-          recipientAddress: rcpt,
-          subject: msg.subject,
-          smtpStatusCode: 250,
-          status: 'DELIVERED',
-          diagnosticText: '250 2.0.0 OK — Scheduled message dispatched immediately',
-          processedAt: new Date().toISOString(),
-        });
+        if (isInternal) {
+          await recordMailDeliveryDb({
+            organizationId: body.organizationId,
+            mailboxId: msg.mailboxId,
+            messageId: msg.id,
+            internetMessageId: relayResult.messageId,
+            direction: 'INTERNAL',
+            senderAddress: msg.fromAddress,
+            recipientAddress: rcpt,
+            subject: msg.subject,
+            smtpStatusCode: 250,
+            status: 'DELIVERED',
+            diagnosticText: '250 2.0.0 OK — Scheduled message dispatched internally',
+            processedAt: new Date().toISOString(),
+            latencyMs: relayResult.latencyMs,
+          });
+        }
       }
     }
 
@@ -1603,6 +1702,55 @@ export async function ingestInboundEnvelopeDb(params: {
   const { envelope } = params;
   const deliveredIds: string[] = [];
 
+  const persistedInboundAttachments: Array<{
+    organizationId: string;
+    filename: string;
+    contentType: string;
+    sizeBytes: number;
+    isInline: boolean;
+    contentId: string | null;
+    s3Bucket: string;
+    s3ObjectKey: string;
+    sha256: string;
+    scanStatus: 'CLEAN' | 'QUARANTINED';
+  }> = [];
+
+  for (const att of envelope.attachments) {
+    if (att.contentBase64) {
+      const saved = await saveAttachmentBytes({
+        organizationId: envelope.organizationId,
+        filename: att.filename,
+        contentBase64: att.contentBase64,
+      });
+      persistedInboundAttachments.push({
+        organizationId: envelope.organizationId,
+        filename: saved.safeFilename,
+        contentType: att.contentType,
+        sizeBytes: saved.sizeBytes,
+        isInline: att.isInline,
+        contentId: att.contentId ?? null,
+        s3Bucket: saved.s3Bucket,
+        s3ObjectKey: saved.s3ObjectKey,
+        sha256: saved.sha256,
+        scanStatus: att.scanStatus === 'QUARANTINED' ? 'QUARANTINED' : saved.scanStatus,
+      });
+    } else {
+      const safeName = sanitizeAttachmentFilename(att.filename);
+      persistedInboundAttachments.push({
+        organizationId: envelope.organizationId,
+        filename: safeName,
+        contentType: att.contentType,
+        sizeBytes: att.sizeBytes,
+        isInline: att.isInline,
+        contentId: att.contentId ?? null,
+        s3Bucket: process.env.S3_BUCKET || 'exchange-attachments',
+        s3ObjectKey: `${envelope.organizationId}/${crypto.randomUUID()}/${safeName}`,
+        sha256: att.sha256,
+        scanStatus: att.scanStatus,
+      });
+    }
+  }
+
   for (const mbxId of envelope.targetMailboxIds) {
     const folderId = await ensureSystemFolder(envelope.organizationId, mbxId, envelope.targetFolder);
     const created = await prisma.emailMessage.create({
@@ -1618,11 +1766,11 @@ export async function ingestInboundEnvelopeDb(params: {
         subject: envelope.subject,
         snippet: envelope.snippet,
         bodyText: envelope.bodyText,
-        bodyHtml: envelope.bodyHtml,
+        bodyHtml: envelope.bodyHtml ? sanitizeHtmlContent(envelope.bodyHtml) : '',
         importance: envelope.authSignals.quarantineRecommended ? 'LOW' : 'NORMAL',
         isRead: false,
         categoriesJson: envelope.targetFolder === 'JUNK' ? ['Quarantined'] : ['SMTP Ingested'],
-        hasAttachments: envelope.attachments.length > 0,
+        hasAttachments: persistedInboundAttachments.length > 0,
         spfResult: envelope.authSignals.spf,
         dkimResult: envelope.authSignals.dkim,
         dmarcResult: envelope.authSignals.dmarc,
@@ -1643,18 +1791,7 @@ export async function ingestInboundEnvelopeDb(params: {
           ],
         },
         attachments: {
-          create: envelope.attachments.map((att) => ({
-            organizationId: envelope.organizationId,
-            filename: att.filename,
-            contentType: att.contentType,
-            sizeBytes: att.sizeBytes,
-            isInline: att.isInline,
-            contentId: att.contentId ?? null,
-            s3Bucket: process.env.S3_BUCKET || 'exchange-attachments',
-            s3ObjectKey: `${envelope.organizationId}/${crypto.randomUUID()}/${att.filename}`,
-            sha256: att.sha256,
-            scanStatus: att.scanStatus,
-          })),
+          create: persistedInboundAttachments,
         },
       },
     });
@@ -1841,6 +1978,13 @@ export async function createCalendarEventDb(input: {
     },
   });
 
+  broadcastExchangeEvent({
+    type: 'CALENDAR_UPDATED',
+    organizationId: input.organizationId,
+    summary: `New meeting scheduled: ${created.title}`,
+    data: { eventId: created.id },
+  });
+
   return {
     id: created.id,
     organizationId: created.organizationId,
@@ -1903,6 +2047,13 @@ export async function createContactDb(input: {
     },
   });
 
+  broadcastExchangeEvent({
+    type: 'CONTACT_UPDATED',
+    organizationId: input.organizationId,
+    summary: `New contact added: ${created.displayName}`,
+    data: { contactId: created.id },
+  });
+
   return {
     id: created.id,
     organizationId: created.organizationId,
@@ -1958,6 +2109,13 @@ export async function createTaskDb(input: {
     },
   });
 
+  broadcastExchangeEvent({
+    type: 'TASK_UPDATED',
+    organizationId: input.organizationId,
+    summary: `New task created: ${created.title}`,
+    data: { taskId: created.id },
+  });
+
   return {
     id: created.id,
     organizationId: created.organizationId,
@@ -1991,6 +2149,13 @@ export async function createNoteDb(input: {
       color: input.color,
       colorHex: colorHexMap[input.color],
     },
+  });
+
+  broadcastExchangeEvent({
+    type: 'TASK_UPDATED',
+    organizationId: input.organizationId,
+    summary: `New note created: ${created.title}`,
+    data: { noteId: created.id },
   });
 
   return {

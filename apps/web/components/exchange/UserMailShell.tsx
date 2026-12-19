@@ -93,6 +93,29 @@ export function UserMailShell({
 
   const notificationsRef = useRef<HTMLDivElement>(null);
   const t = UI_COPY[locale];
+  const sseFallbacksRef = useRef({
+    emailReceived: t.sseEmailReceivedFallback,
+    quarantineUpdated: t.sseQuarantineUpdatedFallback,
+    calendarUpdated: t.sseCalendarUpdatedFallback,
+    taskUpdated: t.sseTaskUpdatedFallback,
+    contactUpdated: t.sseContactUpdatedFallback,
+  });
+
+  useEffect(() => {
+    sseFallbacksRef.current = {
+      emailReceived: t.sseEmailReceivedFallback,
+      quarantineUpdated: t.sseQuarantineUpdatedFallback,
+      calendarUpdated: t.sseCalendarUpdatedFallback,
+      taskUpdated: t.sseTaskUpdatedFallback,
+      contactUpdated: t.sseContactUpdatedFallback,
+    };
+  }, [
+    t.sseCalendarUpdatedFallback,
+    t.sseContactUpdatedFallback,
+    t.sseEmailReceivedFallback,
+    t.sseQuarantineUpdatedFallback,
+    t.sseTaskUpdatedFallback,
+  ]);
 
   const notify = useCallback((message: string) => {
     setToastMessage(message);
@@ -176,9 +199,9 @@ export function UserMailShell({
         eventSource.addEventListener('email_received', (e) => {
           try {
             const data = JSON.parse((e as MessageEvent).data);
-            setToastMessage(data.summary || 'New email received');
+            setToastMessage(data.summary || sseFallbacksRef.current.emailReceived);
           } catch {
-            setToastMessage('New email received');
+            setToastMessage(sseFallbacksRef.current.emailReceived);
           }
           refreshWorkspace(activeOrgId);
         });
@@ -194,9 +217,39 @@ export function UserMailShell({
         eventSource.addEventListener('quarantine_updated', (e) => {
           try {
             const data = JSON.parse((e as MessageEvent).data);
-            setToastMessage(data.summary || 'Quarantine queue updated');
+            setToastMessage(data.summary || sseFallbacksRef.current.quarantineUpdated);
           } catch {
-            setToastMessage('Quarantine queue updated');
+            setToastMessage(sseFallbacksRef.current.quarantineUpdated);
+          }
+          refreshWorkspace(activeOrgId);
+        });
+
+        eventSource.addEventListener('calendar_updated', (e) => {
+          try {
+            const data = JSON.parse((e as MessageEvent).data);
+            setToastMessage(data.summary || sseFallbacksRef.current.calendarUpdated);
+          } catch {
+            setToastMessage(sseFallbacksRef.current.calendarUpdated);
+          }
+          refreshWorkspace(activeOrgId);
+        });
+
+        eventSource.addEventListener('task_updated', (e) => {
+          try {
+            const data = JSON.parse((e as MessageEvent).data);
+            setToastMessage(data.summary || sseFallbacksRef.current.taskUpdated);
+          } catch {
+            setToastMessage(sseFallbacksRef.current.taskUpdated);
+          }
+          refreshWorkspace(activeOrgId);
+        });
+
+        eventSource.addEventListener('contact_updated', (e) => {
+          try {
+            const data = JSON.parse((e as MessageEvent).data);
+            setToastMessage(data.summary || sseFallbacksRef.current.contactUpdated);
+          } catch {
+            setToastMessage(sseFallbacksRef.current.contactUpdated);
           }
           refreshWorkspace(activeOrgId);
         });
@@ -241,12 +294,18 @@ export function UserMailShell({
     bcc: string[];
     subject: string;
     bodyText: string;
+    bodyHtml?: string;
     importance: EmailImportance;
     inReplyTo?: string;
     scheduledAt?: string;
     readReceiptRequested: boolean;
     appendSignature: boolean;
-    attachments: Array<{ filename: string; contentType: string; sizeBytes: number }>;
+    attachments: Array<{
+      filename: string;
+      contentType: string;
+      sizeBytes: number;
+      contentBase64?: string;
+    }>;
   }) => {
     const res = await fetch('/api/exchange/emails', {
       method: 'POST',
@@ -269,14 +328,48 @@ export function UserMailShell({
 
   const primaryMailbox = dataset.mailboxes[0];
 
-  const handleQuickReply = async (sourceMessage: EmailMessageView, replyText: string) => {
+  const handleQuickReply = async (
+    sourceMessage: EmailMessageView,
+    replyText: string,
+    mode: 'REPLY' | 'REPLY_ALL'
+  ) => {
     if (!primaryMailbox) return;
+    const ownAddress = primaryMailbox.primaryAddress.toLowerCase();
+    const dedupe = (items: string[], exclude: Set<string>) => {
+      const seen = new Set<string>(exclude);
+      const out: string[] = [];
+      for (const raw of items) {
+        const trimmed = raw.trim();
+        const lower = trimmed.toLowerCase();
+        if (!trimmed || seen.has(lower)) continue;
+        seen.add(lower);
+        out.push(trimmed);
+      }
+      return out;
+    };
+
+    const to =
+      mode === 'REPLY_ALL'
+        ? dedupe(
+            [sourceMessage.fromAddress, ...sourceMessage.to.map((r) => r.address)],
+            new Set([ownAddress])
+          )
+        : [sourceMessage.fromAddress];
+    const resolvedTo = to.length > 0 ? to : [sourceMessage.fromAddress];
+    const cc =
+      mode === 'REPLY_ALL'
+        ? dedupe(
+            sourceMessage.cc.map((r) => r.address),
+            new Set([ownAddress, ...resolvedTo.map((addr) => addr.toLowerCase())])
+          )
+        : [];
+
     await handleSendEmail({
       organizationId: activeOrgId,
       fromMailboxId: primaryMailbox.id,
       actionMode: 'SEND',
-      to: [sourceMessage.fromAddress],
-      cc: [],
+      to: resolvedTo,
+      cc,
       bcc: [],
       subject: sourceMessage.subject.startsWith('Re:')
         ? sourceMessage.subject

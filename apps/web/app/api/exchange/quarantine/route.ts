@@ -1,131 +1,211 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/packages/database/src/index';
 import {
+  QuarantineActionSchema,
+  QuarantineQuerySchema,
+} from '@/packages/validators/src/index';
+import {
   releaseQuarantinedMessageDb,
   rejectQuarantinedMessageDb,
 } from '@/apps/web/lib/exchange-mutations';
-import type { SystemFolderType } from '@/packages/types/src/index';
+import { sanitizeHtmlContent } from '@/lib/attachment-storage';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
-  const { searchParams } = new URL(req.url);
-  const organizationId = searchParams.get('organizationId');
+  try {
+    const { searchParams } = new URL(req.url);
+    const parsedQuery = QuarantineQuerySchema.safeParse({
+      organizationId: searchParams.get('organizationId') ?? '',
+    });
 
-  if (!organizationId) {
-    return NextResponse.json({ error: 'organizationId is required' }, { status: 400 });
+    if (!parsedQuery.success) {
+      return NextResponse.json(
+        { error: parsedQuery.error.issues[0]?.message ?? 'organizationId is required' },
+        { status: 400 }
+      );
+    }
+
+    const { organizationId } = parsedQuery.data;
+
+    // Fetch ALL JUNK folders across every mailbox in the tenant (fixes multi-mailbox bug)
+    const junkFolders = await prisma.folder.findMany({
+      where: { organizationId, systemType: 'JUNK' },
+      select: { id: true },
+    });
+    const junkFolderIds = junkFolders.map((f) => f.id);
+    const junkFolderIdSet = new Set(junkFolderIds);
+
+    // Fetch candidates cleanly across both SQLite and PostgreSQL without fragile JSON string_contains
+    const messages = await prisma.emailMessage.findMany({
+      where: {
+        organizationId,
+        deletedAt: null,
+      },
+      include: {
+        mailbox: true,
+        recipients: true,
+        attachments: true,
+      },
+      orderBy: { receivedAt: 'desc' },
+      take: 250,
+    });
+
+    const quarantinedRows = messages.filter((m) => {
+      if (junkFolderIdSet.has(m.folderId)) return true;
+      const cats = Array.isArray(m.categoriesJson) ? (m.categoriesJson as string[]) : [];
+      if (cats.some((c) => typeof c === 'string' && c.toLowerCase() === 'quarantined')) {
+        return true;
+      }
+      return m.dmarcResult === 'fail';
+    });
+
+    // Query recent quarantined mail deliveries for rich SMTP transcripts & diagnostics
+    const deliveries = await prisma.mailDelivery.findMany({
+      where: {
+        organizationId,
+        status: 'QUARANTINED',
+      },
+      orderBy: { processedAt: 'desc' },
+      take: 100,
+    });
+
+    const deliveryByMsgId = new Map(
+      deliveries.filter((d) => d.messageId).map((d) => [d.messageId as string, d])
+    );
+    const deliveryByInternetId = new Map(
+      deliveries.map((d) => [d.internetMessageId, d])
+    );
+
+    const quarantinedItems = quarantinedRows.slice(0, 100).map((m) => {
+      const delivery =
+        deliveryByMsgId.get(m.id) ??
+        (m.internetMessageId ? deliveryByInternetId.get(m.internetMessageId) : undefined);
+      const categories = Array.isArray(m.categoriesJson) ? (m.categoriesJson as string[]) : [];
+      const to = m.recipients
+        .filter((r) => r.type === 'TO')
+        .map((r) => ({ address: r.address, name: r.displayName ?? undefined }));
+      const cc = m.recipients
+        .filter((r) => r.type === 'CC')
+        .map((r) => ({ address: r.address, name: r.displayName ?? undefined }));
+
+      const transcript = Array.isArray(delivery?.smtpTranscriptJson)
+        ? (delivery.smtpTranscriptJson as string[])
+        : [];
+
+      return {
+        id: m.id,
+        internetMessageId: m.internetMessageId,
+        mailboxId: m.mailboxId,
+        mailboxAddress: m.mailbox?.primaryAddress ?? '',
+        mailboxName: m.mailbox?.displayName ?? '',
+        fromAddress: m.fromAddress,
+        fromName: m.fromName ?? m.fromAddress,
+        to,
+        cc,
+        subject: m.subject,
+        snippet: m.snippet ?? '',
+        bodyText: m.bodyText ?? '',
+        bodyHtml: m.bodyHtml ? sanitizeHtmlContent(m.bodyHtml) : '',
+        receivedAt: m.receivedAt.toISOString(),
+        spfResult: m.spfResult ?? 'none',
+        dkimResult: m.dkimResult ?? 'none',
+        dmarcResult: m.dmarcResult ?? 'none',
+        spamScore: m.spamScore ?? 0,
+        hasAttachments: m.hasAttachments,
+        attachmentCount: m.attachments.length,
+        attachments: m.attachments.map((att) => ({
+          id: att.id,
+          filename: att.filename,
+          contentType: att.contentType,
+          sizeBytes: att.sizeBytes,
+          scanStatus: att.scanStatus as 'CLEAN' | 'QUARANTINED',
+        })),
+        categories,
+        diagnosticText:
+          delivery?.diagnosticText ?? 'Flagged by inbound gateway policy evaluation',
+        clientIp: delivery?.clientIp ?? 'Unknown',
+        tlsVersion: delivery?.tlsVersion ?? 'TLSv1.3',
+        heloHost: delivery?.heloHost ?? '',
+        smtpTranscript: transcript,
+        rawMimePreview: delivery?.rawMimePreview ?? '',
+      };
+    });
+
+    return NextResponse.json({
+      count: quarantinedItems.length,
+      quarantinedMessages: quarantinedItems,
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Failed to load quarantine queue';
+    return NextResponse.json({ error: message }, { status: 500 });
   }
-
-  // Find messages in JUNK or tagged as Quarantined
-  const junkFolder = await prisma.folder.findFirst({
-    where: { organizationId, systemType: 'JUNK' },
-  });
-
-  const messages = await prisma.emailMessage.findMany({
-    where: {
-      organizationId,
-      deletedAt: null,
-      OR: [
-        ...(junkFolder ? [{ folderId: junkFolder.id }] : []),
-        { categoriesJson: { string_contains: 'Quarantined' } },
-        { dmarcResult: 'fail' },
-      ],
-    },
-    include: {
-      mailbox: true,
-      recipients: true,
-      attachments: true,
-    },
-    orderBy: { receivedAt: 'desc' },
-    take: 100,
-  });
-
-  // Also query recent quarantined mail deliveries for rich SMTP transcripts
-  const deliveries = await prisma.mailDelivery.findMany({
-    where: {
-      organizationId,
-      status: 'QUARANTINED',
-    },
-    orderBy: { processedAt: 'desc' },
-    take: 50,
-  });
-
-  const deliveryMap = new Map(deliveries.map((d) => [d.internetMessageId, d]));
-
-  const quarantinedItems = messages.map((m) => {
-    const delivery = m.internetMessageId ? deliveryMap.get(m.internetMessageId) : undefined;
-    const categories = Array.isArray(m.categoriesJson) ? (m.categoriesJson as string[]) : [];
-
-    return {
-      id: m.id,
-      internetMessageId: m.internetMessageId,
-      mailboxId: m.mailboxId,
-      mailboxAddress: m.mailbox?.primaryAddress ?? '',
-      mailboxName: m.mailbox?.displayName ?? '',
-      fromAddress: m.fromAddress,
-      fromName: m.fromName,
-      subject: m.subject,
-      snippet: m.snippet,
-      receivedAt: m.receivedAt.toISOString(),
-      spfResult: m.spfResult,
-      dkimResult: m.dkimResult,
-      dmarcResult: m.dmarcResult,
-      hasAttachments: m.hasAttachments,
-      attachmentCount: m.attachments.length,
-      categories,
-      diagnosticText: delivery?.diagnosticText ?? 'Flagged by inbound gateway policy evaluation',
-      clientIp: delivery?.clientIp ?? 'Unknown',
-      tlsVersion: delivery?.tlsVersion ?? 'TLSv1.3',
-      smtpTranscript: delivery?.smtpTranscriptJson ?? [],
-    };
-  });
-
-  return NextResponse.json({
-    count: quarantinedItems.length,
-    quarantinedMessages: quarantinedItems,
-  });
 }
 
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { organizationId, messageId, action, targetFolder, reason, actorEmail } = body as {
-      organizationId: string;
-      messageId: string;
-      action: 'RELEASE' | 'REJECT';
-      targetFolder?: SystemFolderType;
-      reason?: string;
-      actorEmail?: string;
-    };
+    const parsed = QuarantineActionSchema.safeParse(body);
 
-    if (!organizationId || !messageId || !action) {
+    if (!parsed.success) {
       return NextResponse.json(
-        { error: 'organizationId, messageId, and action (RELEASE|REJECT) are required' },
+        { error: parsed.error.issues[0]?.message ?? 'Invalid quarantine action payload' },
         { status: 400 }
       );
     }
 
-    if (action === 'RELEASE') {
-      const result = await releaseQuarantinedMessageDb({
-        organizationId,
-        messageId,
-        targetFolder: targetFolder ?? 'INBOX',
-        actorEmail: actorEmail ?? 'admin@vanguard-exchange.local',
-      });
-      return NextResponse.json({ success: true, action: 'RELEASED', result });
+    const { organizationId, messageId, messageIds, action, targetFolder, reason, actorEmail } =
+      parsed.data;
+
+    const targetIds = Array.from(
+      new Set([...(messageId ? [messageId] : []), ...(messageIds ?? [])])
+    );
+
+    const processed: Array<{ messageId: string; status: string }> = [];
+    const failed: Array<{ messageId: string; error: string }> = [];
+
+    for (const id of targetIds) {
+      try {
+        if (action === 'RELEASE') {
+          await releaseQuarantinedMessageDb({
+            organizationId,
+            messageId: id,
+            targetFolder: targetFolder ?? 'INBOX',
+            actorEmail: actorEmail ?? 'admin@vanguard-exchange.local',
+          });
+          processed.push({ messageId: id, status: 'RELEASED' });
+        } else {
+          await rejectQuarantinedMessageDb({
+            organizationId,
+            messageId: id,
+            reason: reason ?? 'Rejected by security administrator',
+            actorEmail: actorEmail ?? 'admin@vanguard-exchange.local',
+          });
+          processed.push({ messageId: id, status: 'REJECTED' });
+        }
+      } catch (err) {
+        failed.push({
+          messageId: id,
+          error: err instanceof Error ? err.message : 'Action failed',
+        });
+      }
     }
 
-    if (action === 'REJECT') {
-      const result = await rejectQuarantinedMessageDb({
-        organizationId,
-        messageId,
-        reason: reason ?? 'Rejected by security administrator',
-        actorEmail: actorEmail ?? 'admin@vanguard-exchange.local',
-      });
-      return NextResponse.json({ success: true, action: 'REJECTED', result });
+    if (processed.length === 0 && failed.length > 0) {
+      return NextResponse.json(
+        { error: failed[0].error, processed, failed },
+        { status: failed[0].error.includes('not found') ? 404 : 400 }
+      );
     }
 
-    return NextResponse.json({ error: `Unsupported action: ${action}` }, { status: 400 });
+    return NextResponse.json({
+      success: true,
+      action: action === 'RELEASE' ? 'RELEASED' : 'REJECTED',
+      processedCount: processed.length,
+      failedCount: failed.length,
+      processed,
+      failed,
+    });
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Internal quarantine action failure';
     return NextResponse.json({ error: message }, { status: 500 });
