@@ -304,6 +304,34 @@ export function AdminCenterWorkspace({
   const [dmarcUploading, setDmarcUploading] = useState(false);
   const [dmarcError, setDmarcError] = useState<string | null>(null);
 
+  // Threat Intelligence & Domain Reputation state
+  interface ThreatIntelligenceFeedItem {
+    id: string;
+    indicator: string;
+    indicatorType: 'IP' | 'DOMAIN' | 'SENDER_EMAIL' | 'ATTACHMENT_HASH';
+    threatType: 'SPAMBOT' | 'PHISHING' | 'MALWARE' | 'COMMAND_AND_CONTROL';
+    severity: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
+    confidenceScore: number;
+    sourceFeed: string;
+    firstSeenIso: string;
+    lastActiveIso: string;
+    description: string;
+  }
+  interface DomainReputationSummary {
+    domainName: string;
+    reputationScore: number;
+    outboundDeliveredCount: number;
+    outboundBouncedCount: number;
+    spamComplaintRate: number;
+    blocklistHitsCount: number;
+    tlsHandshakeSuccessRate: number;
+    dnssecActive: boolean;
+    lastEvaluatedIso: string;
+  }
+  const [threatFeeds, setThreatFeeds] = useState<ThreatIntelligenceFeedItem[]>([]);
+  const [domainReputation, setDomainReputation] = useState<DomainReputationSummary | null>(null);
+  const [loadingThreatIntel, setLoadingThreatIntel] = useState(false);
+
   const [passwordTargetEmail, setPasswordTargetEmail] = useState('');
   const [newPasswordInput, setNewPasswordInput] = useState('');
   const [authAdminNotice, setAuthAdminNotice] = useState<string | null>(null);
@@ -821,11 +849,28 @@ export function AdminCenterWorkspace({
     }
   }, [organization.id]);
 
+  const fetchThreatIntel = useCallback(async () => {
+    setLoadingThreatIntel(true);
+    try {
+      const res = await fetch(`/api/exchange/threat-intel?organizationId=${encodeURIComponent(organization.id)}`);
+      if (res.ok) {
+        const data = (await res.json()) as { feeds?: ThreatIntelligenceFeedItem[]; reputation?: DomainReputationSummary };
+        setThreatFeeds(data.feeds ?? []);
+        setDomainReputation(data.reputation ?? null);
+      }
+    } catch {
+      // Ignore
+    } finally {
+      setLoadingThreatIntel(false);
+    }
+  }, [organization.id]);
+
   useEffect(() => {
     if (tab === 'DOMAINS') {
       void fetchDmarcReports();
+      void fetchThreatIntel();
     }
-  }, [tab, fetchDmarcReports]);
+  }, [tab, fetchDmarcReports, fetchThreatIntel]);
 
   const handleUploadDmarcXml = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -3315,6 +3360,95 @@ export function AdminCenterWorkspace({
                         </table>
                       </div>
                     )}
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+
+          {/* Live Threat Intelligence & Outbound Reputation Dashboard Widget */}
+          <div className="border border-[#e0e0e0] dark:border-[#2e2e2e] rounded-xl lg:rounded-lg bg-white dark:bg-[#1f1f1f] p-4 md:p-5 flex flex-col gap-4 shadow-2xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold text-[#242424] dark:text-white flex items-center gap-2">
+                  <ShieldAlert className="w-4 h-4 text-[#c50f1f] dark:text-rose-400" />
+                  <span>{t.threatIntelHeading}</span>
+                </h3>
+                <p className="text-xs text-[#616161] dark:text-[#adadad] mt-0.5">
+                  {t.threatIntelSubtitle}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={loadingThreatIntel}
+                onClick={() => void fetchThreatIntel()}
+                className="min-h-[36px] px-3 py-1.5 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] text-xs font-medium inline-flex items-center gap-1.5"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${loadingThreatIntel ? 'animate-spin' : ''}`} />
+                <span>{t.relayRefreshBtn}</span>
+              </button>
+            </div>
+
+            {domainReputation && (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-3.5 rounded-xl bg-[#fafafa] dark:bg-[#141414] border border-[#e0e0e0] dark:border-[#2e2e2e]">
+                <div>
+                  <p className="text-[11px] text-[#616161] dark:text-[#adadad]">{t.reputationScoreLabel}</p>
+                  <p className="text-xl font-mono font-bold tabular-nums text-emerald-700 dark:text-emerald-400 mt-0.5">
+                    {domainReputation.reputationScore} / 100
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[11px] text-[#616161] dark:text-[#adadad]">{t.deliveredOutboundLabel}</p>
+                  <p className="text-xl font-mono font-bold tabular-nums text-[#242424] dark:text-white mt-0.5">
+                    {domainReputation.outboundDeliveredCount}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[11px] text-[#616161] dark:text-[#adadad]">{t.spamComplaintRateLabel}</p>
+                  <p className="text-xl font-mono font-bold tabular-nums text-[#0f6cbd] dark:text-[#479ef5] mt-0.5">
+                    {(domainReputation.spamComplaintRate * 100).toFixed(3)}%
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[11px] text-[#616161] dark:text-[#adadad]">{t.tlsSuccessRateLabel}</p>
+                  <p className="text-xl font-mono font-bold tabular-nums text-emerald-700 dark:text-emerald-400 mt-0.5">
+                    {(domainReputation.tlsHandshakeSuccessRate * 100).toFixed(1)}%
+                  </p>
+                </div>
+              </div>
+            )}
+
+            <div className="divide-y divide-[#ededed] dark:divide-[#292929]">
+              {threatFeeds.length === 0 ? (
+                <p className="py-6 text-xs text-center text-[#616161] dark:text-[#adadad]">
+                  No active threat indicators detected.
+                </p>
+              ) : (
+                threatFeeds.map((feed) => (
+                  <div key={feed.id} className="py-3 flex flex-col gap-1.5 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold ${
+                          feed.severity === 'CRITICAL' || feed.severity === 'HIGH'
+                            ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-300'
+                            : 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
+                        }`}>
+                          {feed.severity}
+                        </span>
+                        <span dir="ltr" className="font-mono font-bold text-[#242424] dark:text-white truncate">
+                          {feed.indicator}
+                        </span>
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#ebf3fc] dark:bg-[#132b45] text-[#0f6cbd] dark:text-[#62abf5]">
+                          {feed.threatType}
+                        </span>
+                      </div>
+                      <span className="font-mono text-[11px] text-[#616161] dark:text-[#adadad]">
+                        {t.confidenceLabel}: {feed.confidenceScore}% · {feed.sourceFeed}
+                      </span>
+                    </div>
+                    <p className="text-[#424242] dark:text-[#d6d6d6] text-[11px] leading-relaxed">
+                      {feed.description}
+                    </p>
                   </div>
                 ))
               )}

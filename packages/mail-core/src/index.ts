@@ -480,3 +480,5 @@ export function findMailboxOwnedDraft<T extends { id: string; mailboxId: string;
       message.folder === 'DRAFTS'
   );
 }
+
+export * from './smime-threats';

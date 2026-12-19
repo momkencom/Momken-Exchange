@@ -932,6 +932,18 @@ export interface UiDictionary {
   dmarcTotalMsgsLabel: string;
   dmarcNoReportsHint: string;
 
+  // Threat Intelligence & Domain Reputation
+  threatIntelHeading: string;
+  threatIntelSubtitle: string;
+  domainReputationHeading: string;
+  reputationScoreLabel: string;
+  deliveredOutboundLabel: string;
+  spamComplaintRateLabel: string;
+  tlsSuccessRateLabel: string;
+  threatIndicatorsLabel: string;
+  severityLabel: string;
+  confidenceLabel: string;
+
   // Notes Workspace, Templates Tab, Schedule Presets & Calendar ICS Sharing
   navNotes: string;
   notesTitle: string;
@@ -1851,6 +1863,19 @@ export const UI_COPY: Record<Locale, UiDictionary> = {
     userUnlockBtn: 'Unlock',
     userResetMfaBtn: 'Reset MFA',
     userMfaBadgeOn: 'MFA On',
+    userMfaBadgeOff: 'MFA Off',
+    userFailedAttemptsSuffix: 'failed attempts',
+
+    threatIntelHeading: 'Live Threat Intelligence Feed',
+    threatIntelSubtitle: 'Active threat indicators and malicious actor telemetry detected globally.',
+    domainReputationHeading: 'Outbound Domain Reputation & Deliverability',
+    reputationScoreLabel: 'Reputation Score',
+    deliveredOutboundLabel: 'Delivered Outbound',
+    spamComplaintRateLabel: 'Complaint Rate',
+    tlsSuccessRateLabel: 'TLS Handshake Success',
+    threatIndicatorsLabel: 'Threat Indicators',
+    severityLabel: 'Severity',
+    confidenceLabel: 'Confidence',
     userMfaBadgeOff: 'MFA Off',
     userFailedAttemptsSuffix: 'failed attempts',
 
@@ -2787,6 +2812,19 @@ export const UI_COPY: Record<Locale, UiDictionary> = {
     userUnlockBtn: 'فك القفل',
     userResetMfaBtn: 'إعادة ضبط MFA',
     userMfaBadgeOn: 'MFA مفعّل',
+    userMfaBadgeOff: 'بدون MFA',
+    userFailedAttemptsSuffix: 'محاولات فاشلة',
+
+    threatIntelHeading: 'تغذية الاستخبارات السيبرانية الحية',
+    threatIntelSubtitle: 'مؤشرات التهديد النشطة وبيانات الكيان الخبيث المكتشفة عالمياً.',
+    domainReputationHeading: 'سمعة النطاق وقابلية التسليم الصادر',
+    reputationScoreLabel: 'مؤشر السمعة',
+    deliveredOutboundLabel: 'الرسائل الصادرة المُسلّمة',
+    spamComplaintRateLabel: 'معدل شكاوى البريد المزعج',
+    tlsSuccessRateLabel: 'نجاح مصافحة TLS',
+    threatIndicatorsLabel: 'مؤشرات التهديد',
+    severityLabel: 'الخطورة',
+    confidenceLabel: 'نسبة الثقة',
     userMfaBadgeOff: 'بدون MFA',
     userFailedAttemptsSuffix: 'محاولات فاشلة',
 

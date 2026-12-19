@@ -527,3 +527,37 @@ export interface CalendarFeedInfo {
 
 
 
+
+export interface SmimeSignatureSummary {
+  signed: boolean;
+  signerEmail?: string;
+  keyFingerprint?: string;
+  signatureAlgorithm?: string;
+  verified: boolean;
+  signatureTimestampIso: string;
+}
+
+export interface ThreatIntelligenceFeedItem {
+  id: string;
+  indicator: string;
+  indicatorType: 'IP' | 'DOMAIN' | 'SENDER_EMAIL' | 'ATTACHMENT_HASH';
+  threatType: 'SPAMBOT' | 'PHISHING' | 'MALWARE' | 'COMMAND_AND_CONTROL';
+  severity: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
+  confidenceScore: number; // 0 - 100
+  sourceFeed: string;
+  firstSeenIso: string;
+  lastActiveIso: string;
+  description: string;
+}
+
+export interface DomainReputationSummary {
+  domainName: string;
+  reputationScore: number; // 0 - 100
+  outboundDeliveredCount: number;
+  outboundBouncedCount: number;
+  spamComplaintRate: number; // 0.0 - 1.0
+  blocklistHitsCount: number;
+  tlsHandshakeSuccessRate: number; // 0.0 - 1.0
+  dnssecActive: boolean;
+  lastEvaluatedIso: string;
+}
