@@ -43,7 +43,7 @@ services:
     volumes:
       - vanguard_minio_data:/data
     healthcheck:
-      test: ["CMD-SHELL", "mc alias set health http://127.0.0.1:9000 \"$MINIO_ROOT_USER\" \"$MINIO_ROOT_PASSWORD\" >/dev/null 2>&1 && mc ready health --quiet"]
+      test: ["CMD-SHELL", "mc alias set health http://127.0.0.1:9000 \"$$MINIO_ROOT_USER\" \"$$MINIO_ROOT_PASSWORD\" >/dev/null 2>&1 && mc ready health --quiet"]
       interval: 20s
       timeout: 5s
       retries: 5
