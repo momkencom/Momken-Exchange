@@ -56,7 +56,7 @@ services:
         condition: service_healthy
     environment:
       DATABASE_PROVIDER: postgresql
-      DATABASE_URL: postgresql://${POSTGRES_USER:-exchange}:${POSTGRES_PASSWORD:-exchange_dev_secret}@postgres:5432/${POSTGRES_DB:-vanguard_exchange}?schema=public
+      DATABASE_URL: postgresql://${POSTGRES_USER:-exchange}:${POSTGRES_PASSWORD:-exchange_dev_secret}@postgres:5432/${POSTGRES_DB:-vanguard_exchange}?schema=public&connection_limit=10&pool_timeout=20
       REDIS_URL: redis://redis:6379
       S3_ENDPOINT: http://minio:9000
       S3_BUCKET: ${S3_BUCKET:-exchange-attachments}
@@ -125,7 +125,7 @@ services:
         condition: service_healthy
     environment:
       DATABASE_PROVIDER: postgresql
-      DATABASE_URL: postgresql://${POSTGRES_USER:-exchange}:${POSTGRES_PASSWORD:-exchange_dev_secret}@postgres:5432/${POSTGRES_DB:-vanguard_exchange}?schema=public
+      DATABASE_URL: postgresql://${POSTGRES_USER:-exchange}:${POSTGRES_PASSWORD:-exchange_dev_secret}@postgres:5432/${POSTGRES_DB:-vanguard_exchange}?schema=public&connection_limit=10&pool_timeout=20
       REDIS_URL: redis://redis:6379
       S3_ENDPOINT: http://minio:9000
       WORKER_HEALTH_PORT: 8086
@@ -152,7 +152,7 @@ services:
       PORT: 3000
       HOSTNAME: 0.0.0.0
       DATABASE_PROVIDER: postgresql
-      DATABASE_URL: postgresql://${POSTGRES_USER:-exchange}:${POSTGRES_PASSWORD:-exchange_dev_secret}@postgres:5432/${POSTGRES_DB:-vanguard_exchange}?schema=public
+      DATABASE_URL: postgresql://${POSTGRES_USER:-exchange}:${POSTGRES_PASSWORD:-exchange_dev_secret}@postgres:5432/${POSTGRES_DB:-vanguard_exchange}?schema=public&connection_limit=10&pool_timeout=20
       REDIS_URL: redis://redis:6379
       S3_ENDPOINT: http://minio:9000
       S3_BUCKET: ${S3_BUCKET:-exchange-attachments}
