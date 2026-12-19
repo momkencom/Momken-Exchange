@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { ComposeEmailSchema, PatchEmailsSchema } from '@/packages/validators/src/index';
 import { CrossTenantAccessError } from '@/packages/database/src/tenant-guard';
+import { MailboxQuotaExceededError } from '@/apps/worker/src/maintenance';
 import { assertActorCanSendFromMailbox, authorizeRouteAccess } from '@/lib/auth-session';
 import { getTenantDataset } from '@/lib/exchange-store';
 import { composeOrSendEmailDb, updateEmailMessagesDb } from '@/lib/exchange-mutations';
@@ -46,6 +47,12 @@ export async function POST(req: NextRequest) {
   } catch (err) {
     if (err instanceof CrossTenantAccessError) {
       return NextResponse.json({ error: err.message }, { status: 403 });
+    }
+    if (err instanceof MailboxQuotaExceededError) {
+      return NextResponse.json(
+        { error: err.message, quotaMb: err.quotaMb, usedBytes: err.usedBytes },
+        { status: 507 }
+      );
     }
     const msg = err instanceof Error ? err.message : 'Failed to send email';
     const status = msg.includes('not found') ? 404 : msg.includes('exceeds') ? 413 : 500;

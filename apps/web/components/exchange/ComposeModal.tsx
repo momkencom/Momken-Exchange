@@ -27,6 +27,7 @@ import type {
   EmailMessageView,
   MailboxPreferencesView,
   MailboxSummary,
+  MailboxTemplateItem,
 } from '@/packages/types/src/index';
 import { UI_COPY, type Locale } from '@/lib/i18n';
 
@@ -94,9 +95,12 @@ interface ComposeModalProps {
   contacts?: ContactView[];
   distributionGroups?: DistributionGroupView[];
   mailboxPreferences?: MailboxPreferencesView[];
+  customTemplates?: MailboxTemplateItem[];
   mode: 'new' | 'reply' | 'replyAll' | 'forward' | 'draft';
   sourceMessage?: EmailMessageView;
   presetTo?: string;
+  presetSubject?: string;
+  presetBody?: string;
   onClose: () => void;
   onSend: (payload: {
     organizationId: string;
@@ -118,12 +122,27 @@ interface ComposeModalProps {
   }) => Promise<void>;
 }
 
-function getDefaultScheduleValue(): string {
+function getTomorrow9am(): string {
   const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000);
   const y = tomorrow.getUTCFullYear();
   const m = String(tomorrow.getUTCMonth() + 1).padStart(2, '0');
   const d = String(tomorrow.getUTCDate()).padStart(2, '0');
   return `${y}-${m}-${d}T09:00`;
+}
+
+function getNextMonday9am(): string {
+  const d = new Date();
+  const dayOfWeek = d.getUTCDay();
+  const daysUntilNextMon = ((8 - dayOfWeek) % 7) || 7;
+  const target = new Date(d.getTime() + daysUntilNextMon * 24 * 60 * 60 * 1000);
+  const y = target.getUTCFullYear();
+  const m = String(target.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(target.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${day}T09:00`;
+}
+
+function getDefaultScheduleValue(): string {
+  return getTomorrow9am();
 }
 
 export function ComposeModal({
@@ -134,9 +153,12 @@ export function ComposeModal({
   contacts = [],
   distributionGroups = [],
   mailboxPreferences = [],
+  customTemplates = [],
   mode,
   sourceMessage,
   presetTo,
+  presetSubject,
+  presetBody,
   onClose,
   onSend,
 }: ComposeModalProps) {
@@ -173,7 +195,8 @@ export function ComposeModal({
     mode === 'draft' && sourceMessage?.bcc ? sourceMessage.bcc.map((c) => c.address).join(', ') : '';
 
   const initialSubject =
-    mode === 'new' || !sourceMessage
+    presetSubject ??
+    (mode === 'new' || !sourceMessage
       ? ''
       : mode === 'draft'
         ? sourceMessage.subject
@@ -181,14 +204,15 @@ export function ComposeModal({
           ? `Fwd: ${sourceMessage.subject}`
           : sourceMessage.subject.startsWith('Re:')
             ? sourceMessage.subject
-            : `Re: ${sourceMessage.subject}`;
+            : `Re: ${sourceMessage.subject}`);
 
   const initialBody =
-    mode === 'new' || !sourceMessage
+    presetBody ??
+    (mode === 'new' || !sourceMessage
       ? ''
       : mode === 'draft'
         ? sourceMessage.bodyText
-        : `\n\n${t.originalMessageDivider}\n${t.originalFrom}: ${sourceMessage.fromName} <${sourceMessage.fromAddress}>\n${t.originalSubject}: ${sourceMessage.subject}\n\n${sourceMessage.bodyText}`;
+        : `\n\n${t.originalMessageDivider}\n${t.originalFrom}: ${sourceMessage.fromName} <${sourceMessage.fromAddress}>\n${t.originalSubject}: ${sourceMessage.subject}\n\n${sourceMessage.bodyText}`);
 
   const [fromMailboxId, setFromMailboxId] = useState(
     (mode === 'draft' && sourceMessage?.mailboxId) || sendableMailboxes[0]?.id || ''
@@ -441,20 +465,29 @@ export function ComposeModal({
   };
 
   const applyTemplate = (templateId: string) => {
+    let nextSubject = '';
     let nextBody = '';
-    if (templateId === 'MAINTENANCE') {
-      setSubject('Scheduled SMTP Relay & TLS Maintenance Window');
+    if (templateId.startsWith('CUSTOM:')) {
+      const customId = templateId.slice('CUSTOM:'.length);
+      const custom = customTemplates.find((ct) => ct.id === customId);
+      if (custom) {
+        nextSubject = custom.subject;
+        nextBody = custom.bodyText;
+      }
+    } else if (templateId === 'MAINTENANCE') {
+      nextSubject = 'Scheduled SMTP Relay & TLS Maintenance Window';
       nextBody =
         'Team,\n\nWe will perform a rolling update on our inbound/outbound SMTP transport gateways during the upcoming maintenance window. No mail loss is expected; queued messages will deliver automatically.';
       setImportance('HIGH');
     } else if (templateId === 'SECURITY') {
-      setSubject('DMARC Policy Enforcement & DKIM Key Alignment Update');
+      nextSubject = 'DMARC Policy Enforcement & DKIM Key Alignment Update';
       nextBody =
         'Colleagues,\n\nAll outbound domains now enforce DKIM signing and DMARC p=reject alignment. Please verify third-party senders before onboarding new external relays.';
       setImportance('NORMAL');
     } else {
       return;
     }
+    if (nextSubject) setSubject(nextSubject);
     const nextHtml = plainTextToHtml(nextBody);
     setBodyText(nextBody);
     setBodyHtml(nextHtml);
@@ -599,8 +632,19 @@ export function ComposeModal({
                 className="hidden sm:inline-block px-2 py-1 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-white dark:bg-[#242424] text-[11px] font-medium text-[#424242] dark:text-[#d6d6d6]"
               >
                 <option value="">{t.templatesLabel}: {t.templateNone}</option>
-                <option value="MAINTENANCE">{t.templateMaintenance}</option>
-                <option value="SECURITY">{t.templateSecurityNotice}</option>
+                <optgroup label="System">
+                  <option value="MAINTENANCE">{t.templateMaintenance}</option>
+                  <option value="SECURITY">{t.templateSecurityNotice}</option>
+                </optgroup>
+                {customTemplates.length > 0 && (
+                  <optgroup label={t.customTemplatesHeading}>
+                    {customTemplates.map((ct) => (
+                      <option key={ct.id} value={`CUSTOM:${ct.id}`}>
+                        {ct.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
               </select>
             )}
           </div>
@@ -1030,16 +1074,34 @@ export function ComposeModal({
             </label>
 
             {scheduleEnabled && (
-              <label className="inline-flex items-center gap-2">
-                <span>{t.scheduleDateTimeLabel}:</span>
-                <input
-                  type="datetime-local"
-                  dir="ltr"
-                  value={scheduledAt}
-                  onChange={(e) => setScheduledAt(e.target.value)}
-                  className="min-h-[34px] px-2 py-1 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] font-mono text-xs text-[#242424] dark:text-[#f5f5f5]"
-                />
-              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex items-center gap-2">
+                  <span>{t.scheduleDateTimeLabel}:</span>
+                  <input
+                    type="datetime-local"
+                    dir="ltr"
+                    value={scheduledAt}
+                    onChange={(e) => setScheduledAt(e.target.value)}
+                    className="min-h-[34px] px-2 py-1 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] font-mono text-xs text-[#242424] dark:text-[#f5f5f5]"
+                  />
+                </label>
+                <div className="inline-flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setScheduledAt(getTomorrow9am())}
+                    className="px-2 py-1 rounded text-[11px] font-medium border border-[#d1d1d1] dark:border-[#3d3d3d] bg-white dark:bg-[#242424] text-[#424242] dark:text-[#d6d6d6] hover:bg-[#fafafa] dark:hover:bg-[#2e2e2e]"
+                  >
+                    {t.schedulePresetTomorrowBtn}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setScheduledAt(getNextMonday9am())}
+                    className="px-2 py-1 rounded text-[11px] font-medium border border-[#d1d1d1] dark:border-[#3d3d3d] bg-white dark:bg-[#242424] text-[#424242] dark:text-[#d6d6d6] hover:bg-[#fafafa] dark:hover:bg-[#2e2e2e]"
+                  >
+                    {t.schedulePresetNextMonBtn}
+                  </button>
+                </div>
+              </div>
             )}
           </div>
 

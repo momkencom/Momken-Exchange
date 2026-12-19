@@ -4,16 +4,27 @@ import { AuthRouteActionSchema } from '@/packages/validators/src/index';
 import {
   authenticateTenantUserPassword,
   authorizeRouteAccess,
+  beginMfaEnrollment,
   buildLogoutCookieHeader,
   buildSessionCookieHeader,
+  confirmMfaEnrollment,
+  disableMfaForUser,
+  getCurrentSessionTokenHash,
+  getMfaStatusForUser,
   getTenantLoginGateEnabled,
   issueDbSessionForUser,
   listTenantAuthUsers,
+  listUserSessions,
+  regenerateRecoveryCodesForUser,
   resolveSessionFromRequest,
+  revokeOtherUserSessions,
   revokeSessionFromCookie,
+  revokeUserSessionById,
   setTenantLoginGateEnabled,
+  setTenantUserLifecycle,
   setTenantUserPassword,
   verifyCookieCsrfOrigin,
+  verifyMfaChallengeForLogin,
 } from '@/lib/auth-session';
 import { getDefaultOrganizationId } from '@/lib/exchange-store';
 
@@ -28,17 +39,29 @@ export async function GET(req: NextRequest) {
     }
 
     const session = await resolveSessionFromRequest(req, orgId);
-    const users = await listTenantAuthUsers(orgId);
+    const includeInactive =
+      session.role === 'ORG_ADMIN' || session.role === 'HELPDESK' || session.role === 'SECURITY_AUDITOR';
+    const users = await listTenantAuthUsers(orgId, includeInactive);
+
+    const mfaStatus =
+      session.authenticated && session.userId
+        ? await getMfaStatusForUser(session.userId)
+        : { mfaEnabled: false, unusedRecoveryCodesCount: 0, lastTotpStep: null };
+
+    const sessions =
+      session.authenticated && session.userId
+        ? await listUserSessions({
+            organizationId: orgId,
+            userId: session.userId,
+            currentSessionHash: getCurrentSessionTokenHash(req),
+          })
+        : [];
 
     return NextResponse.json({
       session,
-      users: users.map((u) => ({
-        id: u.id,
-        email: u.email,
-        displayName: u.displayName,
-        role: u.role,
-        hasPasswordSet: u.hasPasswordSet,
-      })),
+      mfaStatus,
+      sessions,
+      users,
     });
   } catch (err) {
     return NextResponse.json(
@@ -71,6 +94,7 @@ export async function POST(req: NextRequest) {
     }
 
     const input = parsed.data;
+    const clientIp = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ?? '127.0.0.1';
 
     if (input.action === 'LOGOUT') {
       await revokeSessionFromCookie(req);
@@ -86,6 +110,7 @@ export async function POST(req: NextRequest) {
           email: null,
           displayName: null,
           role: null,
+          mfaEnabled: false,
           mailboxIds: [],
           delegatedMailboxes: [],
           authMode: 'ANONYMOUS',
@@ -101,19 +126,31 @@ export async function POST(req: NextRequest) {
         organizationId: input.organizationId,
         email: input.email,
         password: input.password,
+        ipAddress: clientIp,
       });
       if (!auth.ok) {
-        return NextResponse.json({ error: auth.error }, { status: auth.status });
+        return NextResponse.json(
+          { error: auth.error, lockedUntil: auth.lockedUntil },
+          { status: auth.status }
+        );
+      }
+
+      if (auth.mfaRequired && auth.mfaToken) {
+        return NextResponse.json({
+          ok: true,
+          mfaRequired: true,
+          mfaToken: auth.mfaToken,
+          email: auth.email,
+        });
       }
 
       const issued = await issueDbSessionForUser({
         organizationId: input.organizationId,
         userId: auth.userId,
         userAgent: req.headers.get('user-agent'),
-        ipAddress: req.headers.get('x-forwarded-for') ?? '127.0.0.1',
+        ipAddress: clientIp,
       });
 
-      // Re-resolve session for updated user
       const session = await resolveSessionFromRequest(
         new Request(req.url, {
           headers: new Headers({
@@ -123,9 +160,274 @@ export async function POST(req: NextRequest) {
         input.organizationId
       );
       const users = await listTenantAuthUsers(input.organizationId);
-      const res = NextResponse.json({ ok: true, session, users });
+      const res = NextResponse.json({ ok: true, mfaRequired: false, session, users });
       res.headers.set('Set-Cookie', buildSessionCookieHeader(issued.cookieValue));
       return res;
+    }
+
+    if (input.action === 'VERIFY_MFA_CHALLENGE') {
+      const verified = await verifyMfaChallengeForLogin({
+        organizationId: input.organizationId,
+        mfaToken: input.mfaToken,
+        code: input.code,
+        ipAddress: clientIp,
+      });
+      if (!verified.ok) {
+        return NextResponse.json({ error: verified.error }, { status: verified.status });
+      }
+
+      const issued = await issueDbSessionForUser({
+        organizationId: input.organizationId,
+        userId: verified.userId,
+        userAgent: req.headers.get('user-agent'),
+        ipAddress: clientIp,
+      });
+
+      const session = await resolveSessionFromRequest(
+        new Request(req.url, {
+          headers: new Headers({
+            cookie: `vg_session=${encodeURIComponent(issued.cookieValue)}`,
+          }),
+        }) as unknown as NextRequest,
+        input.organizationId
+      );
+      const users = await listTenantAuthUsers(input.organizationId);
+      const res = NextResponse.json({
+        ok: true,
+        method: verified.method,
+        session,
+        users,
+      });
+      res.headers.set('Set-Cookie', buildSessionCookieHeader(issued.cookieValue));
+      return res;
+    }
+
+    if (input.action === 'MFA_BEGIN_SETUP') {
+      const rbac = await authorizeRouteAccess({
+        req,
+        organizationId: input.organizationId,
+        allowedRoles: ['ORG_ADMIN', 'HELPDESK', 'SECURITY_AUDITOR', 'USER'],
+      });
+      if (!rbac.ok || !rbac.session.userId || !rbac.session.email) {
+        return NextResponse.json(
+          { error: rbac.ok ? 'User session required' : rbac.error },
+          { status: rbac.ok ? 401 : rbac.status }
+        );
+      }
+
+      const setup = await beginMfaEnrollment({
+        organizationId: input.organizationId,
+        userId: rbac.session.userId,
+        email: rbac.session.email,
+      });
+      return NextResponse.json({ ok: true, ...setup });
+    }
+
+    if (input.action === 'MFA_CONFIRM_SETUP') {
+      const rbac = await authorizeRouteAccess({
+        req,
+        organizationId: input.organizationId,
+        allowedRoles: ['ORG_ADMIN', 'HELPDESK', 'SECURITY_AUDITOR', 'USER'],
+      });
+      if (!rbac.ok || !rbac.session.userId || !rbac.session.email) {
+        return NextResponse.json(
+          { error: rbac.ok ? 'User session required' : rbac.error },
+          { status: rbac.ok ? 401 : rbac.status }
+        );
+      }
+
+      const res = await confirmMfaEnrollment({
+        organizationId: input.organizationId,
+        userId: rbac.session.userId,
+        actorEmail: rbac.session.email,
+        setupToken: input.setupToken,
+        totpCode: input.totpCode,
+      });
+      if (!res.ok) {
+        return NextResponse.json({ error: res.error }, { status: res.status });
+      }
+
+      const mfaStatus = await getMfaStatusForUser(rbac.session.userId);
+      const users = await listTenantAuthUsers(input.organizationId, true);
+      return NextResponse.json({
+        ok: true,
+        recoveryCodes: res.recoveryCodes,
+        mfaStatus,
+        users,
+      });
+    }
+
+    if (input.action === 'MFA_DISABLE') {
+      const rbac = await authorizeRouteAccess({
+        req,
+        organizationId: input.organizationId,
+        allowedRoles: ['ORG_ADMIN', 'HELPDESK', 'SECURITY_AUDITOR', 'USER'],
+      });
+      if (!rbac.ok || !rbac.session.userId || !rbac.session.email) {
+        return NextResponse.json(
+          { error: rbac.ok ? 'User session required' : rbac.error },
+          { status: rbac.ok ? 401 : rbac.status }
+        );
+      }
+
+      const res = await disableMfaForUser({
+        organizationId: input.organizationId,
+        userId: rbac.session.userId,
+        actorEmail: rbac.session.email,
+        code: input.code,
+        password: input.password,
+      });
+      if (!res.ok) {
+        return NextResponse.json({ error: res.error }, { status: res.status });
+      }
+      const mfaStatus = await getMfaStatusForUser(rbac.session.userId);
+      const users = await listTenantAuthUsers(input.organizationId, true);
+      return NextResponse.json({ ok: true, mfaStatus, users });
+    }
+
+    if (input.action === 'MFA_REGENERATE_CODES') {
+      const rbac = await authorizeRouteAccess({
+        req,
+        organizationId: input.organizationId,
+        allowedRoles: ['ORG_ADMIN', 'HELPDESK', 'SECURITY_AUDITOR', 'USER'],
+      });
+      if (!rbac.ok || !rbac.session.userId || !rbac.session.email) {
+        return NextResponse.json(
+          { error: rbac.ok ? 'User session required' : rbac.error },
+          { status: rbac.ok ? 401 : rbac.status }
+        );
+      }
+
+      const res = await regenerateRecoveryCodesForUser({
+        organizationId: input.organizationId,
+        userId: rbac.session.userId,
+        actorEmail: rbac.session.email,
+        totpCode: input.totpCode,
+      });
+      if (!res.ok) {
+        return NextResponse.json({ error: res.error }, { status: res.status });
+      }
+      const mfaStatus = await getMfaStatusForUser(rbac.session.userId);
+      return NextResponse.json({
+        ok: true,
+        recoveryCodes: res.recoveryCodes,
+        mfaStatus,
+      });
+    }
+
+    if (input.action === 'LIST_SESSIONS') {
+      const rbac = await authorizeRouteAccess({
+        req,
+        organizationId: input.organizationId,
+        allowedRoles: ['ORG_ADMIN', 'HELPDESK', 'SECURITY_AUDITOR', 'USER'],
+      });
+      if (!rbac.ok || !rbac.session.userId) {
+        return NextResponse.json(
+          { error: rbac.ok ? 'User session required' : rbac.error },
+          { status: rbac.ok ? 401 : rbac.status }
+        );
+      }
+
+      const targetUserId = input.userId ?? rbac.session.userId;
+      if (
+        targetUserId !== rbac.session.userId &&
+        rbac.session.role !== 'ORG_ADMIN' &&
+        rbac.session.role !== 'HELPDESK'
+      ) {
+        return NextResponse.json({ error: 'Forbidden to list sessions for another user.' }, { status: 403 });
+      }
+
+      const sessions = await listUserSessions({
+        organizationId: input.organizationId,
+        userId: targetUserId,
+        currentSessionHash: getCurrentSessionTokenHash(req),
+      });
+      const mfaStatus = await getMfaStatusForUser(targetUserId);
+      return NextResponse.json({ ok: true, sessions, mfaStatus });
+    }
+
+    if (input.action === 'REVOKE_SESSION') {
+      const rbac = await authorizeRouteAccess({
+        req,
+        organizationId: input.organizationId,
+        allowedRoles: ['ORG_ADMIN', 'HELPDESK', 'SECURITY_AUDITOR', 'USER'],
+      });
+      if (!rbac.ok || !rbac.session.userId || !rbac.session.role) {
+        return NextResponse.json(
+          { error: rbac.ok ? 'User session required' : rbac.error },
+          { status: rbac.ok ? 401 : rbac.status }
+        );
+      }
+
+      const res = await revokeUserSessionById({
+        organizationId: input.organizationId,
+        sessionId: input.sessionId,
+        actorUserId: rbac.session.userId,
+        actorRole: rbac.session.role,
+        actorEmail: rbac.session.email ?? 'user@tenant.local',
+      });
+      if (!res.ok) {
+        return NextResponse.json({ error: res.error }, { status: res.status });
+      }
+
+      const sessions = await listUserSessions({
+        organizationId: input.organizationId,
+        userId: rbac.session.userId,
+        currentSessionHash: getCurrentSessionTokenHash(req),
+      });
+      return NextResponse.json({ ok: true, sessions });
+    }
+
+    if (input.action === 'REVOKE_OTHER_SESSIONS') {
+      const rbac = await authorizeRouteAccess({
+        req,
+        organizationId: input.organizationId,
+        allowedRoles: ['ORG_ADMIN', 'HELPDESK', 'SECURITY_AUDITOR', 'USER'],
+      });
+      if (!rbac.ok || !rbac.session.userId) {
+        return NextResponse.json(
+          { error: rbac.ok ? 'User session required' : rbac.error },
+          { status: rbac.ok ? 401 : rbac.status }
+        );
+      }
+
+      const revokedCount = await revokeOtherUserSessions({
+        organizationId: input.organizationId,
+        userId: rbac.session.userId,
+        actorEmail: rbac.session.email ?? 'user@tenant.local',
+        currentSessionHash: getCurrentSessionTokenHash(req),
+      });
+      const sessions = await listUserSessions({
+        organizationId: input.organizationId,
+        userId: rbac.session.userId,
+        currentSessionHash: getCurrentSessionTokenHash(req),
+      });
+      return NextResponse.json({ ok: true, revokedCount, sessions });
+    }
+
+    if (input.action === 'SET_USER_STATUS') {
+      const rbac = await authorizeRouteAccess({
+        req,
+        organizationId: input.organizationId,
+        allowedRoles: ['ORG_ADMIN', 'HELPDESK'],
+      });
+      if (!rbac.ok) {
+        return NextResponse.json({ error: rbac.error }, { status: rbac.status });
+      }
+
+      const result = await setTenantUserLifecycle({
+        organizationId: input.organizationId,
+        targetUserId: input.targetUserId,
+        lifecycleAction: input.lifecycleAction,
+        actorEmail: rbac.session.email ?? 'admin@tenant.local',
+        actorUserId: rbac.session.userId,
+      });
+      if (!result.ok) {
+        return NextResponse.json({ error: result.error }, { status: result.status });
+      }
+
+      const users = await listTenantAuthUsers(input.organizationId, true);
+      return NextResponse.json({ ok: true, ...result, users });
     }
 
     if (input.action === 'SWITCH_PERSONA') {
@@ -148,14 +450,14 @@ export async function POST(req: NextRequest) {
       });
 
       if (!user) {
-        return NextResponse.json({ error: 'Persona user not found in tenant' }, { status: 404 });
+        return NextResponse.json({ error: 'Persona user not found or suspended in tenant' }, { status: 404 });
       }
 
       const issued = await issueDbSessionForUser({
         organizationId: input.organizationId,
         userId: user.id,
         userAgent: req.headers.get('user-agent'),
-        ipAddress: '127.0.0.1',
+        ipAddress: clientIp,
       });
 
       await prisma.auditLog.create({
@@ -166,7 +468,7 @@ export async function POST(req: NextRequest) {
           action: 'PERSONA_SWITCHED',
           targetType: 'User',
           targetId: user.id,
-          ipAddress: '127.0.0.1',
+          ipAddress: clientIp,
           details: `Switched active workspace persona to ${user.email}`,
         },
       });
@@ -195,7 +497,6 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: rbac.error }, { status: rbac.status });
       }
 
-      // Users can only change their own password; ORG_ADMIN / HELPDESK can update anyone in tenant
       if (
         rbac.session.role !== 'ORG_ADMIN' &&
         rbac.session.role !== 'HELPDESK' &&
@@ -216,7 +517,7 @@ export async function POST(req: NextRequest) {
       if (!result.ok) {
         return NextResponse.json({ error: result.error }, { status: result.status });
       }
-      const users = await listTenantAuthUsers(input.organizationId);
+      const users = await listTenantAuthUsers(input.organizationId, true);
       return NextResponse.json({ ok: true, users });
     }
 
@@ -230,14 +531,13 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: rbac.error }, { status: rbac.status });
       }
 
-      // If enabling login gate while on instant persona, also issue a real session cookie for the current admin so they aren't locked out mid-click
       let issuedCookie: string | null = null;
       if (input.enforceLoginGate && rbac.session.authMode === 'INSTANT_PERSONA' && rbac.session.userId) {
         const issued = await issueDbSessionForUser({
           organizationId: input.organizationId,
           userId: rbac.session.userId,
           userAgent: req.headers.get('user-agent'),
-          ipAddress: '127.0.0.1',
+          ipAddress: clientIp,
         });
         issuedCookie = issued.cookieValue;
       }

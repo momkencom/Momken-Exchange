@@ -12,6 +12,7 @@ export { signIngestionPayload, verifyIngestionSignature } from './hmac-signer';
 
 export {
   buildEmlFromMessage,
+  buildIcsCalendarFeed,
   checkCalendarFreeBusyConflicts,
   escapeCsvCell,
   expandCalendarOccurrencesForWeek,
@@ -22,6 +23,7 @@ export {
   generateVCard,
   generateVCardBundle,
   normalizeEmailAddress,
+  parseDmarcRuaXml,
   parseEmailSearchQuery,
   parseIcsEvents,
   parseVCards,
@@ -29,6 +31,8 @@ export {
   type AdvancedMailFilter,
   type CalendarOccurrenceView,
   type FreeBusyConflict,
+  type ParsedDmarcRuaRecord,
+  type ParsedDmarcRuaReport,
   type ParsedIcsEvent,
   type ParsedSearchQuery,
   type ParsedVCard,

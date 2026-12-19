@@ -110,6 +110,7 @@ export interface MailboxSummary {
   title?: string;
   quotaMb: number;
   usedMb: number;
+  usedBytes?: number;
   litigationHold: boolean;
   delegates: string[];
   delegations?: MailboxDelegationEntry[];
@@ -243,6 +244,8 @@ export interface NoteView {
 
 export type RbacRole = 'ORG_ADMIN' | 'SECURITY_AUDITOR' | 'HELPDESK' | 'USER';
 
+export type UserStatus = 'ACTIVE' | 'INVITED' | 'SUSPENDED' | 'LOCKED';
+
 export interface RbacAssignmentView {
   id: string;
   organizationId: string;
@@ -250,6 +253,10 @@ export interface RbacAssignmentView {
   displayName: string;
   role: RbacRole;
   assignedAt: string;
+  status?: UserStatus;
+  mfaEnabled?: boolean;
+  failedLoginAttempts?: number;
+  lockedUntil?: string | null;
 }
 
 export interface NotificationView {
@@ -413,6 +420,7 @@ export interface AuthSessionSummary {
   email: string | null;
   displayName: string | null;
   role: RbacRole | null;
+  mfaEnabled?: boolean;
   mailboxIds: string[];
   delegatedMailboxes: Array<{
     mailboxId: string;
@@ -439,5 +447,83 @@ export interface MailSnoozeRecord {
   previousFolder: SystemFolderType;
   createdAt: string;
 }
+
+export interface UserSessionItem {
+  id: string;
+  userId: string;
+  userEmail: string;
+  userAgent: string;
+  ipAddress: string;
+  createdAt: string;
+  expiresAt: string;
+  isCurrent: boolean;
+}
+
+export interface MfaStatusSummary {
+  mfaEnabled: boolean;
+  unusedRecoveryCodesCount: number;
+  lastTotpStep: number | null;
+}
+
+export interface MailboxTemplateItem {
+  id: string;
+  mailboxId: string;
+  name: string;
+  subject: string;
+  bodyText: string;
+  bodyHtml?: string;
+  updatedAt: string;
+}
+
+export interface DmarcRuaReportRecordItem {
+  sourceIp: string;
+  count: number;
+  disposition: 'none' | 'quarantine' | 'reject';
+  dkim: 'pass' | 'fail' | 'none';
+  spf: 'pass' | 'fail' | 'none';
+  headerFrom: string;
+  envelopeFrom?: string;
+}
+
+export interface DmarcRuaReportView {
+  id: string;
+  organizationId: string;
+  reportId: string;
+  orgName: string;
+  email: string;
+  domain: string;
+  policyP: 'none' | 'quarantine' | 'reject';
+  adkim: string;
+  aspf: string;
+  pct: number;
+  dateBeginIso: string;
+  dateEndIso: string;
+  totalMessages: number;
+  alignedPassedMessages: number;
+  failedMessages: number;
+  uploadedAt: string;
+  records: DmarcRuaReportRecordItem[];
+}
+
+export type CalendarPermissionLevel = 'FREE_BUSY' | 'READ_DETAILS' | 'EDITOR' | 'DELEGATE';
+
+export interface CalendarShareEntry {
+  id: string;
+  calendarId: string;
+  userId: string;
+  userEmail: string;
+  displayName: string;
+  accessLevel: CalendarPermissionLevel;
+}
+
+export interface CalendarFeedInfo {
+  calendarId: string;
+  calendarName: string;
+  enabled: boolean;
+  tokenPreview: string | null;
+  feedPath: string | null;
+  updatedAt: string | null;
+}
+
 
 

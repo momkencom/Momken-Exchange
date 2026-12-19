@@ -34,6 +34,7 @@ import type {
   TaskView,
   TenantPlan,
   TransportRuleView,
+  UserStatus,
 } from '@/packages/types/src/index';
 import type {
   TenantDomainLookupEntry,
@@ -326,10 +327,28 @@ export async function getTenantDataset(organizationId: string): Promise<Exchange
     }),
   ]);
 
-  const totalUsedMb = mailboxes.reduce(
-    (sum, m) => sum + Math.round(Number(m.usedBytes) / (1024 * 1024)),
-    0
-  );
+  const perMailboxMsgBytes = new Map<string, number>();
+  for (const msg of messages) {
+    const attBytes = msg.attachments.reduce((s, a) => s + Math.max(0, a.sizeBytes), 0);
+    const bodyBytes =
+      msg.sizeBytes > 0
+        ? msg.sizeBytes
+        : Buffer.byteLength(
+            `${msg.subject || ''}${msg.bodyText || ''}${msg.bodyHtml || ''}`,
+            'utf8'
+          ) + 512;
+    perMailboxMsgBytes.set(
+      msg.mailboxId,
+      (perMailboxMsgBytes.get(msg.mailboxId) ?? 0) + bodyBytes + attBytes
+    );
+  }
+
+  const totalUsedBytes = mailboxes.reduce((sum, m) => {
+    const persisted = Number(m.usedBytes);
+    const computed = perMailboxMsgBytes.get(m.id) ?? 0;
+    return sum + (persisted > 0 ? persisted : computed);
+  }, 0);
+  const totalUsedMb = Math.round((totalUsedBytes / (1024 * 1024)) * 100) / 100;
   const totalQuotaMb = mailboxes.reduce((sum, m) => sum + m.quotaMb, 0);
 
   const organization: OrganizationSummary = {
@@ -370,6 +389,8 @@ export async function getTenantDataset(organizationId: string): Promise<Exchange
       displayName: p.user.profile?.displayName ?? p.user.email,
       accessLevel: p.accessLevel as MailboxAccessLevel,
     }));
+    const persistedBytes = Number(m.usedBytes);
+    const effectiveBytes = persistedBytes > 0 ? persistedBytes : (perMailboxMsgBytes.get(m.id) ?? 0);
 
     return {
       id: m.id,
@@ -381,7 +402,8 @@ export async function getTenantDataset(organizationId: string): Promise<Exchange
       department: m.department ?? m.ownerUser?.profile?.department ?? undefined,
       title: m.title ?? m.ownerUser?.profile?.title ?? undefined,
       quotaMb: m.quotaMb,
-      usedMb: Math.round(Number(m.usedBytes) / (1024 * 1024)),
+      usedMb: Math.round((effectiveBytes / (1024 * 1024)) * 100) / 100,
+      usedBytes: effectiveBytes,
       litigationHold: m.litigationHold,
       delegates: mergedDelegates,
       delegations,
@@ -563,6 +585,10 @@ export async function getTenantDataset(organizationId: string): Promise<Exchange
       displayName: u.profile?.displayName ?? u.username,
       role: mappedRole,
       assignedAt: (u.userRoles[0]?.assignedAt ?? u.createdAt).toISOString(),
+      status: u.status as UserStatus,
+      mfaEnabled: u.mfaEnabled,
+      failedLoginAttempts: u.failedLoginAttempts,
+      lockedUntil: u.lockedUntil ? u.lockedUntil.toISOString() : null,
     };
   });
 

@@ -327,11 +327,16 @@ export const PatchTaskOrNoteSchema = z
     taskId: z.string().trim().min(1).max(128).optional(),
     status: z.enum(['NOT_STARTED', 'IN_PROGRESS', 'COMPLETED']).optional(),
     noteId: z.string().trim().min(1).max(128).optional(),
+    title: z.string().trim().min(1).max(120).optional(),
     color: z.enum(['YELLOW', 'BLUE', 'GREEN', 'PINK']).optional(),
     content: z.string().max(2000).optional(),
   })
   .refine(
-    (data) => (data.kind === 'NOTE' ? Boolean(data.noteId) : Boolean(data.taskId)),
+    (data) =>
+      data.kind === 'NOTE'
+        ? Boolean(data.noteId) &&
+          (data.color !== undefined || data.content !== undefined || data.title !== undefined)
+        : Boolean(data.taskId),
     {
       message: 'Valid taskId or noteId is required',
     }
@@ -384,6 +389,7 @@ export const PatchAdminEntitySchema = z.object({
     'MAILBOX_REMOVE_DELEGATE',
     'MAILBOX_ADD_ALIAS',
     'MAILBOX_REMOVE_ALIAS',
+    'MAILBOX_UPDATE_QUOTA',
     'GROUP_ADD_MEMBER',
     'GROUP_REMOVE_MEMBER',
     'DOMAIN_VERIFY',
@@ -397,6 +403,7 @@ export const PatchAdminEntitySchema = z.object({
   accessLevel: z.enum(['FULL_ACCESS', 'SEND_AS', 'SEND_ON_BEHALF', 'READ_ONLY']).optional(),
   enforceMfa: z.boolean().optional(),
   retentionDays: z.number().int().min(30).max(3650).optional(),
+  quotaMb: z.number().int().min(64).max(1024000).optional(),
   plan: z.enum(['STANDARD', 'ENTERPRISE', 'SOVEREIGN']).optional(),
   role: z.enum(['ORG_ADMIN', 'SECURITY_AUDITOR', 'HELPDESK', 'USER']).optional(),
 });
@@ -407,6 +414,53 @@ export const AuthRouteActionSchema = z.discriminatedUnion('action', [
     organizationId: z.string().trim().min(1).max(128),
     email: EmailAddressSchema.transform((v) => v.toLowerCase()),
     password: z.string().min(1).max(1024),
+  }),
+  z.object({
+    action: z.literal('VERIFY_MFA_CHALLENGE'),
+    organizationId: z.string().trim().min(1).max(128),
+    mfaToken: z.string().trim().min(10).max(4096),
+    code: z.string().trim().min(6).max(32),
+  }),
+  z.object({
+    action: z.literal('MFA_BEGIN_SETUP'),
+    organizationId: z.string().trim().min(1).max(128),
+  }),
+  z.object({
+    action: z.literal('MFA_CONFIRM_SETUP'),
+    organizationId: z.string().trim().min(1).max(128),
+    setupToken: z.string().trim().min(10).max(4096),
+    totpCode: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit authenticator code'),
+  }),
+  z.object({
+    action: z.literal('MFA_DISABLE'),
+    organizationId: z.string().trim().min(1).max(128),
+    code: z.string().trim().min(6).max(32).optional(),
+    password: z.string().max(1024).optional(),
+  }),
+  z.object({
+    action: z.literal('MFA_REGENERATE_CODES'),
+    organizationId: z.string().trim().min(1).max(128),
+    totpCode: z.string().trim().regex(/^\d{6}$/, 'Enter a valid 6-digit authenticator code'),
+  }),
+  z.object({
+    action: z.literal('LIST_SESSIONS'),
+    organizationId: z.string().trim().min(1).max(128),
+    userId: z.string().trim().min(1).max(128).optional(),
+  }),
+  z.object({
+    action: z.literal('REVOKE_SESSION'),
+    organizationId: z.string().trim().min(1).max(128),
+    sessionId: z.string().trim().min(1).max(128),
+  }),
+  z.object({
+    action: z.literal('REVOKE_OTHER_SESSIONS'),
+    organizationId: z.string().trim().min(1).max(128),
+  }),
+  z.object({
+    action: z.literal('SET_USER_STATUS'),
+    organizationId: z.string().trim().min(1).max(128),
+    targetUserId: z.string().trim().min(1).max(128),
+    lifecycleAction: z.enum(['SUSPEND', 'ACTIVATE', 'UNLOCK', 'RESET_MFA']),
   }),
   z.object({
     action: z.literal('SWITCH_PERSONA'),
@@ -494,6 +548,38 @@ export const MailWorkflowActionSchema = z.discriminatedUnion('action', [
     filterId: z.string().trim().min(1).max(128),
   }),
 ]);
+
+export const MailboxTemplateUpsertSchema = z.object({
+  organizationId: z.string().trim().min(1).max(128),
+  mailboxId: z.string().trim().min(1).max(128),
+  kind: z.literal('MAILBOX_TEMPLATE'),
+  templateId: z.string().trim().max(128).optional(),
+  name: z.string().trim().min(1).max(100),
+  subject: z.string().trim().max(400).default(''),
+  bodyText: z.string().trim().min(1).max(50000),
+  bodyHtml: z.string().max(100000).optional(),
+});
+
+export const DmarcRuaUploadSchema = z.object({
+  organizationId: z.string().trim().min(1).max(128),
+  xmlContent: z.string().max(2_000_000).optional(),
+  useSamplePreset: z.boolean().optional(),
+  sampleDomain: z.string().trim().max(255).optional(),
+});
+
+export const CalendarSharePermissionSchema = z.object({
+  organizationId: z.string().trim().min(1).max(128),
+  calendarId: z.string().trim().max(128).optional(),
+  targetEmail: EmailAddressSchema.transform((v) => v.toLowerCase()),
+  accessLevel: z.enum(['FREE_BUSY', 'READ_DETAILS', 'EDITOR', 'DELEGATE']),
+});
+
+export const CalendarFeedTokenSchema = z.object({
+  organizationId: z.string().trim().min(1).max(128),
+  calendarId: z.string().trim().max(128).optional(),
+  action: z.enum(['ENABLE', 'ROTATE', 'REVOKE']),
+});
+
 
 
 

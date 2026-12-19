@@ -113,3 +113,122 @@ export function verifyCookieCsrfOrigin(headers: {
   // Server-to-server / test requests without Origin or Referer pass when no browser Origin mismatch exists
   return { ok: true };
 }
+
+export interface SignedMfaChallengePayload {
+  purpose: 'mfa_challenge';
+  uid: string;
+  org: string;
+  exp: number;
+}
+
+export interface SignedMfaSetupPayload {
+  purpose: 'mfa_setup';
+  uid: string;
+  org: string;
+  secretEnc: string;
+  exp: number;
+}
+
+function signPurposeToken(payload: Record<string, unknown>): string {
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', getSessionSecret())
+    .update(`mfa:${encoded}`, 'utf8')
+    .digest('base64url');
+  return `${encoded}.${sig}`;
+}
+
+function verifyPurposeToken(rawToken: string | undefined | null): Record<string, unknown> | null {
+  if (!rawToken || typeof rawToken !== 'string') return null;
+  const parts = rawToken.trim().split('.');
+  if (parts.length !== 2) return null;
+  const [encoded, sig] = parts;
+  if (!encoded || !sig) return null;
+
+  const expectedSig = crypto
+    .createHmac('sha256', getSessionSecret())
+    .update(`mfa:${encoded}`, 'utf8')
+    .digest('base64url');
+
+  const sigBuf = Buffer.from(sig, 'utf8');
+  const expBuf = Buffer.from(expectedSig, 'utf8');
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as Record<string, unknown>;
+    if (typeof parsed.exp !== 'number' || parsed.exp <= Math.floor(Date.now() / 1000)) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function signMfaChallengeToken(params: { uid: string; org: string; ttlSeconds?: number }): string {
+  const exp = Math.floor(Date.now() / 1000) + (params.ttlSeconds ?? 300);
+  return signPurposeToken({
+    purpose: 'mfa_challenge',
+    uid: params.uid,
+    org: params.org,
+    exp,
+  });
+}
+
+export function verifyMfaChallengeToken(rawToken: string | undefined | null): SignedMfaChallengePayload | null {
+  const parsed = verifyPurposeToken(rawToken);
+  if (
+    !parsed ||
+    parsed.purpose !== 'mfa_challenge' ||
+    typeof parsed.uid !== 'string' ||
+    typeof parsed.org !== 'string' ||
+    typeof parsed.exp !== 'number'
+  ) {
+    return null;
+  }
+  return {
+    purpose: 'mfa_challenge',
+    uid: parsed.uid,
+    org: parsed.org,
+    exp: parsed.exp,
+  };
+}
+
+export function signMfaSetupToken(params: {
+  uid: string;
+  org: string;
+  secretEnc: string;
+  ttlSeconds?: number;
+}): string {
+  const exp = Math.floor(Date.now() / 1000) + (params.ttlSeconds ?? 600);
+  return signPurposeToken({
+    purpose: 'mfa_setup',
+    uid: params.uid,
+    org: params.org,
+    secretEnc: params.secretEnc,
+    exp,
+  });
+}
+
+export function verifyMfaSetupToken(rawToken: string | undefined | null): SignedMfaSetupPayload | null {
+  const parsed = verifyPurposeToken(rawToken);
+  if (
+    !parsed ||
+    parsed.purpose !== 'mfa_setup' ||
+    typeof parsed.uid !== 'string' ||
+    typeof parsed.org !== 'string' ||
+    typeof parsed.secretEnc !== 'string' ||
+    typeof parsed.exp !== 'number'
+  ) {
+    return null;
+  }
+  return {
+    purpose: 'mfa_setup',
+    uid: parsed.uid,
+    org: parsed.org,
+    secretEnc: parsed.secretEnc,
+    exp: parsed.exp,
+  };
+}
+

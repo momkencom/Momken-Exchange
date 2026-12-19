@@ -15,6 +15,10 @@ import {
 } from '@/apps/mail-server/src/outbound-relay.service';
 import { broadcastExchangeEvent } from './exchange-events';
 import {
+  assertMailboxWithinQuota,
+  recalculateMailboxUsageBytes,
+} from '@/apps/worker/src/maintenance';
+import {
   isDangerousAttachmentFilename,
   sanitizeAttachmentFilename,
   sanitizeHtmlContent,
@@ -524,6 +528,7 @@ export async function patchAdminEntityDb(body: {
     | 'MAILBOX_REMOVE_DELEGATE'
     | 'MAILBOX_ADD_ALIAS'
     | 'MAILBOX_REMOVE_ALIAS'
+    | 'MAILBOX_UPDATE_QUOTA'
     | 'GROUP_ADD_MEMBER'
     | 'GROUP_REMOVE_MEMBER'
     | 'DOMAIN_VERIFY'
@@ -536,6 +541,7 @@ export async function patchAdminEntityDb(body: {
   accessLevel?: MailboxAccessLevel;
   enforceMfa?: boolean;
   retentionDays?: number;
+  quotaMb?: number;
   plan?: TenantPlan;
   role?: RbacRole;
   actorEmail?: string;
@@ -586,6 +592,34 @@ export async function patchAdminEntityDb(body: {
       targetId: mbx.id,
       details: `${nextHold ? 'Enabled' : 'Disabled'} litigation hold on ${mbx.primaryAddress}`,
     });
+    const dataset = await getTenantDataset(body.organizationId);
+    return {
+      status: 200,
+      payload: { mailbox: dataset?.mailboxes.find((m) => m.id === mbx.id) },
+    };
+  }
+
+  if (body.kind === 'MAILBOX_UPDATE_QUOTA' && typeof body.quotaMb === 'number') {
+    const mbx = await prisma.mailbox.findFirst({
+      where: { id: body.targetId, organizationId: body.organizationId, deletedAt: null },
+    });
+    if (!mbx) return { status: 404, payload: { error: 'Mailbox not found' } };
+
+    await prisma.mailbox.update({
+      where: { id: mbx.id },
+      data: { quotaMb: body.quotaMb },
+    });
+    await recalculateMailboxUsageBytes(body.organizationId, mbx.id);
+
+    await recordAuditLogDb({
+      organizationId: body.organizationId,
+      actorEmail: actor,
+      action: 'MAILBOX_QUOTA_UPDATED',
+      targetType: 'Mailbox',
+      targetId: mbx.id,
+      details: `Updated quota for ${mbx.primaryAddress} to ${body.quotaMb} MB`,
+    });
+
     const dataset = await getTenantDataset(body.organizationId);
     return {
       status: 200,
@@ -1007,6 +1041,14 @@ export async function composeOrSendEmailDb(input: {
   }
   const attachments = preparedAttachments;
 
+  const msgTextBytes = Buffer.byteLength(
+    `${input.subject || ''}${effectiveBodyText || ''}${safeHtml || ''}`,
+    'utf8'
+  );
+  const attBytesTotal = attachments.reduce((sum, a) => sum + Math.max(0, a.sizeBytes), 0);
+  const incomingTotalBytes = Math.max(512, msgTextBytes + attBytesTotal);
+  await assertMailboxWithinQuota(input.organizationId, senderMailbox.id, incomingTotalBytes);
+
   if (input.actionMode === 'DRAFT') {
     const draftsFolderId = await ensureSystemFolder(
       input.organizationId,
@@ -1055,6 +1097,7 @@ export async function composeOrSendEmailDb(input: {
             : {}),
         },
       });
+      await recalculateMailboxUsageBytes(input.organizationId, senderMailbox.id);
       const updatedDataset = await getTenantDataset(input.organizationId);
       const message = updatedDataset?.messages.find((m) => m.id === existingDraft.id);
       return { message, draftSaved: true };
@@ -1074,6 +1117,7 @@ export async function composeOrSendEmailDb(input: {
         snippet: buildSnippet(effectiveBodyText || '(Empty draft)'),
         bodyText: effectiveBodyText,
         bodyHtml: safeHtml,
+        sizeBytes: msgTextBytes,
         importance: input.importance,
         isRead: true,
         isDraft: true,
@@ -1095,6 +1139,7 @@ export async function composeOrSendEmailDb(input: {
         },
       },
     });
+    await recalculateMailboxUsageBytes(input.organizationId, senderMailbox.id);
     const updatedDataset = await getTenantDataset(input.organizationId);
     const message = updatedDataset?.messages.find((m) => m.id === createdDraft.id);
     return { message, draftSaved: true };
@@ -1283,6 +1328,7 @@ export async function composeOrSendEmailDb(input: {
       snippet: buildSnippet(effectiveBodyText),
       bodyText: effectiveBodyText,
       bodyHtml: safeHtml,
+      sizeBytes: msgTextBytes,
       importance: input.importance,
       isRead: true,
       readReceiptRequested: Boolean(input.readReceiptRequested),
@@ -1495,6 +1541,11 @@ export async function composeOrSendEmailDb(input: {
     });
   }
 
+  await recalculateMailboxUsageBytes(input.organizationId, senderMailbox.id);
+  for (const rcptId of deliveredMailboxIds) {
+    await recalculateMailboxUsageBytes(input.organizationId, rcptId);
+  }
+
   const updatedDataset = await getTenantDataset(input.organizationId);
   const message = updatedDataset?.messages.find((m) => m.id === createdSent.id);
 
@@ -1579,6 +1630,10 @@ export async function updateEmailMessagesDb(body: {
         ...(body.mailboxId && body.mailboxId !== 'ALL' ? { mailboxId: body.mailboxId } : {}),
       },
     });
+    await recalculateMailboxUsageBytes(
+      body.organizationId,
+      body.mailboxId && body.mailboxId !== 'ALL' ? body.mailboxId : undefined
+    );
     return { updatedCount: deleted.count };
   }
 
@@ -1609,6 +1664,7 @@ export async function updateEmailMessagesDb(body: {
     const deleted = await prisma.emailMessage.deleteMany({
       where: { organizationId: body.organizationId, id: { in: messageIds } },
     });
+    await recalculateMailboxUsageBytes(body.organizationId);
     return { updatedCount: deleted.count };
   }
 
@@ -1847,6 +1903,7 @@ export async function ingestInboundEnvelopeDb(params: {
         snippet: envelope.snippet,
         bodyText: envelope.bodyText,
         bodyHtml: envelope.bodyHtml ? sanitizeHtmlContent(envelope.bodyHtml) : '',
+        sizeBytes: envelope.sizeBytes,
         importance: envelope.authSignals.quarantineRecommended ? 'LOW' : 'NORMAL',
         isRead: false,
         categoriesJson: envelope.targetFolder === 'JUNK' ? ['Quarantined'] : ['SMTP Ingested'],
@@ -1876,6 +1933,7 @@ export async function ingestInboundEnvelopeDb(params: {
       },
     });
     deliveredIds.push(created.id);
+    await recalculateMailboxUsageBytes(envelope.organizationId, mbxId);
   }
 
   const dkimStatusVal =

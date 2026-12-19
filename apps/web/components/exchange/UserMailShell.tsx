@@ -20,6 +20,7 @@ import {
   Send,
   Shield,
   SlidersHorizontal,
+  StickyNote,
   Sun,
   Users,
   X,
@@ -31,6 +32,7 @@ import type {
   EmailImportance,
   EmailMessageView,
   MailSnoozeRecord,
+  MailboxTemplateItem,
   NoteView,
   RecurrenceFrequency,
   SavedSearchFilterView,
@@ -49,13 +51,15 @@ import { ComposeModal } from './ComposeModal';
 import { MailboxSettingsModal } from './MailboxSettingsModal';
 import { CalendarWorkspace } from './CalendarWorkspace';
 import { ContactsWorkspace, TasksWorkspace } from './ContactsAndTasksWorkspace';
+import { NotesWorkspace } from './NotesWorkspace';
+import { SecuritySessionsModal } from './SecuritySessionsModal';
 import {
   AuthSessionControl,
   SignInGateModal,
   type TenantAuthUserItem,
 } from './AuthSessionControl';
 
-type UserWorkspaceSection = 'MAIL' | 'CALENDAR' | 'CONTACTS' | 'TASKS';
+type UserWorkspaceSection = 'MAIL' | 'CALENDAR' | 'CONTACTS' | 'TASKS' | 'NOTES';
 
 interface TenantOption {
   id: string;
@@ -108,7 +112,11 @@ export function UserMailShell({
     mode: 'new' | 'reply' | 'replyAll' | 'forward' | 'draft';
     sourceMessage?: EmailMessageView;
     presetTo?: string;
+    presetSubject?: string;
+    presetBody?: string;
   }>({ open: false, mode: 'new' });
+  const [securityModalOpen, setSecurityModalOpen] = useState(false);
+  const [customTemplates, setCustomTemplates] = useState<MailboxTemplateItem[]>([]);
 
   const notificationsRef = useRef<HTMLDivElement>(null);
   const t = UI_COPY[locale];
@@ -208,11 +216,14 @@ export function UserMailShell({
     let cancelled = false;
     async function loadAuthAndWorkflow() {
       try {
-        const [authRes, wfRes] = await Promise.all([
+        const [authRes, wfRes, tplRes] = await Promise.all([
           fetch(`/api/exchange/auth?organizationId=${encodeURIComponent(activeOrgId)}`, {
             cache: 'no-store',
           }),
           fetch(`/api/exchange/mail-workflow?organizationId=${encodeURIComponent(activeOrgId)}`, {
+            cache: 'no-store',
+          }),
+          fetch(`/api/exchange/mailbox-prefs?organizationId=${encodeURIComponent(activeOrgId)}`, {
             cache: 'no-store',
           }),
         ]);
@@ -232,6 +243,10 @@ export function UserMailShell({
           };
           setSnoozedMessages(wfData.snoozedMessages ?? []);
           setSavedFilters(wfData.savedFilters ?? []);
+        }
+        if (tplRes.ok) {
+          const tplData = (await tplRes.json()) as { templates?: MailboxTemplateItem[] };
+          setCustomTemplates(tplData.templates ?? []);
         }
       } catch {
         // Ignore transient startup network errors
@@ -914,6 +929,7 @@ export function UserMailShell({
     { key: 'CALENDAR', label: t.navCalendar, icon: Calendar },
     { key: 'CONTACTS', label: t.navContacts, icon: Users },
     { key: 'TASKS', label: t.navTasks, icon: CheckSquare },
+    { key: 'NOTES', label: t.navNotes, icon: StickyNote },
   ];
 
   const commandActions = [
@@ -980,6 +996,18 @@ export function UserMailShell({
       label: t.navTasks,
       icon: CheckSquare,
       run: () => setSection('TASKS'),
+    },
+    {
+      id: 'notes',
+      label: t.navNotes,
+      icon: StickyNote,
+      run: () => setSection('NOTES'),
+    },
+    {
+      id: 'security',
+      label: t.securitySessionsTitle,
+      icon: Shield,
+      run: () => setSecurityModalOpen(true),
     },
     {
       id: 'settings',
@@ -1163,6 +1191,7 @@ export function UserMailShell({
               void refreshWorkspace(activeOrgId);
             }}
             onOpenSignIn={() => setSignInModalOpen(true)}
+            onOpenSecurityModal={() => setSecurityModalOpen(true)}
             variant="bar-light"
           />
 
@@ -1291,6 +1320,23 @@ export function UserMailShell({
                 onDeleteNote={handleDeleteNote}
               />
             )}
+
+            {section === 'NOTES' && (
+              <NotesWorkspace
+                locale={locale}
+                organizationId={activeOrgId}
+                notes={dataset.notes}
+                onRefreshWorkspace={() => refreshWorkspace(activeOrgId)}
+                onSendNoteAsEmail={(note) => {
+                  setComposeState({
+                    open: true,
+                    mode: 'new',
+                    presetSubject: note.title,
+                    presetBody: note.content,
+                  });
+                }}
+              />
+            )}
           </motion.div>
         </AnimatePresence>
       </main>
@@ -1394,7 +1440,7 @@ export function UserMailShell({
       {/* Mobile Bottom Navigation */}
       <nav
         aria-label={t.brand}
-        className="md:hidden fixed bottom-0 inset-x-0 z-40 h-[60px] bg-white/95 dark:bg-[#1f1f1f]/95 backdrop-blur-md border-t border-[#e0e0e0] dark:border-[#2e2e2e] grid grid-cols-4 items-center px-2"
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 h-[60px] bg-white/95 dark:bg-[#1f1f1f]/95 backdrop-blur-md border-t border-[#e0e0e0] dark:border-[#2e2e2e] grid grid-cols-5 items-center px-1"
       >
         {navItems.map((item) => {
           const Icon = item.icon;
@@ -1508,9 +1554,12 @@ export function UserMailShell({
           contacts={dataset.contacts}
           distributionGroups={dataset.distributionGroups}
           mailboxPreferences={dataset.mailboxPreferences}
+          customTemplates={customTemplates}
           mode={composeState.mode}
           sourceMessage={composeState.sourceMessage}
           presetTo={composeState.presetTo}
+          presetSubject={composeState.presetSubject}
+          presetBody={composeState.presetBody}
           onClose={() => setComposeState({ open: false, mode: 'new' })}
           onSend={handleSendEmail}
         />
@@ -1526,6 +1575,7 @@ export function UserMailShell({
           customFolders={dataset.customFolders}
           onClose={() => setMailboxSettingsOpen(false)}
           onRefreshWorkspace={() => refreshWorkspace(activeOrgId)}
+          onTemplatesChanged={(tpls) => setCustomTemplates(tpls)}
         />
       )}
 
@@ -1542,6 +1592,17 @@ export function UserMailShell({
         onSignedIn={(nextSession, nextUsers) => {
           setActiveSession(nextSession);
           if (nextUsers) setTenantUsers(nextUsers);
+          void refreshWorkspace(activeOrgId);
+        }}
+      />
+
+      <SecuritySessionsModal
+        open={securityModalOpen}
+        locale={locale}
+        organizationId={activeOrgId}
+        session={activeSession}
+        onClose={() => setSecurityModalOpen(false)}
+        onRefreshAuth={async () => {
           void refreshWorkspace(activeOrgId);
         }}
       />

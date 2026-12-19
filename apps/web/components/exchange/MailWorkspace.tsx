@@ -727,9 +727,38 @@ export function MailWorkspace({
                   {mbx.displayName}
                 </button>
               ))}
-          </div>
+            </div>
         )}
       </div>
+
+      {(() => {
+        const quotaMailbox =
+          selectedMailboxFilter !== 'ALL'
+            ? mailboxes.find((m) => m.id === selectedMailboxFilter) ?? mailboxes[0]
+            : mailboxes.find((m) => m.type === 'USER') ?? mailboxes[0];
+        if (!quotaMailbox) return null;
+        const quotaPct = Math.min(
+          100,
+          Math.round((quotaMailbox.usedMb / Math.max(1, quotaMailbox.quotaMb)) * 100)
+        );
+        return (
+          <div className="border-t border-[#e0e0e0] dark:border-[#2e2e2e] pt-2.5 mt-auto px-1 flex flex-col gap-1.5">
+            <div className="flex items-center justify-between text-[11px] font-medium text-[#616161] dark:text-[#adadad]">
+              <span>{t.mailboxStorageUsedLabel}</span>
+              <span className="font-mono tabular-nums">{quotaPct}%</span>
+            </div>
+            <div className="h-1.5 w-full bg-[#e0e0e0] dark:bg-[#333333] rounded-full overflow-hidden">
+              <div
+                className={`h-full transition-all ${quotaPct >= 90 ? 'bg-rose-600' : quotaPct >= 75 ? 'bg-amber-500' : 'bg-[#0f6cbd] dark:bg-[#479ef5]'}`}
+                style={{ width: `${quotaPct}%` }}
+              />
+            </div>
+            <p className="text-[10px] font-mono text-[#8a8886] tabular-nums truncate">
+              {quotaMailbox.usedMb} MB / {quotaMailbox.quotaMb} MB
+            </p>
+          </div>
+        );
+      })()}
     </div>
   );
 

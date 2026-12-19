@@ -39,6 +39,7 @@ import {
   SignInGateModal,
   type TenantAuthUserItem,
 } from '@/components/exchange/AuthSessionControl';
+import { SecuritySessionsModal } from '@/components/exchange/SecuritySessionsModal';
 
 type AdminPortalSection = AdminTab | 'TRANSPORT' | 'MCP' | 'SETUP';
 
@@ -76,6 +77,7 @@ export function AdminPortalShell({
   const [activeSession, setActiveSession] = useState<AuthSessionSummary | null>(null);
   const [tenantUsers, setTenantUsers] = useState<TenantAuthUserItem[]>([]);
   const [signInModalOpen, setSignInModalOpen] = useState(false);
+  const [securityModalOpen, setSecurityModalOpen] = useState(false);
   const notificationsRef = useRef<HTMLDivElement>(null);
 
   const t = UI_COPY[locale];
@@ -337,6 +339,7 @@ export function AdminPortalShell({
                 void refreshWorkspace(activeOrgId);
               }}
               onOpenSignIn={() => setSignInModalOpen(true)}
+              onOpenSecurityModal={() => setSecurityModalOpen(true)}
               variant="header-dark"
             />
           </div>
@@ -724,6 +727,18 @@ export function AdminPortalShell({
           void refreshWorkspace(activeOrgId);
         }}
       />
+
+      {securityModalOpen && (
+        <SecuritySessionsModal
+          locale={locale}
+          organizationId={activeOrgId}
+          currentUserEmail={activeSession?.email ?? undefined}
+          onClose={() => setSecurityModalOpen(false)}
+          onStatusUpdated={() => {
+            void refreshWorkspace(activeOrgId);
+          }}
+        />
+      )}
     </div>
   );
 }

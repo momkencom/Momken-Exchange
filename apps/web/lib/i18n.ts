@@ -875,6 +875,94 @@ export interface UiDictionary {
   simVerdictDelivered: string;
   simVerdictQuarantined: string;
   simVerdictRejected: string;
+
+  // MFA, Sessions, Lockout & User Lifecycle
+  mfaSessionsBtn: string;
+  mfaSessionsTitle: string;
+  mfaSectionTitle: string;
+  mfaStatusEnabled: string;
+  mfaStatusDisabled: string;
+  mfaSetupStartBtn: string;
+  mfaScanQrInstruction: string;
+  mfaManualSecretLabel: string;
+  mfaCodeInputLabel: string;
+  mfaCodePlaceholder: string;
+  mfaVerifyActivateBtn: string;
+  mfaDisableBtn: string;
+  mfaDisablePrompt: string;
+  mfaRecoveryCodesTitle: string;
+  mfaRecoveryCodesWarning: string;
+  mfaRegenerateCodesBtn: string;
+  mfaCopyAllCodesBtn: string;
+  mfaChallengePrompt: string;
+  mfaRecoveryOrCodeHint: string;
+  mfaVerifySignInBtn: string;
+  sessionsSectionTitle: string;
+  sessionCurrentBadge: string;
+  sessionRevokeBtn: string;
+  sessionRevokeOthersBtn: string;
+  sessionNoOtherActive: string;
+  userLifecycleTitle: string;
+  userStatusActive: string;
+  userStatusSuspended: string;
+  userStatusLocked: string;
+  userSuspendBtn: string;
+  userActivateBtn: string;
+  userUnlockBtn: string;
+  userResetMfaBtn: string;
+  userMfaBadgeOn: string;
+  userMfaBadgeOff: string;
+  userFailedAttemptsSuffix: string;
+
+  // Worker Automation, Quotas & DMARC RUA Reports
+  workerSnoozesWokenLabel: string;
+  workerRetentionLabel: string;
+  mailboxQuotaLabel: string;
+  mailboxQuotaSaveBtn: string;
+  mailboxQuotaUpdatedNotice: string;
+  mailboxStorageUsedLabel: string;
+  dmarcReportsTitle: string;
+  dmarcLoadSampleBtn: string;
+  dmarcUploadXmlBtn: string;
+  dmarcPasteXmlLabel: string;
+  dmarcParseXmlBtn: string;
+  dmarcAlignmentRateLabel: string;
+  dmarcPassedLabel: string;
+  dmarcFailedLabel: string;
+  dmarcTotalMsgsLabel: string;
+  dmarcNoReportsHint: string;
+
+  // Notes Workspace, Templates Tab, Schedule Presets & Calendar ICS Sharing
+  navNotes: string;
+  notesTitle: string;
+  notesSubtitle: string;
+  notesSearchPlaceholder: string;
+  noteNewHeading: string;
+  noteSendViaEmailBtn: string;
+  noteSaveBtn: string;
+  noteEmptyState: string;
+  templatesTab: string;
+  templatesManageHeading: string;
+  templateNamePlaceholder: string;
+  templateSubjectPlaceholder: string;
+  templateBodyPlaceholder: string;
+  templateSaveBtn: string;
+  templateEmptyHint: string;
+  schedulePresetTomorrowBtn: string;
+  schedulePresetNextMonBtn: string;
+  calendarShareBtn: string;
+  calendarShareTitle: string;
+  calendarFeedHeading: string;
+  calendarFeedEnableBtn: string;
+  calendarFeedRotateBtn: string;
+  calendarFeedRevokeBtn: string;
+  calendarFeedDisabledHint: string;
+  calendarPermissionsHeading: string;
+  calendarShareUserPlaceholder: string;
+  calendarPermFreeBusy: string;
+  calendarPermReadDetails: string;
+  calendarPermEditor: string;
+  calendarPermDelegate: string;
 }
 
 export const UI_COPY: Record<Locale, UiDictionary> = {
@@ -1728,6 +1816,91 @@ export const UI_COPY: Record<Locale, UiDictionary> = {
     simVerdictDelivered: 'DELIVERED',
     simVerdictQuarantined: 'QUARANTINED',
     simVerdictRejected: 'REJECTED',
+
+    mfaSessionsBtn: 'MFA & Sessions',
+    mfaSessionsTitle: 'Account MFA & Active Sessions',
+    mfaSectionTitle: 'Authenticator TOTP Multi-Factor Authentication',
+    mfaStatusEnabled: 'TOTP Enabled',
+    mfaStatusDisabled: 'TOTP Not Enrolled',
+    mfaSetupStartBtn: 'Enable Authenticator MFA',
+    mfaScanQrInstruction: 'Scan this QR code with Google Authenticator, Microsoft Authenticator, or 1Password, then enter the 6-digit code below.',
+    mfaManualSecretLabel: 'Manual Secret Key',
+    mfaCodeInputLabel: '6-digit verification code or recovery code',
+    mfaCodePlaceholder: '123456',
+    mfaVerifyActivateBtn: 'Verify & Activate MFA',
+    mfaDisableBtn: 'Disable MFA',
+    mfaDisablePrompt: 'Enter a valid 6-digit TOTP or recovery code to disable or rotate:',
+    mfaRecoveryCodesTitle: 'Single-Use MFA Recovery Codes',
+    mfaRecoveryCodesWarning: 'Copy these 8 single-use recovery codes now. Each code can only be viewed once and used once.',
+    mfaRegenerateCodesBtn: 'Regenerate Recovery Codes',
+    mfaCopyAllCodesBtn: 'Copy Codes',
+    mfaChallengePrompt: 'Two-factor verification required. Enter your 6-digit authenticator code or an 8-character recovery code.',
+    mfaRecoveryOrCodeHint: '6-digit TOTP or XXXX-XXXX recovery code',
+    mfaVerifySignInBtn: 'Verify & Sign In',
+    sessionsSectionTitle: 'Active Browser Sessions',
+    sessionCurrentBadge: 'Current Session',
+    sessionRevokeBtn: 'Revoke',
+    sessionRevokeOthersBtn: 'Revoke All Other Sessions',
+    sessionNoOtherActive: 'No other active browser sessions.',
+    userLifecycleTitle: 'User Directory, MFA & Lockout Controls',
+    userStatusActive: 'ACTIVE',
+    userStatusSuspended: 'SUSPENDED',
+    userStatusLocked: 'LOCKED',
+    userSuspendBtn: 'Suspend',
+    userActivateBtn: 'Activate',
+    userUnlockBtn: 'Unlock',
+    userResetMfaBtn: 'Reset MFA',
+    userMfaBadgeOn: 'MFA On',
+    userMfaBadgeOff: 'MFA Off',
+    userFailedAttemptsSuffix: 'failed attempts',
+
+    workerSnoozesWokenLabel: 'Snoozes Woken',
+    workerRetentionLabel: 'Retention Sweeps',
+    mailboxQuotaLabel: 'Mailbox Quota (MB)',
+    mailboxQuotaSaveBtn: 'Update Quota',
+    mailboxQuotaUpdatedNotice: 'Mailbox quota updated',
+    mailboxStorageUsedLabel: 'Mailbox Storage',
+    dmarcReportsTitle: 'DMARC RUA Aggregate XML Reports',
+    dmarcLoadSampleBtn: 'Load Sample RUA Report',
+    dmarcUploadXmlBtn: 'Upload .xml Report',
+    dmarcPasteXmlLabel: 'Paste DMARC aggregate XML (<feedback>...)',
+    dmarcParseXmlBtn: 'Parse & Store RUA Report',
+    dmarcAlignmentRateLabel: 'Pass Rate',
+    dmarcPassedLabel: 'Aligned Pass',
+    dmarcFailedLabel: 'Fail',
+    dmarcTotalMsgsLabel: 'Messages',
+    dmarcNoReportsHint: 'No DMARC RUA aggregate reports ingested yet. Upload an XML report or load a sample.',
+
+    navNotes: 'Notes',
+    notesTitle: 'Enterprise Notes',
+    notesSubtitle: 'Color-coded operational notes scoped to your tenant with one-click email dispatch',
+    notesSearchPlaceholder: 'Search notes...',
+    noteNewHeading: 'New Note',
+    noteSendViaEmailBtn: 'Send via Email',
+    noteSaveBtn: 'Save Note',
+    noteEmptyState: 'No notes yet. Capture runbooks, DNS checks, or shift handoffs here.',
+    templatesTab: 'Templates',
+    templatesManageHeading: 'Personal Email Templates',
+    templateNamePlaceholder: 'Template name (e.g. Incident Update)',
+    templateSubjectPlaceholder: 'Default subject line',
+    templateBodyPlaceholder: 'Reusable message body...',
+    templateSaveBtn: 'Save Template',
+    templateEmptyHint: 'No custom templates saved yet. Templates appear inside the Compose template picker.',
+    schedulePresetTomorrowBtn: 'Tomorrow 09:00 UTC',
+    schedulePresetNextMonBtn: 'Next Mon 09:00 UTC',
+    calendarShareBtn: 'Share & ICS Feed',
+    calendarShareTitle: 'Calendar Sharing & Private ICS Feed',
+    calendarFeedHeading: 'Publishable Private ICS Calendar Feed',
+    calendarFeedEnableBtn: 'Enable Private ICS Feed',
+    calendarFeedRotateBtn: 'Rotate Feed Token',
+    calendarFeedRevokeBtn: 'Revoke Feed',
+    calendarFeedDisabledHint: 'Enable a private revocable token URL to subscribe from Outlook, Apple Calendar, or Google Calendar.',
+    calendarPermissionsHeading: 'Mailbox Calendar Permissions',
+    calendarShareUserPlaceholder: 'colleague@domain.com',
+    calendarPermFreeBusy: 'Free / Busy Only',
+    calendarPermReadDetails: 'Read All Details',
+    calendarPermEditor: 'Editor',
+    calendarPermDelegate: 'Delegate',
   },
   ar: {
     brand: 'فانغارد إكستشينج',
@@ -2579,5 +2752,90 @@ export const UI_COPY: Record<Locale, UiDictionary> = {
     simVerdictDelivered: 'سيتم التسليم',
     simVerdictQuarantined: 'سيتم الحجر',
     simVerdictRejected: 'سيتم الرفض',
+
+    mfaSessionsBtn: 'المصادقة والجلسات',
+    mfaSessionsTitle: 'المصادقة الثنائية والجلسات النشطة',
+    mfaSectionTitle: 'تطبيق المصادقة الثنائية (TOTP)',
+    mfaStatusEnabled: 'المصادقة الثنائية مفعّلة',
+    mfaStatusDisabled: 'غير مسجّل في المصادقة الثنائية',
+    mfaSetupStartBtn: 'تفعيل المصادقة الثنائية',
+    mfaScanQrInstruction: 'امسح رمز الاستجابة السريعة بتطبيق المصادقة ثم أدخل الرمز المكوّن من 6 أرقام أدناه.',
+    mfaManualSecretLabel: 'المفتاح السري اليدوي',
+    mfaCodeInputLabel: 'رمز التحقق (6 أرقام) أو رمز الاسترداد',
+    mfaCodePlaceholder: '123456',
+    mfaVerifyActivateBtn: 'تحقق وتفعيل المصادقة',
+    mfaDisableBtn: 'تعطيل المصادقة الثنائية',
+    mfaDisablePrompt: 'أدخل رمز تحقق TOTP صالح أو رمز استرداد للتعطيل أو إعادة التوليد:',
+    mfaRecoveryCodesTitle: 'رموز الاسترداد أحادية الاستخدام',
+    mfaRecoveryCodesWarning: 'انسخ رموز الاسترداد الثمانية الآن. كل رمز يُعرض مرة واحدة ويُستخدم مرة واحدة فقط.',
+    mfaRegenerateCodesBtn: 'إعادة توليد رموز الاسترداد',
+    mfaCopyAllCodesBtn: 'نسخ الرموز',
+    mfaChallengePrompt: 'التحقق بخطوتين مطلوب. أدخل رمز التطبيق من 6 أرقام أو أحد رموز الاسترداد.',
+    mfaRecoveryOrCodeHint: 'رمز من 6 أرقام أو رمز استرداد XXXX-XXXX',
+    mfaVerifySignInBtn: 'تحقق وتسجيل الدخول',
+    sessionsSectionTitle: 'جلسات المتصفح النشطة',
+    sessionCurrentBadge: 'الجلسة الحالية',
+    sessionRevokeBtn: 'إبطال',
+    sessionRevokeOthersBtn: 'إبطال جميع الجلسات الأخرى',
+    sessionNoOtherActive: 'لا توجد جلسات متصفح أخرى نشطة.',
+    userLifecycleTitle: 'دليل المستخدمين وحالات القفل والمصادقة',
+    userStatusActive: 'نشط',
+    userStatusSuspended: 'معلّق',
+    userStatusLocked: 'مقفل',
+    userSuspendBtn: 'تعليق',
+    userActivateBtn: 'تفعيل',
+    userUnlockBtn: 'فك القفل',
+    userResetMfaBtn: 'إعادة ضبط MFA',
+    userMfaBadgeOn: 'MFA مفعّل',
+    userMfaBadgeOff: 'بدون MFA',
+    userFailedAttemptsSuffix: 'محاولات فاشلة',
+
+    workerSnoozesWokenLabel: 'تذكيرات مستيقظة',
+    workerRetentionLabel: 'معالجات الاحتفاظ',
+    mailboxQuotaLabel: 'سعة الصندوق (م.ب)',
+    mailboxQuotaSaveBtn: 'تحديث السعة',
+    mailboxQuotaUpdatedNotice: 'تم تحديث حصة صندوق البريد',
+    mailboxStorageUsedLabel: 'استهلاك الصندوق',
+    dmarcReportsTitle: 'تقارير DMARC RUA التجميعية (XML)',
+    dmarcLoadSampleBtn: 'تحميل عينة تقرير RUA',
+    dmarcUploadXmlBtn: 'رفع ملف XML',
+    dmarcPasteXmlLabel: 'ألصق نص تقرير DMARC XML (<feedback>...)',
+    dmarcParseXmlBtn: 'تحليل وحفظ التقرير',
+    dmarcAlignmentRateLabel: 'نسبة التوافق',
+    dmarcPassedLabel: 'ناجح ومطابق',
+    dmarcFailedLabel: 'فشل',
+    dmarcTotalMsgsLabel: 'الرسائل',
+    dmarcNoReportsHint: 'لم يتم استيراد تقارير DMARC RUA بعد. ارفع ملف XML أو حمّل عينة تجريبية.',
+
+    navNotes: 'الملاحظات',
+    notesTitle: 'ملاحظات المؤسسة',
+    notesSubtitle: 'ملاحظات تشغيلية ملونة معزولة للمؤسسة مع إمكانية إرسالها بالبريد بنقرة واحدة',
+    notesSearchPlaceholder: 'ابحث في الملاحظات...',
+    noteNewHeading: 'ملاحظة جديدة',
+    noteSendViaEmailBtn: 'إرسال عبر البريد',
+    noteSaveBtn: 'حفظ الملاحظة',
+    noteEmptyState: 'لا توجد ملاحظات بعد. دوّن إجراءات التشغيل أو تسليم المناوبات هنا.',
+    templatesTab: 'القوالب',
+    templatesManageHeading: 'قوالب البريد الشخصية',
+    templateNamePlaceholder: 'اسم القالب (مثل: تحديث الحادث)',
+    templateSubjectPlaceholder: 'الموضوع الافتراضي',
+    templateBodyPlaceholder: 'نص القالب القابل لإعادة الاستخدام...',
+    templateSaveBtn: 'حفظ القالب',
+    templateEmptyHint: 'لا توجد قوالب مخصصة بعد. تظهر القوالب المحفوظة داخل قائمة إنشاء الرسالة.',
+    schedulePresetTomorrowBtn: 'غداً 09:00 UTC',
+    schedulePresetNextMonBtn: 'الاثنين القادم 09:00 UTC',
+    calendarShareBtn: 'المشاركة ورابط ICS',
+    calendarShareTitle: 'مشاركة التقويم ورابط خلاصة ICS الخاص',
+    calendarFeedHeading: 'رابط خلاصة التقويم الخاص (ICS)',
+    calendarFeedEnableBtn: 'تفعيل رابط ICS الخاص',
+    calendarFeedRotateBtn: 'تدوير رمز الرابط',
+    calendarFeedRevokeBtn: 'إلغاء الرابط',
+    calendarFeedDisabledHint: 'فعّل رابطاً خاصاً قابلاً للإلغاء للاشتراك من Outlook أو Apple Calendar أو Google Calendar.',
+    calendarPermissionsHeading: 'أذونات مشاركة التقويم',
+    calendarShareUserPlaceholder: 'colleague@domain.com',
+    calendarPermFreeBusy: 'متاح / مشغول فقط',
+    calendarPermReadDetails: 'قراءة كل التفاصيل',
+    calendarPermEditor: 'محرر',
+    calendarPermDelegate: 'مفوّض',
   },
 };

@@ -80,6 +80,7 @@ export async function PATCH(req: NextRequest) {
       const updated = await prisma.note.update({
         where: { id: existing.id },
         data: {
+          ...(typeof body.title === 'string' ? { title: body.title } : {}),
           ...(body.color ? { color: body.color, colorHex: colorHexMap[body.color] } : {}),
           ...(typeof body.content === 'string' ? { content: body.content } : {}),
         },

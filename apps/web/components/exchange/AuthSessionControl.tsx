@@ -1,8 +1,17 @@
 'use client';
 
 import React, { useState } from 'react';
-import { KeyRound, Lock, LogIn, LogOut, ShieldCheck, UserCheck, X } from 'lucide-react';
-import type { AuthSessionSummary, RbacRole } from '@/packages/types/src/index';
+import {
+  KeyRound,
+  Lock,
+  LogIn,
+  LogOut,
+  Shield,
+  ShieldCheck,
+  UserCheck,
+  X,
+} from 'lucide-react';
+import type { AuthSessionSummary, RbacRole, UserStatus } from '@/packages/types/src/index';
 import { UI_COPY, type Locale } from '@/lib/i18n';
 
 export interface TenantAuthUserItem {
@@ -10,6 +19,10 @@ export interface TenantAuthUserItem {
   email: string;
   displayName: string;
   role: RbacRole;
+  status?: UserStatus;
+  mfaEnabled?: boolean;
+  failedLoginAttempts?: number;
+  lockedUntil?: string | null;
   hasPasswordSet: boolean;
 }
 
@@ -20,6 +33,7 @@ interface AuthSessionControlProps {
   users: TenantAuthUserItem[];
   onSessionUpdated: (session: AuthSessionSummary, users?: TenantAuthUserItem[]) => void;
   onOpenSignIn: () => void;
+  onOpenSecurityModal?: () => void;
   variant?: 'header-dark' | 'bar-light';
 }
 
@@ -30,6 +44,7 @@ export function AuthSessionControl({
   users,
   onSessionUpdated,
   onOpenSignIn,
+  onOpenSecurityModal,
   variant = 'bar-light',
 }: AuthSessionControlProps) {
   const t = UI_COPY[locale];
@@ -145,6 +160,25 @@ export function AuthSessionControl({
         </span>
       )}
 
+      {onOpenSecurityModal && session?.userId && (
+        <button
+          type="button"
+          onClick={onOpenSecurityModal}
+          className={`px-2 py-1 rounded-md border text-xs font-medium inline-flex items-center gap-1 whitespace-nowrap transition-colors ${
+            isDark
+              ? 'border-white/20 bg-white/10 hover:bg-white/20 text-white'
+              : 'border-[#d1d1d1] dark:border-[#3d3d3d] bg-white dark:bg-[#242424] text-[#242424] dark:text-[#e0e0e0] hover:bg-[#f0f0f0] dark:hover:bg-[#2e2e2e]'
+          }`}
+        >
+          <Shield
+            className={`w-3.5 h-3.5 ${
+              session.mfaEnabled ? 'text-emerald-500' : isDark ? 'text-[#479ef5]' : 'text-[#0f6cbd]'
+            }`}
+          />
+          <span className="hidden lg:inline">{t.mfaSessionsBtn}</span>
+        </button>
+      )}
+
       {isRealCookie ? (
         <button
           type="button"
@@ -201,16 +235,51 @@ export function SignInGateModal({
   const t = UI_COPY[locale];
   const [email, setEmail] = useState(defaultEmail);
   const [password, setPassword] = useState('');
+  const [mfaToken, setMfaToken] = useState<string | null>(null);
+  const [mfaCode, setMfaCode] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   if (!open) return null;
+
+  const resetForm = () => {
+    setPassword('');
+    setMfaToken(null);
+    setMfaCode('');
+    setError(null);
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setSubmitting(true);
     try {
+      if (mfaToken) {
+        const res = await fetch('/api/exchange/auth', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            action: 'VERIFY_MFA_CHALLENGE',
+            organizationId,
+            mfaToken,
+            code: mfaCode.trim(),
+          }),
+        });
+        const data = (await res.json()) as {
+          error?: string;
+          session?: AuthSessionSummary;
+          users?: TenantAuthUserItem[];
+        };
+        if (!res.ok || !data.session) {
+          setError(data.error ?? t.authAccessDenied);
+          return;
+        }
+        resetForm();
+        onSignedIn(data.session, data.users);
+        onClose?.();
+        return;
+      }
+
       const res = await fetch('/api/exchange/auth', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -223,14 +292,26 @@ export function SignInGateModal({
       });
       const data = (await res.json()) as {
         error?: string;
+        mfaRequired?: boolean;
+        mfaToken?: string;
         session?: AuthSessionSummary;
         users?: TenantAuthUserItem[];
       };
-      if (!res.ok || !data.session) {
+      if (!res.ok) {
         setError(data.error ?? t.authAccessDenied);
         return;
       }
-      setPassword('');
+      if (data.mfaRequired && data.mfaToken) {
+        setMfaToken(data.mfaToken);
+        setPassword('');
+        setMfaCode('');
+        return;
+      }
+      if (!data.session) {
+        setError(data.error ?? t.authAccessDenied);
+        return;
+      }
+      resetForm();
       onSignedIn(data.session, data.users);
       onClose?.();
     } catch (err) {
@@ -258,7 +339,10 @@ export function SignInGateModal({
           {!requiredByGate && onClose && (
             <button
               type="button"
-              onClick={onClose}
+              onClick={() => {
+                resetForm();
+                onClose();
+              }}
               aria-label={t.closeSettings}
               className="p-1 rounded-md text-[#616161] dark:text-[#adadad] hover:bg-[#ededed] dark:hover:bg-[#292929]"
             >
@@ -277,37 +361,72 @@ export function SignInGateModal({
             </div>
           )}
 
-          <label className="flex flex-col gap-1 text-xs font-medium text-[#424242] dark:text-[#d6d6d6]">
-            <span>{t.authEmailLabel}</span>
-            <input
-              type="email"
-              dir="ltr"
-              required
-              autoFocus
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="admin@meridian-aero.com"
-              className="min-h-[40px] px-3 py-2 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-sm font-mono text-[#242424] dark:text-[#f5f5f5]"
-            />
-          </label>
+          {mfaToken ? (
+            <>
+              <div className="px-3 py-2 rounded-md border border-[#0f6cbd]/30 bg-[#ebf3fc] dark:bg-[#132b45] text-xs text-[#0c3b5e] dark:text-[#cfe4fa]">
+                {t.mfaChallengePrompt}
+              </div>
+              <label className="flex flex-col gap-1 text-xs font-medium text-[#424242] dark:text-[#d6d6d6]">
+                <span>{t.mfaCodeInputLabel}</span>
+                <input
+                  type="text"
+                  dir="ltr"
+                  required
+                  autoFocus
+                  value={mfaCode}
+                  onChange={(e) => setMfaCode(e.target.value)}
+                  placeholder={t.mfaRecoveryOrCodeHint}
+                  className="min-h-[40px] px-3 py-2 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-sm font-mono text-[#242424] dark:text-[#f5f5f5]"
+                />
+              </label>
+            </>
+          ) : (
+            <>
+              <label className="flex flex-col gap-1 text-xs font-medium text-[#424242] dark:text-[#d6d6d6]">
+                <span>{t.authEmailLabel}</span>
+                <input
+                  type="email"
+                  dir="ltr"
+                  required
+                  autoFocus
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="admin@meridian-aero.com"
+                  className="min-h-[40px] px-3 py-2 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-sm font-mono text-[#242424] dark:text-[#f5f5f5]"
+                />
+              </label>
 
-          <label className="flex flex-col gap-1 text-xs font-medium text-[#424242] dark:text-[#d6d6d6]">
-            <span>{t.authPasswordLabel}</span>
-            <input
-              type="password"
-              dir="ltr"
-              required
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="min-h-[40px] px-3 py-2 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-sm text-[#242424] dark:text-[#f5f5f5]"
-            />
-          </label>
+              <label className="flex flex-col gap-1 text-xs font-medium text-[#424242] dark:text-[#d6d6d6]">
+                <span>{t.authPasswordLabel}</span>
+                <input
+                  type="password"
+                  dir="ltr"
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="min-h-[40px] px-3 py-2 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-sm text-[#242424] dark:text-[#f5f5f5]"
+                />
+              </label>
+            </>
+          )}
 
           <div className="flex items-center justify-end gap-2 pt-2">
+            {mfaToken && (
+              <button
+                type="button"
+                onClick={resetForm}
+                className="px-3 py-2 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] text-xs font-medium text-[#424242] dark:text-[#d6d6d6]"
+              >
+                {t.setupBackBtn}
+              </button>
+            )}
             {!requiredByGate && onClose && (
               <button
                 type="button"
-                onClick={onClose}
+                onClick={() => {
+                  resetForm();
+                  onClose();
+                }}
                 className="px-3.5 py-2 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] text-xs font-medium text-[#424242] dark:text-[#d6d6d6] hover:bg-[#f0f0f0] dark:hover:bg-[#292929]"
               >
                 {t.toolbarLinkCancelBtn}
@@ -319,7 +438,9 @@ export function SignInGateModal({
               className="px-4 py-2 rounded-md bg-[#0f6cbd] hover:bg-[#115ea3] dark:bg-[#479ef5] dark:text-[#0b141f] dark:hover:bg-[#62abf5] text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-60"
             >
               <LogIn className="w-3.5 h-3.5" />
-              <span>{submitting ? t.sending : t.authSubmitBtn}</span>
+              <span>
+                {submitting ? t.sending : mfaToken ? t.mfaVerifySignInBtn : t.authSubmitBtn}
+              </span>
             </button>
           </div>
         </form>

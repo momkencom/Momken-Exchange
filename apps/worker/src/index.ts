@@ -6,6 +6,10 @@ import {
   isRetryableSmtpError,
   type OutboundRelayService,
 } from '../../mail-server/src/outbound-relay.service';
+import {
+  runAutomatedRetentionSweeps,
+  wakeAllDueSnoozedMessages,
+} from './maintenance';
 
 // Lightweight in-process cache fallback when REDIS_URL is not configured
 const store = new Map<string, unknown>();
@@ -34,6 +38,8 @@ export interface WorkerMetricsSnapshot {
   deliveriesProcessed: number;
   deliveriesRetried: number;
   deliveriesFailed: number;
+  snoozesWoken: number;
+  retentionProcessed: number;
   lastTickAtIso: string | null;
   lastError: string | null;
 }
@@ -43,6 +49,8 @@ export interface WorkerTickResult {
   deliveriesDelivered: number;
   deliveriesRetried: number;
   deliveriesFailed: number;
+  snoozesWoken: number;
+  retentionProcessed: number;
 }
 
 export interface WorkerJobOptions {
@@ -50,6 +58,7 @@ export interface WorkerJobOptions {
   now?: Date;
   maxRetries?: number;
   batchSize?: number;
+  forceRetention?: boolean;
   relayService?: OutboundRelayService;
 }
 
@@ -108,6 +117,8 @@ const workerMetrics: WorkerMetricsSnapshot = {
   deliveriesProcessed: 0,
   deliveriesRetried: 0,
   deliveriesFailed: 0,
+  snoozesWoken: 0,
+  retentionProcessed: 0,
   lastTickAtIso: null,
   lastError: null,
 };
@@ -426,12 +437,23 @@ export async function runWorkerTick(options: WorkerJobOptions = {}): Promise<Wor
 
   const scheduled = await processScheduledOutboxMessages({ ...options, relayService: relay });
   const queued = await processQueuedDeliveries({ ...options, relayService: relay });
+  const snoozeSweep = await wakeAllDueSnoozedMessages({
+    organizationId: options.organizationId,
+    now: options.now,
+  });
+  const retentionSweep = await runAutomatedRetentionSweeps({
+    organizationId: options.organizationId,
+    now: options.now,
+    force: options.forceRetention,
+  });
 
   workerMetrics.ticksCompleted += 1;
   workerMetrics.scheduledDispatched += scheduled.dispatched;
   workerMetrics.deliveriesProcessed += scheduled.dispatched + queued.delivered;
   workerMetrics.deliveriesRetried += scheduled.retried + queued.retried;
   workerMetrics.deliveriesFailed += scheduled.failed + queued.failed;
+  workerMetrics.snoozesWoken += snoozeSweep.wokenCount;
+  workerMetrics.retentionProcessed += retentionSweep.affectedCount;
   workerMetrics.lastTickAtIso = (options.now ?? new Date()).toISOString();
   workerMetrics.lastError = null;
 
@@ -440,6 +462,8 @@ export async function runWorkerTick(options: WorkerJobOptions = {}): Promise<Wor
     deliveriesDelivered: queued.delivered,
     deliveriesRetried: scheduled.retried + queued.retried,
     deliveriesFailed: scheduled.failed + queued.failed,
+    snoozesWoken: snoozeSweep.wokenCount,
+    retentionProcessed: retentionSweep.affectedCount,
   };
 }
 

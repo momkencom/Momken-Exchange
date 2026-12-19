@@ -827,5 +827,197 @@ export function expandCalendarOccurrencesForWeek(
   return occurrences;
 }
 
+// ============================================================================
+// MULTI-EVENT RFC 5545 .ICS CALENDAR SUBSCRIPTION FEED BUILDER
+// ============================================================================
+
+export function buildIcsCalendarFeed(
+  calendarName: string,
+  events: CalendarEventView[]
+): string {
+  const safeCalName = escapeIcsText(calendarName || 'Vanguard Exchange Calendar');
+  const lines = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Vanguard Exchange//Enterprise Calendar Feed 1.0//EN',
+    'CALSCALE:GREGORIAN',
+    'METHOD:PUBLISH',
+    `X-WR-CALNAME:${safeCalName}`,
+  ];
+
+  for (const event of events) {
+    lines.push(
+      'BEGIN:VEVENT',
+      `UID:${event.id}@vanguard-exchange.local`,
+      `DTSTAMP:${formatIcsUtcStamp(event.startAt)}`,
+      `DTSTART:${formatIcsUtcStamp(event.startAt)}`,
+      `DTEND:${formatIcsUtcStamp(event.endAt)}`,
+      `SUMMARY:${escapeIcsText(event.title)}`,
+      `LOCATION:${escapeIcsText(event.location || 'TBD')}`,
+      `ORGANIZER:mailto:${event.organizerEmail}`
+    );
+    if (event.description) {
+      lines.push(`DESCRIPTION:${escapeIcsText(event.description)}`);
+    }
+    if (event.recurrence && event.recurrence !== 'NONE') {
+      lines.push(`RRULE:FREQ=${event.recurrence};COUNT=24`);
+    }
+    for (const att of event.attendees) {
+      lines.push(`ATTENDEE;CN=${escapeIcsText(att.displayName)}:mailto:${att.email}`);
+    }
+    lines.push('END:VEVENT');
+  }
+
+  lines.push('END:VCALENDAR', '');
+  return lines.join('\r\n');
+}
+
+// ============================================================================
+// XXE-SAFE DMARC RUA AGGREGATE XML REPORT PARSER
+// ============================================================================
+
+export interface ParsedDmarcRuaRecord {
+  sourceIp: string;
+  count: number;
+  disposition: 'none' | 'quarantine' | 'reject';
+  dkim: 'pass' | 'fail' | 'none';
+  spf: 'pass' | 'fail' | 'none';
+  headerFrom: string;
+  envelopeFrom?: string;
+}
+
+export interface ParsedDmarcRuaReport {
+  reportId: string;
+  orgName: string;
+  email: string;
+  domain: string;
+  policyP: 'none' | 'quarantine' | 'reject';
+  adkim: string;
+  aspf: string;
+  pct: number;
+  dateBeginIso: string;
+  dateEndIso: string;
+  totalMessages: number;
+  alignedPassedMessages: number;
+  failedMessages: number;
+  records: ParsedDmarcRuaRecord[];
+}
+
+function extractXmlTagText(xmlFragment: string, tagName: string): string {
+  const re = new RegExp(`<${tagName}\\b[^>]*>([\\s\\S]*?)<\\/${tagName}>`, 'i');
+  const match = xmlFragment.match(re);
+  if (!match) return '';
+  return match[1]
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .trim();
+}
+
+export function parseDmarcRuaXml(rawXml: string): ParsedDmarcRuaReport {
+  if (!rawXml || typeof rawXml !== 'string') {
+    throw new Error('DMARC XML payload is empty.');
+  }
+  if (rawXml.length > 2_000_000) {
+    throw new Error('DMARC XML payload exceeds 2 MB safety limit.');
+  }
+  if (/<!DOCTYPE\b|<!ENTITY\b/i.test(rawXml)) {
+    throw new Error('XML DOCTYPE and ENTITY declarations are prohibited for security.');
+  }
+
+  const metadataBlock = extractXmlTagText(rawXml, 'report_metadata');
+  const policyBlock = extractXmlTagText(rawXml, 'policy_published');
+  if (!metadataBlock || !policyBlock) {
+    throw new Error('Invalid DMARC RUA XML: missing report_metadata or policy_published block.');
+  }
+
+  const orgName = extractXmlTagText(metadataBlock, 'org_name') || 'Unknown Reporter';
+  const email = extractXmlTagText(metadataBlock, 'email') || 'dmarc-noreply@reporter.example';
+  const reportId = extractXmlTagText(metadataBlock, 'report_id') || `rua-${Date.now()}`;
+  const beginEpoch = Number(extractXmlTagText(metadataBlock, 'begin')) || Math.floor(Date.now() / 1000) - 86400;
+  const endEpoch = Number(extractXmlTagText(metadataBlock, 'end')) || Math.floor(Date.now() / 1000);
+
+  const domain = (extractXmlTagText(policyBlock, 'domain') || 'unknown.local').toLowerCase();
+  const rawP = extractXmlTagText(policyBlock, 'p').toLowerCase();
+  const policyP: 'none' | 'quarantine' | 'reject' =
+    rawP === 'reject' || rawP === 'quarantine' ? rawP : 'none';
+  const adkim = extractXmlTagText(policyBlock, 'adkim') || 'r';
+  const aspf = extractXmlTagText(policyBlock, 'aspf') || 'r';
+  const pct = Math.max(0, Math.min(100, Number(extractXmlTagText(policyBlock, 'pct')) || 100));
+
+  const recordMatches = rawXml.matchAll(/<record\b[^>]*>([\s\S]*?)<\/record>/gi);
+  const records: ParsedDmarcRuaRecord[] = [];
+
+  for (const m of recordMatches) {
+    const recXml = m[1];
+    const rowBlock = extractXmlTagText(recXml, 'row');
+    const policyEval = extractXmlTagText(rowBlock || recXml, 'policy_evaluated');
+    const identifiers = extractXmlTagText(recXml, 'identifiers');
+
+    const sourceIp = extractXmlTagText(rowBlock || recXml, 'source_ip') || '0.0.0.0';
+    const count = Math.max(0, Math.trunc(Number(extractXmlTagText(rowBlock || recXml, 'count')) || 0));
+    const rawDisp = extractXmlTagText(policyEval, 'disposition').toLowerCase();
+    const disposition: ParsedDmarcRuaRecord['disposition'] =
+      rawDisp === 'reject' || rawDisp === 'quarantine' ? rawDisp : 'none';
+    const rawDkim = extractXmlTagText(policyEval, 'dkim').toLowerCase();
+    const dkim: ParsedDmarcRuaRecord['dkim'] =
+      rawDkim === 'pass' ? 'pass' : rawDkim === 'fail' ? 'fail' : 'none';
+    const rawSpf = extractXmlTagText(policyEval, 'spf').toLowerCase();
+    const spf: ParsedDmarcRuaRecord['spf'] =
+      rawSpf === 'pass' ? 'pass' : rawSpf === 'fail' ? 'fail' : 'none';
+    const headerFrom = (extractXmlTagText(identifiers, 'header_from') || domain).toLowerCase();
+    const envelopeFrom = extractXmlTagText(identifiers, 'envelope_from').toLowerCase() || undefined;
+
+    if (records.length < 500) {
+      records.push({
+        sourceIp,
+        count,
+        disposition,
+        dkim,
+        spf,
+        headerFrom,
+        envelopeFrom,
+      });
+    }
+  }
+
+  if (records.length === 0) {
+    throw new Error('Invalid DMARC RUA XML: no <record> entries found.');
+  }
+
+  let totalMessages = 0;
+  let alignedPassedMessages = 0;
+  let failedMessages = 0;
+  for (const rec of records) {
+    totalMessages += rec.count;
+    if (rec.dkim === 'pass' || rec.spf === 'pass') {
+      alignedPassedMessages += rec.count;
+    } else {
+      failedMessages += rec.count;
+    }
+  }
+
+  return {
+    reportId,
+    orgName,
+    email,
+    domain,
+    policyP,
+    adkim,
+    aspf,
+    pct,
+    dateBeginIso: new Date(beginEpoch * 1000).toISOString(),
+    dateEndIso: new Date(endEpoch * 1000).toISOString(),
+    totalMessages,
+    alignedPassedMessages,
+    failedMessages,
+    records,
+  };
+}
+
+
 
 

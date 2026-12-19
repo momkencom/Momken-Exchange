@@ -36,6 +36,7 @@ import type {
   AuditLogView,
   AuthSessionSummary,
   DistributionGroupView,
+  DmarcRuaReportView,
   DomainRecordSummary,
   MailboxAccessLevel,
   MailboxSummary,
@@ -130,6 +131,9 @@ export function AdminCenterWorkspace({
   const [delegateAccessLevel, setDelegateAccessLevel] = useState<MailboxAccessLevel>('FULL_ACCESS');
   const [aliasInput, setAliasInput] = useState('');
   const [mailboxActionError, setMailboxActionError] = useState<string | null>(null);
+  const [mailboxQuotaInput, setMailboxQuotaInput] = useState<string>('');
+  const [mailboxQuotaNotice, setMailboxQuotaNotice] = useState<string | null>(null);
+  const [updatingQuota, setUpdatingQuota] = useState(false);
 
   // Distribution group creation & membership state
   const [groupDisplayName, setGroupDisplayName] = useState('');
@@ -291,6 +295,14 @@ export function AdminCenterWorkspace({
   const [createdRawApiKey, setCreatedRawApiKey] = useState<string | null>(null);
   const [apiKeyError, setApiKeyError] = useState<string | null>(null);
   const [copiedApiKey, setCopiedApiKey] = useState(false);
+
+  // DMARC RUA Aggregate Reports state
+  const [dmarcReports, setDmarcReports] = useState<DmarcRuaReportView[]>([]);
+  const [dmarcLoadingReports, setDmarcLoadingReports] = useState(false);
+  const [dmarcSampleDomain, setDmarcSampleDomain] = useState(domains[0]?.domainName ?? organization.primaryDomain);
+  const [dmarcPasteXml, setDmarcPasteXml] = useState('');
+  const [dmarcUploading, setDmarcUploading] = useState(false);
+  const [dmarcError, setDmarcError] = useState<string | null>(null);
 
   const [passwordTargetEmail, setPasswordTargetEmail] = useState('');
   const [newPasswordInput, setNewPasswordInput] = useState('');
@@ -790,6 +802,83 @@ export function AdminCenterWorkspace({
       setRuleCondition('');
       setRuleAction('');
       await onRefreshWorkspace();
+    }
+  };
+
+  const fetchDmarcReports = useCallback(async () => {
+    setDmarcLoadingReports(true);
+    setDmarcError(null);
+    try {
+      const res = await fetch(`/api/exchange/dmarc-reports?organizationId=${encodeURIComponent(organization.id)}`);
+      if (res.ok) {
+        const data = (await res.json()) as { reports?: DmarcRuaReportView[] };
+        setDmarcReports(data.reports ?? []);
+      }
+    } catch {
+      setDmarcError('Failed to load DMARC RUA aggregate reports');
+    } finally {
+      setDmarcLoadingReports(false);
+    }
+  }, [organization.id]);
+
+  useEffect(() => {
+    if (tab === 'DOMAINS') {
+      void fetchDmarcReports();
+    }
+  }, [tab, fetchDmarcReports]);
+
+  const handleUploadDmarcXml = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!dmarcPasteXml.trim()) return;
+    setDmarcUploading(true);
+    setDmarcError(null);
+    try {
+      const res = await fetch('/api/exchange/dmarc-reports', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          organizationId: organization.id,
+          xmlContent: dmarcPasteXml.trim(),
+          useSamplePreset: false,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setDmarcError(data.error ?? 'Failed to parse DMARC XML report');
+        return;
+      }
+      setDmarcPasteXml('');
+      setDmarcReports(data.reports ?? []);
+    } catch {
+      setDmarcError('DMARC XML upload failed');
+    } finally {
+      setDmarcUploading(false);
+    }
+  };
+
+  const handleLoadSampleDmarc = async () => {
+    setDmarcUploading(true);
+    setDmarcError(null);
+    try {
+      const res = await fetch('/api/exchange/dmarc-reports', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          organizationId: organization.id,
+          useSamplePreset: true,
+          sampleDomain: dmarcSampleDomain,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setDmarcError(data.error ?? 'Failed to load sample DMARC report');
+        return;
+      }
+      setDmarcReports(data.reports ?? []);
+    } catch {
+      setDmarcError('Sample DMARC report creation failed');
+    } finally {
+      setDmarcUploading(false);
     }
   };
 
@@ -2467,6 +2556,65 @@ export function AdminCenterWorkspace({
                       </form>
                     </div>
                   </div>
+
+                  {/* Mailbox Storage Quota Management */}
+                  <div className="p-3 rounded-lg bg-[#fafafa] dark:bg-[#141414] border border-[#e0e0e0] dark:border-[#2e2e2e] flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-2 text-xs">
+                      <Database className="w-4 h-4 text-[#0f6cbd] dark:text-[#479ef5]" />
+                      <div>
+                        <p className="font-semibold text-[#242424] dark:text-white">
+                          {t.mailboxQuotaLabel} · <span className="font-mono">{managedMailbox.usedMb} MB / {managedMailbox.quotaMb} MB</span>
+                        </p>
+                        {mailboxQuotaNotice && <p className="text-[11px] text-emerald-700 dark:text-emerald-300 mt-0.5">{mailboxQuotaNotice}</p>}
+                      </div>
+                    </div>
+                    <form
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        const mb = parseInt(mailboxQuotaInput || String(managedMailbox.quotaMb), 10);
+                        if (isNaN(mb) || mb < 64) return;
+                        setUpdatingQuota(true);
+                        setMailboxQuotaNotice(null);
+                        try {
+                          const res = await fetch('/api/exchange/admin', {
+                            method: 'PATCH',
+                            headers: { 'content-type': 'application/json' },
+                            body: JSON.stringify({
+                              organizationId: organization.id,
+                              kind: 'MAILBOX_UPDATE_QUOTA',
+                              targetId: managedMailbox.id,
+                              quotaMb: mb,
+                            }),
+                          });
+                          if (res.ok) {
+                            setMailboxQuotaNotice(t.mailboxQuotaUpdatedNotice);
+                            setMailboxQuotaInput('');
+                            await onRefreshWorkspace();
+                          }
+                        } finally {
+                          setUpdatingQuota(false);
+                        }
+                      }}
+                      className="flex items-center gap-2"
+                    >
+                      <input
+                        type="number"
+                        min={64}
+                        max={1024000}
+                        value={mailboxQuotaInput !== '' ? mailboxQuotaInput : String(managedMailbox.quotaMb)}
+                        onChange={(e) => setMailboxQuotaInput(e.target.value)}
+                        aria-label={t.mailboxQuotaLabel}
+                        className="w-24 min-h-[36px] px-2.5 py-1 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-white dark:bg-[#1f1f1f] text-xs font-mono"
+                      />
+                      <button
+                        type="submit"
+                        disabled={updatingQuota}
+                        className="min-h-[36px] px-3 py-1 rounded-md bg-[#0f6cbd] hover:bg-[#115ea3] text-white text-xs font-semibold disabled:opacity-60"
+                      >
+                        {t.mailboxQuotaSaveBtn}
+                      </button>
+                    </form>
+                  </div>
                 </div>
               )}
             </div>
@@ -3050,6 +3198,126 @@ export function AdminCenterWorkspace({
                   </div>
                 );
               })}
+            </div>
+          </div>
+
+          {/* DMARC RUA Aggregate Reports Dashboard */}
+          <div className="border border-[#e0e0e0] dark:border-[#2e2e2e] rounded-xl lg:rounded-lg bg-white dark:bg-[#1f1f1f] p-4 md:p-5 flex flex-col gap-4 shadow-2xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-[#242424] dark:text-white flex items-center gap-2">
+                <Scale className="w-4 h-4 text-[#0f6cbd] dark:text-[#479ef5]" />
+                <span>{t.dmarcReportsTitle}</span>
+              </h3>
+              <div className="flex items-center gap-2">
+                <select
+                  aria-label={t.domainLabel}
+                  value={dmarcSampleDomain}
+                  onChange={(e) => setDmarcSampleDomain(e.target.value)}
+                  className="min-h-[36px] px-2.5 py-1 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-white dark:bg-[#242424] text-xs font-mono"
+                >
+                  {domains.map((d) => (
+                    <option key={d.id} value={d.domainName}>
+                      {d.domainName}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  disabled={dmarcUploading}
+                  onClick={() => void handleLoadSampleDmarc()}
+                  className="min-h-[36px] px-3 py-1.5 rounded-md border border-[#0f6cbd]/40 bg-[#ebf3fc] dark:bg-[#132b45] hover:bg-[#d0e8fc] text-[#0f6cbd] dark:text-[#62abf5] text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-60"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${dmarcUploading ? 'animate-spin' : ''}`} />
+                  <span>{t.dmarcLoadSampleBtn}</span>
+                </button>
+              </div>
+            </div>
+
+            {dmarcError && <p className="text-xs text-[#c50f1f] dark:text-rose-300">{dmarcError}</p>}
+
+            <form onSubmit={handleUploadDmarcXml} className="flex flex-col gap-2 p-3 rounded-lg bg-[#fafafa] dark:bg-[#141414] border border-[#e0e0e0] dark:border-[#2e2e2e]">
+              <p className="text-xs font-semibold text-[#424242] dark:text-[#d6d6d6]">
+                {t.dmarcPasteXmlLabel}
+              </p>
+              <textarea
+                rows={3}
+                dir="ltr"
+                value={dmarcPasteXml}
+                onChange={(e) => setDmarcPasteXml(e.target.value)}
+                placeholder="<?xml version='1.0'?><feedback>...</feedback>"
+                className="w-full px-3 py-2 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-white dark:bg-[#1f1f1f] text-xs font-mono"
+              />
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={dmarcUploading || !dmarcPasteXml.trim()}
+                  className="min-h-[36px] px-4 py-1.5 rounded-md bg-[#0f6cbd] hover:bg-[#115ea3] dark:bg-[#479ef5] dark:text-[#0b141f] text-white text-xs font-semibold disabled:opacity-60"
+                >
+                  {t.dmarcUploadXmlBtn}
+                </button>
+              </div>
+            </form>
+
+            <div className="divide-y divide-[#ededed] dark:divide-[#292929]">
+              {dmarcReports.length === 0 ? (
+                <p className="py-6 text-xs text-center text-[#616161] dark:text-[#adadad]">
+                  No DMARC RUA aggregate feedback reports parsed yet. Click load sample or upload an XML report.
+                </p>
+              ) : (
+                dmarcReports.map((rep) => (
+                  <div key={rep.id} className="py-3 flex flex-col gap-2.5 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="font-semibold text-[#242424] dark:text-white">
+                          {rep.orgName} · <span className="font-mono text-[#0f6cbd] dark:text-[#479ef5]">{rep.domain}</span>
+                        </p>
+                        <p className="text-[11px] text-[#616161] dark:text-[#adadad]">
+                          ID: <span className="font-mono">{rep.reportId}</span> · {rep.totalEvaluatedMessages} messages evaluated
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="px-2 py-0.5 rounded text-[11px] font-mono font-semibold bg-emerald-100 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300">
+                          {t.dmarcAlignmentRateLabel}: {Math.round(rep.alignmentRate * 100)}%
+                        </span>
+                        <span className="px-2 py-0.5 rounded text-[11px] font-mono font-semibold bg-[#ebf3fc] dark:bg-[#132b45] text-[#0f6cbd] dark:text-[#62abf5]">
+                          {t.dmarcPassedLabel}: {rep.passedCount} / {rep.failedCount} failed
+                        </span>
+                      </div>
+                    </div>
+
+                    {rep.sourceIpSummaries.length > 0 && (
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-start text-[11px] font-mono">
+                          <thead>
+                            <tr className="border-b border-[#e0e0e0] dark:border-[#2e2e2e] text-[#616161] dark:text-[#adadad]">
+                              <th className="py-1 px-2 text-start">Source IP</th>
+                              <th className="py-1 px-2 text-end">Count</th>
+                              <th className="py-1 px-2 text-center">Disposition</th>
+                              <th className="py-1 px-2 text-center">DKIM</th>
+                              <th className="py-1 px-2 text-center">SPF</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[#ededed] dark:divide-[#292929]">
+                            {rep.sourceIpSummaries.map((s) => (
+                              <tr key={`${rep.id}-${s.sourceIp}`}>
+                                <td className="py-1 px-2">{s.sourceIp}</td>
+                                <td className="py-1 px-2 text-end tabular-nums">{s.count}</td>
+                                <td className="py-1 px-2 text-center">{s.disposition}</td>
+                                <td className={`py-1 px-2 text-center font-bold ${s.dkim === 'pass' ? 'text-emerald-600' : 'text-rose-600'}`}>
+                                  {s.dkim}
+                                </td>
+                                <td className={`py-1 px-2 text-center font-bold ${s.spf === 'pass' ? 'text-emerald-600' : 'text-rose-600'}`}>
+                                  {s.spf}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
             </div>
           </div>
         </div>
