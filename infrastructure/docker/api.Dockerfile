@@ -28,4 +28,4 @@ EXPOSE 4000
 HEALTHCHECK --interval=20s --timeout=5s --start-period=20s --retries=3 \
   CMD node -e "const s=require('node:net').connect(4000,'127.0.0.1',()=>{s.end();process.exit(0)});s.on('error',()=>process.exit(1))"
 
-CMD ["node", "apps/api/dist/apps/api/src/main.js"]
+CMD ["node", "--import", "tsx", "apps/api/dist/apps/api/src/main.js"]
