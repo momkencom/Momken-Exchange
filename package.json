@@ -18,6 +18,7 @@
     "packages/*"
   ],
   "dependencies": {
-    "@node-rs/argon2": "^2.2.2"
+    "@node-rs/argon2": "^2.2.2",
+    "tsx": "^4.19.3"
   }
 }
