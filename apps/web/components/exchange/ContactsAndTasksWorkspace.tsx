@@ -1,18 +1,20 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Building2,
   Check,
   CheckCircle2,
   Circle,
   Copy,
+  Download,
   Mail,
   Phone,
   Plus,
   Search,
   StickyNote,
   Trash2,
+  Upload,
   UserCheck,
   Users,
   X,
@@ -23,6 +25,11 @@ import type {
   NoteView,
   TaskView,
 } from '@/packages/types/src/index';
+import {
+  generateVCard,
+  generateVCardBundle,
+  parseVCards,
+} from '@/packages/mail-core/src/client';
 import { UI_COPY, type Locale } from '@/lib/i18n';
 
 interface ContactsWorkspaceProps {
@@ -82,6 +89,53 @@ export function ContactsWorkspace({
   const [jobTitle, setJobTitle] = useState('');
   const [contactError, setContactError] = useState<string | null>(null);
   const [copiedEmail, setCopiedEmail] = useState<string | null>(null);
+  const [vcfNotice, setVcfNotice] = useState<string | null>(null);
+  const vcfInputRef = useRef<HTMLInputElement>(null);
+
+  const downloadVcf = (content: string, filename: string) => {
+    const blob = new Blob([content], { type: 'text/vcard;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImportVcf = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (file.size > 1_048_576) {
+      setVcfNotice('vCard file exceeds 1 MB limit.');
+      return;
+    }
+    const text = await file.text();
+    const cards = parseVCards(text, 50);
+    if (cards.length === 0) {
+      setVcfNotice(t.importVcfEmptyNotice);
+      return;
+    }
+    let imported = 0;
+    for (const card of cards) {
+      try {
+        await onCreateContact({
+          organizationId,
+          displayName: card.displayName,
+          email: card.email,
+          phone: card.phone,
+          company: card.company,
+          jobTitle: card.jobTitle,
+        });
+        imported += 1;
+      } catch {
+        // Skip duplicate email conflicts cleanly
+      }
+    }
+    setVcfNotice(`${t.importVcfSuccessPrefix} ${imported}`);
+  };
 
   const handleCopyEmail = async (addr: string) => {
     try {
@@ -154,15 +208,58 @@ export function ContactsWorkspace({
               {t.peopleSubtitle}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => setShowAddForm((prev) => !prev)}
-            className="min-h-[36px] px-3 py-1.5 rounded-md bg-[#0f6cbd] hover:bg-[#115ea3] dark:bg-[#479ef5] dark:text-[#0b141f] text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>{t.newContactBtn}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <input
+              ref={vcfInputRef}
+              type="file"
+              accept=".vcf,text/vcard"
+              onChange={(e) => void handleImportVcf(e)}
+              className="hidden"
+            />
+            <button
+              type="button"
+              onClick={() => vcfInputRef.current?.click()}
+              className="min-h-[36px] px-2.5 py-1.5 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] hover:bg-[#f0f0f0] dark:hover:bg-[#292929] text-xs font-medium text-[#242424] dark:text-[#e0e0e0] inline-flex items-center gap-1.5"
+            >
+              <Upload className="w-3.5 h-3.5 text-[#0f6cbd] dark:text-[#479ef5]" />
+              <span>{t.importVcfBtn}</span>
+            </button>
+            <button
+              type="button"
+              disabled={contacts.length === 0}
+              onClick={() =>
+                downloadVcf(generateVCardBundle(contacts), `contacts-${organizationId}.vcf`)
+              }
+              className="min-h-[36px] px-2.5 py-1.5 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] hover:bg-[#f0f0f0] dark:hover:bg-[#292929] text-xs font-medium text-[#242424] dark:text-[#e0e0e0] inline-flex items-center gap-1.5 disabled:opacity-50"
+            >
+              <Download className="w-3.5 h-3.5 text-[#0f6cbd] dark:text-[#479ef5]" />
+              <span>{t.exportVcfAllBtn}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowAddForm((prev) => !prev)}
+              className="min-h-[36px] px-3 py-1.5 rounded-md bg-[#0f6cbd] hover:bg-[#115ea3] dark:bg-[#479ef5] dark:text-[#0b141f] text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>{t.newContactBtn}</span>
+            </button>
+          </div>
         </div>
+        {vcfNotice && (
+          <div
+            role="status"
+            className="mb-2 px-3 py-1.5 rounded-md border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-xs text-emerald-800 dark:text-emerald-200 flex items-center justify-between gap-2"
+          >
+            <span>{vcfNotice}</span>
+            <button
+              type="button"
+              onClick={() => setVcfNotice(null)}
+              className="font-semibold underline"
+            >
+              OK
+            </button>
+          </div>
+        )}
 
         <div className="flex flex-col sm:flex-row sm:items-end gap-3 pb-2 lg:pb-0">
           <div className="relative lg:mb-2">
@@ -485,7 +582,7 @@ export function ContactsWorkspace({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
                       onClick={() => onComposeTo(activeContact.email)}
@@ -495,6 +592,20 @@ export function ContactsWorkspace({
                       <span>
                         {t.sendMailToPrefix} {activeContact.displayName.split(' ')[0]}
                       </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        downloadVcf(
+                          generateVCard(activeContact),
+                          `${activeContact.displayName.replace(/[^a-z0-9-_]+/gi, '_') || activeContact.id}.vcf`
+                        )
+                      }
+                      className="py-2 px-3 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] hover:bg-[#f0f0f0] dark:hover:bg-[#292929] text-xs font-medium text-[#242424] dark:text-[#e0e0e0] inline-flex items-center gap-1"
+                    >
+                      <Download className="w-3.5 h-3.5 text-[#0f6cbd] dark:text-[#479ef5]" />
+                      <span>{t.exportVcfSingleBtn}</span>
                     </button>
 
                     {!activeContact.isDirectoryUser && (

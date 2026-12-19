@@ -9,6 +9,7 @@ export type ExchangeEventType =
   | 'CALENDAR_UPDATED'
   | 'TASK_UPDATED'
   | 'CONTACT_UPDATED'
+  | 'DOMAIN_UPDATED'
   | 'WORKSPACE_REFRESH';
 
 export interface ExchangeEventPayload {

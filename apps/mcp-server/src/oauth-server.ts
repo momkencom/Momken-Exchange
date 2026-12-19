@@ -827,3 +827,69 @@ export function revokeMcpToken(tokenStr: string): { revoked: boolean } {
 export function hasRequiredScope(token: VerifiedMcpToken, requiredScope: string): boolean {
   return token.scopes.includes('*') || token.scopes.includes(requiredScope);
 }
+
+export interface OAuthRuntimeSnapshot {
+  codes: AuthorizationCodeRecord[];
+  refreshTokens: RefreshTokenRecord[];
+  revokedJtis: Array<{ jti: string; expiresAt: number }>;
+}
+
+export function exportOAuthRuntimeState(): OAuthRuntimeSnapshot {
+  const store = getOAuthStateStore();
+  pruneExpiredEntries(store);
+  return {
+    codes: Array.from(store.codes.values()),
+    refreshTokens: Array.from(store.refreshTokens.values()),
+    revokedJtis: Array.from(store.revokedJtis.entries()).map(([jti, expiresAt]) => ({
+      jti,
+      expiresAt,
+    })),
+  };
+}
+
+export function hydrateOAuthRuntimeState(snapshot: Partial<OAuthRuntimeSnapshot> | null | undefined): void {
+  if (!snapshot || typeof snapshot !== 'object') return;
+  const store = getOAuthStateStore();
+  const now = Math.floor(Date.now() / 1000);
+
+  if (Array.isArray(snapshot.codes)) {
+    for (const c of snapshot.codes) {
+      if (c && typeof c.code === 'string' && typeof c.expiresAt === 'number' && c.expiresAt > now) {
+        if (!store.codes.has(c.code)) {
+          store.codes.set(c.code, c);
+        }
+      }
+    }
+  }
+
+  if (Array.isArray(snapshot.refreshTokens)) {
+    for (const rt of snapshot.refreshTokens) {
+      if (
+        rt &&
+        typeof rt.tokenHash === 'string' &&
+        typeof rt.expiresAt === 'number' &&
+        rt.expiresAt > now
+      ) {
+        if (!store.refreshTokens.has(rt.tokenHash)) {
+          store.refreshTokens.set(rt.tokenHash, rt);
+        }
+      }
+    }
+  }
+
+  if (Array.isArray(snapshot.revokedJtis)) {
+    for (const entry of snapshot.revokedJtis) {
+      if (
+        entry &&
+        typeof entry.jti === 'string' &&
+        typeof entry.expiresAt === 'number' &&
+        entry.expiresAt > now
+      ) {
+        store.revokedJtis.set(entry.jti, entry.expiresAt);
+      }
+    }
+  }
+
+  pruneExpiredEntries(store);
+}
+

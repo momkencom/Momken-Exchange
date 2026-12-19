@@ -26,11 +26,14 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import type {
+  AuthSessionSummary,
   CalendarEventView,
   EmailImportance,
   EmailMessageView,
+  MailSnoozeRecord,
   NoteView,
   RecurrenceFrequency,
+  SavedSearchFilterView,
   SystemFolderType,
   TaskView,
 } from '@/packages/types/src/index';
@@ -46,6 +49,11 @@ import { ComposeModal } from './ComposeModal';
 import { MailboxSettingsModal } from './MailboxSettingsModal';
 import { CalendarWorkspace } from './CalendarWorkspace';
 import { ContactsWorkspace, TasksWorkspace } from './ContactsAndTasksWorkspace';
+import {
+  AuthSessionControl,
+  SignInGateModal,
+  type TenantAuthUserItem,
+} from './AuthSessionControl';
 
 type UserWorkspaceSection = 'MAIL' | 'CALENDAR' | 'CONTACTS' | 'TASKS';
 
@@ -84,6 +92,17 @@ export function UserMailShell({
   const [commandOpen, setCommandOpen] = useState(false);
   const [commandQuery, setCommandQuery] = useState('');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [activeSession, setActiveSession] = useState<AuthSessionSummary | null>(null);
+  const [tenantUsers, setTenantUsers] = useState<TenantAuthUserItem[]>([]);
+  const [signInModalOpen, setSignInModalOpen] = useState(false);
+  const [snoozedMessages, setSnoozedMessages] = useState<MailSnoozeRecord[]>([]);
+  const [savedFilters, setSavedFilters] = useState<SavedSearchFilterView[]>([]);
+  const [undoSendSeconds, setUndoSendSeconds] = useState<number | null>(null);
+  const pendingSendRef = useRef<{
+    timer: number;
+    interval: number;
+    payload: Parameters<typeof dispatchSendEmail>[0];
+  } | null>(null);
   const [composeState, setComposeState] = useState<{
     open: boolean;
     mode: 'new' | 'reply' | 'replyAll' | 'forward' | 'draft';
@@ -186,6 +205,46 @@ export function UserMailShell({
 
   useEffect(() => {
     if (!activeOrgId) return;
+    let cancelled = false;
+    async function loadAuthAndWorkflow() {
+      try {
+        const [authRes, wfRes] = await Promise.all([
+          fetch(`/api/exchange/auth?organizationId=${encodeURIComponent(activeOrgId)}`, {
+            cache: 'no-store',
+          }),
+          fetch(`/api/exchange/mail-workflow?organizationId=${encodeURIComponent(activeOrgId)}`, {
+            cache: 'no-store',
+          }),
+        ]);
+        if (cancelled) return;
+        if (authRes.ok) {
+          const authData = (await authRes.json()) as {
+            session: AuthSessionSummary;
+            users: TenantAuthUserItem[];
+          };
+          setActiveSession(authData.session);
+          setTenantUsers(authData.users ?? []);
+        }
+        if (wfRes.ok) {
+          const wfData = (await wfRes.json()) as {
+            snoozedMessages?: MailSnoozeRecord[];
+            savedFilters?: SavedSearchFilterView[];
+          };
+          setSnoozedMessages(wfData.snoozedMessages ?? []);
+          setSavedFilters(wfData.savedFilters ?? []);
+        }
+      } catch {
+        // Ignore transient startup network errors
+      }
+    }
+    void loadAuthAndWorkflow();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeOrgId]);
+
+  useEffect(() => {
+    if (!activeOrgId) return;
 
     let eventSource: EventSource | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -284,46 +343,136 @@ export function UserMailShell({
     await refreshWorkspace(newOrgId);
   };
 
-  const handleSendEmail = async (payload: {
-    organizationId: string;
-    fromMailboxId: string;
-    actionMode: 'SEND' | 'DRAFT' | 'SCHEDULED';
-    draftMessageId?: string;
-    to: string[];
-    cc: string[];
-    bcc: string[];
-    subject: string;
-    bodyText: string;
-    bodyHtml?: string;
-    importance: EmailImportance;
-    inReplyTo?: string;
-    scheduledAt?: string;
-    readReceiptRequested: boolean;
-    appendSignature: boolean;
-    attachments: Array<{
-      filename: string;
-      contentType: string;
-      sizeBytes: number;
-      contentBase64?: string;
-    }>;
-  }) => {
-    const res = await fetch('/api/exchange/emails', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      throw new Error(data.error ?? 'Failed to send email');
+  const dispatchSendEmail = useCallback(
+    async (payload: {
+      organizationId: string;
+      fromMailboxId: string;
+      actionMode: 'SEND' | 'DRAFT' | 'SCHEDULED';
+      draftMessageId?: string;
+      to: string[];
+      cc: string[];
+      bcc: string[];
+      subject: string;
+      bodyText: string;
+      bodyHtml?: string;
+      importance: EmailImportance;
+      inReplyTo?: string;
+      scheduledAt?: string;
+      readReceiptRequested: boolean;
+      appendSignature: boolean;
+      attachments: Array<{
+        filename: string;
+        contentType: string;
+        sizeBytes: number;
+        contentBase64?: string;
+      }>;
+    }) => {
+      const res = await fetch('/api/exchange/emails', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error ?? 'Failed to send email');
+      }
+      await refreshWorkspace();
+      notify(
+        payload.actionMode === 'DRAFT'
+          ? t.toastDraftSaved
+          : payload.actionMode === 'SCHEDULED'
+            ? t.toastScheduled
+            : t.toastMailSent
+      );
+    },
+    [notify, refreshWorkspace, t.toastDraftSaved, t.toastMailSent, t.toastScheduled]
+  );
+
+  const handleUndoSend = useCallback(() => {
+    const pending = pendingSendRef.current;
+    if (!pending) return;
+    window.clearTimeout(pending.timer);
+    window.clearInterval(pending.interval);
+    pendingSendRef.current = null;
+    setUndoSendSeconds(null);
+    const p = pending.payload;
+    const restoredDraft: EmailMessageView = {
+      id: p.draftMessageId ?? `restored-${Date.now()}`,
+      organizationId: p.organizationId,
+      mailboxId: p.fromMailboxId,
+      folder: 'DRAFTS',
+      threadId: `draft-${Date.now()}`,
+      internetMessageId: `<draft-${Date.now()}@vanguard-exchange.local>`,
+      inReplyTo: p.inReplyTo,
+      direction: 'OUTBOUND',
+      fromAddress: dataset.mailboxes.find((m) => m.id === p.fromMailboxId)?.primaryAddress ?? '',
+      fromName: dataset.mailboxes.find((m) => m.id === p.fromMailboxId)?.displayName ?? '',
+      to: p.to.map((address) => ({ address, name: address })),
+      cc: p.cc.map((address) => ({ address, name: address })),
+      bcc: p.bcc.map((address) => ({ address, name: address })),
+      subject: p.subject,
+      snippet: p.bodyText.slice(0, 120),
+      bodyText: p.bodyText,
+      bodyHtml: p.bodyHtml ?? '',
+      importance: p.importance,
+      isRead: true,
+      isFlagged: false,
+      categories: [],
+      readReceiptRequested: p.readReceiptRequested,
+      hasAttachments: false,
+      attachments: [],
+      spfResult: 'none',
+      dkimResult: 'none',
+      dmarcResult: 'none',
+      spamScore: 0,
+      receivedAt: new Date().toISOString(),
+    };
+    setComposeState({ open: true, mode: 'draft', sourceMessage: restoredDraft });
+    notify(t.undoSendCancelledNotice);
+  }, [dataset.mailboxes, notify, t.undoSendCancelledNotice]);
+
+  useEffect(() => {
+    return () => {
+      if (pendingSendRef.current) {
+        window.clearTimeout(pendingSendRef.current.timer);
+        window.clearInterval(pendingSendRef.current.interval);
+        pendingSendRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleSendEmail = async (payload: Parameters<typeof dispatchSendEmail>[0]) => {
+    if (payload.actionMode !== 'SEND') {
+      await dispatchSendEmail(payload);
+      return;
     }
-    await refreshWorkspace();
-    notify(
-      payload.actionMode === 'DRAFT'
-        ? t.toastDraftSaved
-        : payload.actionMode === 'SCHEDULED'
-          ? t.toastScheduled
-          : t.toastMailSent
-    );
+
+    // Flush any previously queued send before queuing a new one
+    if (pendingSendRef.current) {
+      const prev = pendingSendRef.current;
+      window.clearTimeout(prev.timer);
+      window.clearInterval(prev.interval);
+      pendingSendRef.current = null;
+      await dispatchSendEmail(prev.payload);
+    }
+
+    setUndoSendSeconds(5);
+    const interval = window.setInterval(() => {
+      setUndoSendSeconds((secs) => (secs && secs > 1 ? secs - 1 : secs));
+    }, 1000);
+    const timer = window.setTimeout(() => {
+      window.clearInterval(interval);
+      const current = pendingSendRef.current;
+      pendingSendRef.current = null;
+      setUndoSendSeconds(null);
+      if (current) {
+        void dispatchSendEmail(current.payload).catch((err) => {
+          notify(err instanceof Error ? err.message : 'Failed to send email');
+        });
+      }
+    }, 5000);
+
+    pendingSendRef.current = { timer, interval, payload };
   };
 
   const primaryMailbox = dataset.mailboxes[0];
@@ -399,7 +548,7 @@ export function UserMailShell({
   };
 
   const handleEmptyFolder = async (folder: 'JUNK' | 'DELETED') => {
-    await fetch('/api/exchange/emails', {
+    const res = await fetch('/api/exchange/emails', {
       method: 'PATCH',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
@@ -409,6 +558,11 @@ export function UserMailShell({
         mailboxId: selectedMailboxFilter,
       }),
     });
+    if (!res.ok) {
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      notify(data.error ?? 'Operation blocked');
+      return;
+    }
     await refreshWorkspace();
     notify(t.toastFolderEmptied);
   };
@@ -426,7 +580,7 @@ export function UserMailShell({
       | 'DELETE_PERMANENT',
     extra?: { targetFolder?: SystemFolderType; customFolderName?: string; category?: string }
   ) => {
-    await fetch('/api/exchange/emails', {
+    const res = await fetch('/api/exchange/emails', {
       method: 'PATCH',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
@@ -438,7 +592,104 @@ export function UserMailShell({
         category: extra?.category,
       }),
     });
+    if (!res.ok) {
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      notify(data.error ?? 'Operation blocked');
+      return;
+    }
     await refreshWorkspace();
+  };
+
+  const handleSnoozeMessage = async (messageId: string, snoozedUntilIso: string) => {
+    const res = await fetch('/api/exchange/mail-workflow', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        action: 'SNOOZE_MESSAGE',
+        organizationId: activeOrgId,
+        messageId,
+        snoozedUntilIso,
+      }),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      error?: string;
+      snoozedMessages?: MailSnoozeRecord[];
+    };
+    if (!res.ok) {
+      notify(data.error ?? 'Failed to snooze message');
+      return;
+    }
+    setSnoozedMessages(data.snoozedMessages ?? []);
+    await refreshWorkspace();
+    notify(`${t.snoozedNoticePrefix} ${snoozedUntilIso.slice(0, 16).replace('T', ' ')} UTC`);
+  };
+
+  const handleWakeMessage = async (messageId: string) => {
+    const res = await fetch('/api/exchange/mail-workflow', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        action: 'WAKE_SNOOZED',
+        organizationId: activeOrgId,
+        messageId,
+      }),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      error?: string;
+      snoozedMessages?: MailSnoozeRecord[];
+    };
+    if (!res.ok) {
+      notify(data.error ?? 'Failed to wake snoozed message');
+      return;
+    }
+    setSnoozedMessages(data.snoozedMessages ?? []);
+    await refreshWorkspace();
+    notify(t.wakeMessageBtn);
+  };
+
+  const handleSaveSearchFilter = async (payload: {
+    name: string;
+    query: string;
+    folder?: SystemFolderType;
+    unreadOnly?: boolean;
+    hasAttachments?: boolean;
+  }) => {
+    const res = await fetch('/api/exchange/mail-workflow', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        action: 'SAVE_SEARCH_FILTER',
+        organizationId: activeOrgId,
+        ...payload,
+      }),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      error?: string;
+      savedFilters?: SavedSearchFilterView[];
+    };
+    if (!res.ok) {
+      notify(data.error ?? 'Failed to save filter');
+      return;
+    }
+    setSavedFilters(data.savedFilters ?? []);
+  };
+
+  const handleDeleteSavedFilter = async (filterId: string) => {
+    const res = await fetch('/api/exchange/mail-workflow', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        action: 'DELETE_SEARCH_FILTER',
+        organizationId: activeOrgId,
+        filterId,
+      }),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      savedFilters?: SavedSearchFilterView[];
+    };
+    if (res.ok) {
+      setSavedFilters(data.savedFilters ?? []);
+    }
   };
 
   const handleCreateCustomFolder = async (name: string) => {
@@ -901,6 +1152,20 @@ export function UserMailShell({
         </div>
 
         <div className="flex items-center gap-2">
+          <AuthSessionControl
+            locale={locale}
+            organizationId={activeOrgId}
+            session={activeSession}
+            users={tenantUsers}
+            onSessionUpdated={(nextSession, nextUsers) => {
+              setActiveSession(nextSession);
+              if (nextUsers) setTenantUsers(nextUsers);
+              void refreshWorkspace(activeOrgId);
+            }}
+            onOpenSignIn={() => setSignInModalOpen(true)}
+            variant="bar-light"
+          />
+
           <Link
             href="/admin"
             className="px-2.5 py-1 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-white dark:bg-[#242424] text-xs font-medium text-[#242424] dark:text-[#e0e0e0] hover:bg-[#f0f0f0] dark:hover:bg-[#2e2e2e] inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
@@ -973,6 +1238,12 @@ export function UserMailShell({
                 onQuickReply={handleQuickReply}
                 onDispatchScheduled={handleDispatchScheduled}
                 onEmptyFolder={handleEmptyFolder}
+                snoozedMessages={snoozedMessages}
+                savedFilters={savedFilters}
+                onSnoozeMessage={handleSnoozeMessage}
+                onWakeMessage={handleWakeMessage}
+                onSaveSearchFilter={handleSaveSearchFilter}
+                onDeleteSavedFilter={handleDeleteSavedFilter}
                 onMutateMessages={handleMutateMessages}
               />
             )}
@@ -1024,6 +1295,31 @@ export function UserMailShell({
         </AnimatePresence>
       </main>
 
+      {/* Undo Send Countdown Banner */}
+      <AnimatePresence>
+        {undoSendSeconds !== null && (
+          <motion.div
+            role="status"
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: 8 }}
+            className="print-hidden fixed bottom-20 md:bottom-5 start-4 z-50 px-4 py-2.5 rounded-lg border border-[#0f6cbd]/40 bg-[#1f1f1f] text-white shadow-xl flex items-center gap-3 text-xs font-medium"
+          >
+            <span>
+              {t.undoSendBannerPrefix}{' '}
+              <span className="font-mono font-bold tabular-nums">{undoSendSeconds}s</span>
+            </span>
+            <button
+              type="button"
+              onClick={handleUndoSend}
+              className="px-2.5 py-1 rounded bg-[#479ef5] hover:bg-[#62abf5] text-[#0b141f] font-semibold"
+            >
+              {t.undoSendBtn}
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* Non-intrusive Toast Feedback */}
       <AnimatePresence>
         {toastMessage && (
@@ -1032,7 +1328,7 @@ export function UserMailShell({
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 8 }}
-            className="fixed bottom-20 md:bottom-5 end-4 z-50 px-3.5 py-2.5 rounded-lg border border-[#0f6cbd]/30 bg-white dark:bg-[#1f1f1f] text-[#242424] dark:text-white shadow-lg flex items-center gap-2 text-xs font-medium"
+            className="print-hidden fixed bottom-20 md:bottom-5 end-4 z-50 px-3.5 py-2.5 rounded-lg border border-[#0f6cbd]/30 bg-white dark:bg-[#1f1f1f] text-[#242424] dark:text-white shadow-lg flex items-center gap-2 text-xs font-medium"
           >
             <CheckCircle2 className="w-4 h-4 text-[#107c10] dark:text-emerald-400 shrink-0" />
             <span>{toastMessage}</span>
@@ -1208,6 +1504,7 @@ export function UserMailShell({
           locale={locale}
           organizationId={activeOrgId}
           mailboxes={dataset.mailboxes}
+          activeSession={activeSession}
           contacts={dataset.contacts}
           distributionGroups={dataset.distributionGroups}
           mailboxPreferences={dataset.mailboxPreferences}
@@ -1231,6 +1528,23 @@ export function UserMailShell({
           onRefreshWorkspace={() => refreshWorkspace(activeOrgId)}
         />
       )}
+
+      <SignInGateModal
+        locale={locale}
+        organizationId={activeOrgId}
+        open={
+          signInModalOpen ||
+          Boolean(activeSession?.enforceLoginGate && !activeSession.authenticated)
+        }
+        requiredByGate={Boolean(activeSession?.enforceLoginGate && !activeSession.authenticated)}
+        defaultEmail={tenantUsers[0]?.email ?? primaryMailbox?.primaryAddress ?? ''}
+        onClose={() => setSignInModalOpen(false)}
+        onSignedIn={(nextSession, nextUsers) => {
+          setActiveSession(nextSession);
+          if (nextUsers) setTenantUsers(nextUsers);
+          void refreshWorkspace(activeOrgId);
+        }}
+      />
     </div>
   );
 }

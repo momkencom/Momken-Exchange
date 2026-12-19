@@ -15,10 +15,19 @@ import {
   provisionMailboxDb,
 } from '@/lib/exchange-mutations';
 import { authenticateAnyRequest } from '@/lib/mcp-adapter';
+import { authorizeRouteAccess, verifyCookieCsrfOrigin } from '@/lib/auth-session';
 
 export const dynamic = 'force-dynamic';
 
-async function verifyAdminRequestAuth(req: NextRequest): Promise<
+async function verifyAdminRequestAuth(
+  req: NextRequest,
+  organizationId?: string,
+  allowedRoles: Array<'ORG_ADMIN' | 'SECURITY_AUDITOR' | 'HELPDESK' | 'USER'> = [
+    'ORG_ADMIN',
+    'SECURITY_AUDITOR',
+    'HELPDESK',
+  ]
+): Promise<
   | { ok: true; orgOverride?: string; actor?: string }
   | { ok: false; response: NextResponse }
 > {
@@ -29,32 +38,61 @@ async function verifyAdminRequestAuth(req: NextRequest): Promise<
     req.headers.has('x-vanguard-token') ||
     req.nextUrl.searchParams.has('api_key');
 
-  if (!hasExplicitCred) {
+  if (hasExplicitCred) {
+    const auth = await authenticateAnyRequest(req);
+    if (!auth.ok) {
+      return {
+        ok: false,
+        response: NextResponse.json(
+          { error: 'unauthorized', error_description: auth.error },
+          { status: 401 }
+        ),
+      };
+    }
+    return { ok: true, orgOverride: auth.token.org, actor: auth.token.sub };
+  }
+
+  const csrf = verifyCookieCsrfOrigin({
+    method: req.method,
+    origin: req.headers.get('origin'),
+    host: req.headers.get('host'),
+    forwardedHost: req.headers.get('x-forwarded-host'),
+    requestedWith: req.headers.get('x-requested-with'),
+  });
+  if (!csrf.ok) {
+    return { ok: false, response: NextResponse.json({ error: csrf.error }, { status: 403 }) };
+  }
+
+  const targetOrg = organizationId || (await getDefaultOrganizationId()) || '';
+  if (!targetOrg) {
     return { ok: true };
   }
 
-  const auth = await authenticateAnyRequest(req);
-  if (!auth.ok) {
+  const rbac = await authorizeRouteAccess({
+    req,
+    organizationId: targetOrg,
+    allowedRoles,
+    enforceCsrf: false,
+  });
+  if (!rbac.ok) {
     return {
       ok: false,
-      response: NextResponse.json(
-        { error: 'unauthorized', error_description: auth.error },
-        { status: 401 }
-      ),
+      response: NextResponse.json({ error: rbac.error }, { status: rbac.status }),
     };
   }
-
-  return { ok: true, orgOverride: auth.token.org, actor: auth.token.sub };
+  return {
+    ok: true,
+    orgOverride: rbac.session.organizationId,
+    actor: rbac.session.email ?? undefined,
+  };
 }
 
 export async function GET(req: NextRequest) {
-  const auth = await verifyAdminRequestAuth(req);
+  const requestedOrg = req.nextUrl.searchParams.get('organizationId')?.trim();
+  const auth = await verifyAdminRequestAuth(req, requestedOrg);
   if (!auth.ok) return auth.response;
 
-  const orgId =
-    req.nextUrl.searchParams.get('organizationId')?.trim() ||
-    auth.orgOverride ||
-    (await getDefaultOrganizationId());
+  const orgId = requestedOrg || auth.orgOverride || (await getDefaultOrganizationId());
 
   if (!orgId) {
     return NextResponse.json({ error: 'No tenant organization initialized yet' }, { status: 404 });
@@ -77,10 +115,15 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const auth = await verifyAdminRequestAuth(req);
-  if (!auth.ok) return auth.response;
-
   const body = await req.json();
+  const auth = await verifyAdminRequestAuth(
+    req,
+    typeof body?.organizationId === 'string' ? body.organizationId : undefined,
+    body?.kind === 'DOMAIN' || body?.kind === 'TRANSPORT_RULE'
+      ? ['ORG_ADMIN']
+      : ['ORG_ADMIN', 'HELPDESK']
+  );
+  if (!auth.ok) return auth.response;
 
   try {
     if (body.kind === 'MAILBOX') {
@@ -158,9 +201,6 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
-  const auth = await verifyAdminRequestAuth(req);
-  if (!auth.ok) return auth.response;
-
   let rawBody: unknown;
   try {
     rawBody = await req.json();
@@ -177,6 +217,19 @@ export async function PATCH(req: NextRequest) {
   }
 
   const body = parsed.data;
+  const auth = await verifyAdminRequestAuth(
+    req,
+    body.organizationId,
+    body.kind === 'MAILBOX_ADD_DELEGATE' ||
+      body.kind === 'MAILBOX_REMOVE_DELEGATE' ||
+      body.kind === 'MAILBOX_ADD_ALIAS' ||
+      body.kind === 'MAILBOX_REMOVE_ALIAS' ||
+      body.kind === 'GROUP_ADD_MEMBER' ||
+      body.kind === 'GROUP_REMOVE_MEMBER'
+      ? ['ORG_ADMIN', 'HELPDESK']
+      : ['ORG_ADMIN']
+  );
+  if (!auth.ok) return auth.response;
   const dataset = await getTenantDataset(body.organizationId);
   if (!dataset) {
     return NextResponse.json({ error: 'Tenant organization not found' }, { status: 404 });

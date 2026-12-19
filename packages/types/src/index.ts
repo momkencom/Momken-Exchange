@@ -90,9 +90,19 @@ export interface DomainRecordSummary {
   dmarcPolicy: string;
 }
 
+export type MailboxAccessLevel = 'FULL_ACCESS' | 'SEND_AS' | 'SEND_ON_BEHALF' | 'READ_ONLY';
+
+export interface MailboxDelegationEntry {
+  userId: string;
+  userEmail: string;
+  displayName: string;
+  accessLevel: MailboxAccessLevel;
+}
+
 export interface MailboxSummary {
   id: string;
   organizationId: string;
+  ownerUserId?: string;
   type: MailboxType;
   primaryAddress: string;
   displayName: string;
@@ -102,6 +112,7 @@ export interface MailboxSummary {
   usedMb: number;
   litigationHold: boolean;
   delegates: string[];
+  delegations?: MailboxDelegationEntry[];
   aliases: string[];
 }
 
@@ -381,4 +392,52 @@ export interface SetupBootstrapInput {
   dmarcPolicy?: 'none' | 'quarantine' | 'reject';
   generateMasterApiKey?: boolean;
 }
+
+export type RetentionAction = 'ARCHIVE' | 'PERMANENT_DELETE' | 'LEGAL_HOLD';
+
+export interface RetentionPolicyView {
+  id: string;
+  organizationId: string;
+  name: string;
+  retentionDays: number;
+  action: RetentionAction;
+  isDefault: boolean;
+  createdAt: string;
+}
+
+export interface AuthSessionSummary {
+  authenticated: boolean;
+  enforceLoginGate: boolean;
+  userId: string | null;
+  organizationId: string;
+  email: string | null;
+  displayName: string | null;
+  role: RbacRole | null;
+  mailboxIds: string[];
+  delegatedMailboxes: Array<{
+    mailboxId: string;
+    primaryAddress: string;
+    displayName: string;
+    accessLevel: MailboxAccessLevel;
+  }>;
+  authMode: 'SESSION_COOKIE' | 'INSTANT_PERSONA' | 'ANONYMOUS';
+}
+
+export interface SavedSearchFilterView {
+  id: string;
+  name: string;
+  query: string;
+  folder?: SystemFolderType;
+  unreadOnly?: boolean;
+  hasAttachments?: boolean;
+  createdAt: string;
+}
+
+export interface MailSnoozeRecord {
+  messageId: string;
+  snoozedUntilIso: string;
+  previousFolder: SystemFolderType;
+  createdAt: string;
+}
+
 

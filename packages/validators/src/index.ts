@@ -394,10 +394,106 @@ export const PatchAdminEntitySchema = z.object({
   ]),
   targetId: z.string().trim().min(1).max(128),
   value: z.string().trim().max(320).optional(),
+  accessLevel: z.enum(['FULL_ACCESS', 'SEND_AS', 'SEND_ON_BEHALF', 'READ_ONLY']).optional(),
   enforceMfa: z.boolean().optional(),
   retentionDays: z.number().int().min(30).max(3650).optional(),
   plan: z.enum(['STANDARD', 'ENTERPRISE', 'SOVEREIGN']).optional(),
   role: z.enum(['ORG_ADMIN', 'SECURITY_AUDITOR', 'HELPDESK', 'USER']).optional(),
 });
+
+export const AuthRouteActionSchema = z.discriminatedUnion('action', [
+  z.object({
+    action: z.literal('LOGIN'),
+    organizationId: z.string().trim().min(1).max(128),
+    email: EmailAddressSchema.transform((v) => v.toLowerCase()),
+    password: z.string().min(1).max(1024),
+  }),
+  z.object({
+    action: z.literal('SWITCH_PERSONA'),
+    organizationId: z.string().trim().min(1).max(128),
+    userEmail: EmailAddressSchema.transform((v) => v.toLowerCase()),
+  }),
+  z.object({
+    action: z.literal('SET_PASSWORD'),
+    organizationId: z.string().trim().min(1).max(128),
+    userEmail: EmailAddressSchema.transform((v) => v.toLowerCase()),
+    newPassword: z.string().min(8).max(1024),
+  }),
+  z.object({
+    action: z.literal('LOGOUT'),
+    organizationId: z.string().trim().min(1).max(128).optional(),
+  }),
+  z.object({
+    action: z.literal('SET_LOGIN_GATE'),
+    organizationId: z.string().trim().min(1).max(128),
+    enforceLoginGate: z.boolean(),
+  }),
+]);
+
+export const RetentionPolicyCreateSchema = z.object({
+  organizationId: z.string().trim().min(1).max(128),
+  name: z.string().trim().min(2).max(120),
+  retentionDays: z.coerce.number().int().min(1).max(3650),
+  action: z.enum(['ARCHIVE', 'PERMANENT_DELETE', 'LEGAL_HOLD']),
+  isDefault: z.boolean().default(false),
+});
+
+export const RetentionSweepSchema = z.object({
+  organizationId: z.string().trim().min(1).max(128),
+  policyId: z.string().trim().min(1).max(128),
+  dryRun: z.boolean().default(true),
+});
+
+export const EDiscoverySearchSchema = z.object({
+  organizationId: z.string().trim().min(1).max(128),
+  query: z.string().trim().max(300).default(''),
+  sender: z.string().trim().max(200).optional(),
+  mailboxId: z.string().trim().max(128).optional(),
+  folder: SystemFolderEnum.optional(),
+  startDate: z.string().trim().max(40).optional(),
+  endDate: z.string().trim().max(40).optional(),
+  holdOnly: z.boolean().default(false),
+  limit: z.coerce.number().int().min(1).max(500).default(100),
+});
+
+export const TransportRuleSimulateSchema = z.object({
+  organizationId: z.string().trim().min(1).max(128),
+  direction: z.enum(['INBOUND', 'OUTBOUND']),
+  envelopeFrom: EmailAddressSchema.transform((v) => v.toLowerCase()),
+  subject: z.string().trim().max(998),
+  attachmentNames: z.array(z.string().trim().max(255)).max(20).default([]),
+  spfResult: z.enum(['pass', 'fail', 'softfail', 'neutral', 'none']).default('pass'),
+  dkimResult: z.enum(['pass', 'fail', 'softfail', 'neutral', 'none']).default('pass'),
+  dmarcResult: z.enum(['pass', 'fail', 'softfail', 'neutral', 'none']).default('pass'),
+});
+
+export const MailWorkflowActionSchema = z.discriminatedUnion('action', [
+  z.object({
+    action: z.literal('SNOOZE_MESSAGE'),
+    organizationId: z.string().trim().min(1).max(128),
+    messageId: z.string().trim().min(1).max(128),
+    snoozedUntilIso: z.string().min(10).max(64),
+  }),
+  z.object({
+    action: z.literal('WAKE_SNOOZED'),
+    organizationId: z.string().trim().min(1).max(128),
+    messageId: z.string().trim().min(1).max(128).optional(),
+  }),
+  z.object({
+    action: z.literal('SAVE_SEARCH_FILTER'),
+    organizationId: z.string().trim().min(1).max(128),
+    name: z.string().trim().min(1).max(80),
+    query: z.string().trim().max(300).default(''),
+    folder: SystemFolderEnum.optional(),
+    unreadOnly: z.boolean().optional(),
+    hasAttachments: z.boolean().optional(),
+  }),
+  z.object({
+    action: z.literal('DELETE_SEARCH_FILTER'),
+    organizationId: z.string().trim().min(1).max(128),
+    filterId: z.string().trim().min(1).max(128),
+  }),
+]);
+
 
 

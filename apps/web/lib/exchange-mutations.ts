@@ -32,6 +32,7 @@ import type {
   EmailRuleView,
   IngestedEmailEnvelope,
   MailDeliveryView,
+  MailboxAccessLevel,
   MailboxPreferencesView,
   MailboxSummary,
   MailboxType,
@@ -532,6 +533,7 @@ export async function patchAdminEntityDb(body: {
     | 'RBAC_ASSIGN';
   targetId: string;
   value?: string;
+  accessLevel?: MailboxAccessLevel;
   enforceMfa?: boolean;
   retentionDays?: number;
   plan?: TenantPlan;
@@ -602,6 +604,7 @@ export async function patchAdminEntityDb(body: {
     const addr = body.value.trim().toLowerCase();
     if (!addr.includes('@')) return { status: 400, payload: { error: 'Invalid delegate email' } };
 
+    const accessLevel: MailboxAccessLevel = body.accessLevel ?? 'FULL_ACCESS';
     const current = Array.isArray(mbx.delegatesJson)
       ? (mbx.delegatesJson as string[]).map((e) => e.toLowerCase())
       : [];
@@ -614,6 +617,32 @@ export async function patchAdminEntityDb(body: {
       where: { id: mbx.id },
       data: { delegatesJson: nextDelegates },
     });
+
+    const delegateUser = await prisma.user.findFirst({
+      where: { organizationId: body.organizationId, email: addr, deletedAt: null },
+      select: { id: true },
+    });
+
+    if (delegateUser) {
+      if (body.kind === 'MAILBOX_ADD_DELEGATE') {
+        await prisma.mailboxPermission.deleteMany({
+          where: { mailboxId: mbx.id, userId: delegateUser.id },
+        });
+        await prisma.mailboxPermission.create({
+          data: {
+            organizationId: body.organizationId,
+            mailboxId: mbx.id,
+            userId: delegateUser.id,
+            accessLevel,
+          },
+        });
+      } else {
+        await prisma.mailboxPermission.deleteMany({
+          where: { mailboxId: mbx.id, userId: delegateUser.id },
+        });
+      }
+    }
+
     if (body.kind === 'MAILBOX_ADD_DELEGATE') {
       await recordAuditLogDb({
         organizationId: body.organizationId,
@@ -621,7 +650,16 @@ export async function patchAdminEntityDb(body: {
         action: 'MAILBOX_DELEGATE_ADDED',
         targetType: 'Mailbox',
         targetId: mbx.id,
-        details: `Granted FullAccess/SendAs delegation for ${addr} on ${mbx.primaryAddress}`,
+        details: `Granted ${accessLevel} delegation for ${addr} on ${mbx.primaryAddress}`,
+      });
+    } else {
+      await recordAuditLogDb({
+        organizationId: body.organizationId,
+        actorEmail: actor,
+        action: 'MAILBOX_DELEGATE_REMOVED',
+        targetType: 'Mailbox',
+        targetId: mbx.id,
+        details: `Revoked delegation for ${addr} on ${mbx.primaryAddress}`,
       });
     }
     const dataset = await getTenantDataset(body.organizationId);
@@ -865,6 +903,7 @@ export async function recordMailDeliveryDb(
 export async function composeOrSendEmailDb(input: {
   organizationId: string;
   fromMailboxId: string;
+  fromNameOverride?: string;
   to: string[];
   cc: string[];
   bcc: string[];
@@ -891,6 +930,7 @@ export async function composeOrSendEmailDb(input: {
 
   const senderMailbox = dataset.mailboxes.find((m) => m.id === input.fromMailboxId);
   if (!senderMailbox) throw new Error('Sender mailbox not found in tenant');
+  const effectiveFromName = input.fromNameOverride?.trim() || senderMailbox.displayName;
 
   const prefs = dataset.mailboxPreferences.find((p) => p.mailboxId === senderMailbox.id);
   let effectiveBodyText = input.bodyText;
@@ -1029,7 +1069,7 @@ export async function composeOrSendEmailDb(input: {
         inReplyTo: input.inReplyTo,
         direction: 'OUTBOUND',
         fromAddress: senderMailbox.primaryAddress,
-        fromName: senderMailbox.displayName,
+        fromName: effectiveFromName,
         subject: input.subject.trim() || '(Draft)',
         snippet: buildSnippet(effectiveBodyText || '(Empty draft)'),
         bodyText: effectiveBodyText,
@@ -1101,7 +1141,7 @@ export async function composeOrSendEmailDb(input: {
         inReplyTo: input.inReplyTo,
         direction: 'OUTBOUND',
         fromAddress: senderMailbox.primaryAddress,
-        fromName: senderMailbox.displayName,
+        fromName: effectiveFromName,
         subject: input.subject,
         snippet: buildSnippet(effectiveBodyText),
         bodyText: effectiveBodyText,
@@ -1177,7 +1217,7 @@ export async function composeOrSendEmailDb(input: {
     relayResult = await relay.sendMail({
       organizationId: input.organizationId,
       from: senderMailbox.primaryAddress,
-      fromName: senderMailbox.displayName,
+      fromName: effectiveFromName,
       to: expandedTo.expandedAddresses,
       cc: expandedCc.expandedAddresses,
       bcc: expandedBcc.expandedAddresses,
@@ -1238,7 +1278,7 @@ export async function composeOrSendEmailDb(input: {
       inReplyTo: input.inReplyTo,
       direction: 'OUTBOUND',
       fromAddress: senderMailbox.primaryAddress,
-      fromName: senderMailbox.displayName,
+      fromName: effectiveFromName,
       subject: input.subject,
       snippet: buildSnippet(effectiveBodyText),
       bodyText: effectiveBodyText,
@@ -1369,7 +1409,7 @@ export async function composeOrSendEmailDb(input: {
             inReplyTo: input.inReplyTo,
             direction: 'INTERNAL',
             fromAddress: senderMailbox.primaryAddress,
-            fromName: senderMailbox.displayName,
+            fromName: effectiveFromName,
             subject: input.subject,
             snippet: buildSnippet(effectiveBodyText),
             bodyText: effectiveBodyText,
@@ -1510,6 +1550,28 @@ export async function updateEmailMessagesDb(body: {
     if (folderToEmpty !== 'JUNK' && folderToEmpty !== 'DELETED') {
       throw new Error('EMPTY_FOLDER only permitted for JUNK or DELETED folders');
     }
+    const candidateMsgs = await prisma.emailMessage.findMany({
+      where: {
+        organizationId: body.organizationId,
+        folder: { systemType: folderToEmpty },
+        ...(body.mailboxId && body.mailboxId !== 'ALL' ? { mailboxId: body.mailboxId } : {}),
+      },
+      include: { mailbox: { select: { id: true, primaryAddress: true, litigationHold: true } } },
+    });
+    const heldMailbox = candidateMsgs.find((m) => m.mailbox.litigationHold)?.mailbox;
+    if (heldMailbox) {
+      await recordAuditLogDb({
+        organizationId: body.organizationId,
+        actorEmail: heldMailbox.primaryAddress,
+        action: 'LITIGATION_HOLD_PURGE_BLOCKED',
+        targetType: 'Mailbox',
+        targetId: heldMailbox.id,
+        details: `Blocked permanent EMPTY_FOLDER (${folderToEmpty}) due to active Litigation Hold on ${heldMailbox.primaryAddress}`,
+      });
+      throw new Error(
+        `Litigation Hold is active on ${heldMailbox.primaryAddress}. Permanent deletion is prohibited.`
+      );
+    }
     const deleted = await prisma.emailMessage.deleteMany({
       where: {
         organizationId: body.organizationId,
@@ -1526,6 +1588,24 @@ export async function updateEmailMessagesDb(body: {
   }
 
   if (body.action === 'DELETE_PERMANENT') {
+    const candidates = await prisma.emailMessage.findMany({
+      where: { organizationId: body.organizationId, id: { in: messageIds } },
+      include: { mailbox: { select: { id: true, primaryAddress: true, litigationHold: true } } },
+    });
+    const heldMailbox = candidates.find((m) => m.mailbox.litigationHold)?.mailbox;
+    if (heldMailbox) {
+      await recordAuditLogDb({
+        organizationId: body.organizationId,
+        actorEmail: heldMailbox.primaryAddress,
+        action: 'LITIGATION_HOLD_PURGE_BLOCKED',
+        targetType: 'Mailbox',
+        targetId: heldMailbox.id,
+        details: `Blocked permanent deletion of ${candidates.length} message(s) due to active Litigation Hold on ${heldMailbox.primaryAddress}`,
+      });
+      throw new Error(
+        `Litigation Hold is active on ${heldMailbox.primaryAddress}. Permanent deletion is prohibited.`
+      );
+    }
     const deleted = await prisma.emailMessage.deleteMany({
       where: { organizationId: body.organizationId, id: { in: messageIds } },
     });
@@ -1885,6 +1965,116 @@ export async function ingestInboundEnvelopeDb(params: {
     organizationId: envelope.organizationId,
     summary: `Inbound SMTP delivery: ${envelope.envelopeFrom} -> ${params.envelopeTo}`,
   });
+
+  // Trigger live Out-of-Office auto-replies for external inbound messages with loop protection
+  if (envelope.targetFolder !== 'JUNK' && !envelope.authSignals.quarantineRecommended) {
+    const autoSubmitted = (envelope.headers['auto-submitted'] ?? '').toLowerCase();
+    const precedence = (envelope.headers['precedence'] ?? '').toLowerCase();
+    const suppressHeader = (envelope.headers['x-auto-response-suppress'] ?? '').toLowerCase();
+    const senderLower = envelope.from.address.trim().toLowerCase();
+    const isAutomatedSender =
+      (autoSubmitted && autoSubmitted !== 'no') ||
+      precedence === 'bulk' ||
+      precedence === 'junk' ||
+      precedence === 'list' ||
+      suppressHeader.includes('all') ||
+      suppressHeader.includes('oof') ||
+      /^(noreply|no-reply|mailer-daemon|postmaster|bounce)/i.test(senderLower);
+
+    if (!isAutomatedSender && senderLower.includes('@')) {
+      const targetMailboxes = await prisma.mailbox.findMany({
+        where: {
+          id: { in: envelope.targetMailboxIds },
+          organizationId: envelope.organizationId,
+          autoReplyEnabled: true,
+          deletedAt: null,
+        },
+        include: { aliases: true },
+      });
+
+      const relay = createOutboundRelayFromEnv();
+      const windowStart = new Date(Date.now() - 24 * 60 * 60 * 1000);
+
+      for (const mbx of targetMailboxes) {
+        const isSelf =
+          mbx.primaryAddress.toLowerCase() === senderLower ||
+          mbx.aliases.some((a) => a.address.toLowerCase() === senderLower);
+        if (isSelf) continue;
+
+        const recentOof = await prisma.mailDelivery.findFirst({
+          where: {
+            organizationId: envelope.organizationId,
+            mailboxId: mbx.id,
+            senderAddress: mbx.primaryAddress,
+            recipientAddress: senderLower,
+            direction: 'OUTBOUND',
+            processedAt: { gte: windowStart },
+            subject: { startsWith: 'Automatic reply:' },
+          },
+          select: { id: true },
+        });
+        if (recentOof) continue;
+
+        const oofSubject = mbx.autoReplySubject?.trim() || 'Automatic reply: Out of Office';
+        const fullOofSubject = oofSubject.toLowerCase().startsWith('automatic reply')
+          ? oofSubject
+          : `Automatic reply: ${oofSubject}`;
+        const oofBody =
+          mbx.autoReplyBody?.trim() ||
+          `${mbx.displayName} is currently out of the office and will respond upon return.`;
+
+        try {
+          const relayRes = await relay.sendMail({
+            organizationId: envelope.organizationId,
+            from: mbx.primaryAddress,
+            fromName: mbx.displayName,
+            to: [senderLower],
+            cc: [],
+            bcc: [],
+            subject: fullOofSubject,
+            text: oofBody,
+            html: `<p>${oofBody.replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br/>')}</p>`,
+            inReplyTo: envelope.internetMessageId,
+            importance: 'LOW',
+            headers: {
+              'Auto-Submitted': 'auto-replied',
+              'X-Auto-Response-Suppress': 'All',
+            },
+          });
+
+          await recordMailDeliveryDb({
+            organizationId: envelope.organizationId,
+            mailboxId: mbx.id,
+            internetMessageId: relayRes.messageId,
+            direction: 'OUTBOUND',
+            senderAddress: mbx.primaryAddress,
+            recipientAddress: senderLower,
+            subject: fullOofSubject,
+            smtpStatusCode: relayRes.smtpStatusCode,
+            status: 'DELIVERED',
+            diagnosticText: `${relayRes.smtpStatusCode} Auto-OOF sent to ${senderLower}`,
+            processedAt: new Date().toISOString(),
+            relayHost: relayRes.relayHost,
+            relayPort: relayRes.relayPort,
+            dkimStatus: relayRes.dkimSigned ? 'SIGNED' : 'NONE',
+            latencyMs: relayRes.latencyMs,
+            smtpTranscript: relayRes.transcript,
+          });
+
+          await recordAuditLogDb({
+            organizationId: envelope.organizationId,
+            actorEmail: mbx.primaryAddress,
+            action: 'AUTO_OOF_REPLIED',
+            targetType: 'Mailbox',
+            targetId: mbx.id,
+            details: `Sent automatic OOF reply from ${mbx.primaryAddress} to ${senderLower}`,
+          });
+        } catch {
+          // Do not fail inbound delivery if external OOF relay fails
+        }
+      }
+    }
+  }
 
   return deliveredIds;
 }

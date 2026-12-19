@@ -1,7 +1,10 @@
 import type {
   CalendarEventView,
+  ContactView,
+  DomainRecordSummary,
   EmailImportance,
   EmailMessageView,
+  RecurrenceFrequency,
   SystemFolderType,
 } from '../../types/src/index';
 
@@ -286,4 +289,543 @@ export function filterMessagesAdvanced(
     return true;
   });
 }
+
+// ============================================================================
+// SAFE EMAIL HTML SANITIZER (Strict Allowlist — Zero Script/Handler Execution)
+// ============================================================================
+
+const ALLOWED_HTML_TAGS = new Set([
+  'p',
+  'br',
+  'div',
+  'span',
+  'b',
+  'strong',
+  'i',
+  'em',
+  'u',
+  's',
+  'strike',
+  'blockquote',
+  'pre',
+  'code',
+  'ul',
+  'ol',
+  'li',
+  'a',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'hr',
+  'table',
+  'thead',
+  'tbody',
+  'tr',
+  'th',
+  'td',
+  'img',
+]);
+
+const DROP_WITH_CONTENT_TAGS =
+  /<\s*(script|style|iframe|object|embed|svg|math|form|noscript|template|head|title)\b[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi;
+
+const VOID_HTML_TAGS = new Set(['br', 'hr', 'img']);
+
+function sanitizeImageSrc(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (/^data:image\/(png|jpeg|jpg|gif|webp);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
+    // Allow inline raster images up to ~2.8MB base64 length (~2MB binary)
+    if (trimmed.length <= 2_900_000) {
+      return trimmed;
+    }
+    return null;
+  }
+  if (/^https:\/\/[^\s"'<>]+$/i.test(trimmed)) {
+    return trimmed;
+  }
+  return null;
+}
+
+function escapeHtmlAttr(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function sanitizeHref(raw: string): string | null {
+  const decoded = raw
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCharCode(parseInt(h, 16)))
+    .trim();
+  const compact = decoded.replace(/[\u0000-\u0020]+/g, '');
+  if (/^(https?:|mailto:)/i.test(compact)) {
+    return decoded;
+  }
+  return null;
+}
+
+export function sanitizeEmailHtml(html: string): string {
+  if (!html) return '';
+  let output = html
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(DROP_WITH_CONTENT_TAGS, '')
+    .replace(/<\s*(script|style|iframe|object|embed|svg|math|form|meta|link|base|input|button|textarea|select)\b[^>]*\/?>/gi, '');
+
+  output = output.replace(/<(\/?)([a-z0-9-]+)([^>]*)>/gi, (_, closing: string, rawTag: string, rawAttrs: string) => {
+    const tag = rawTag.toLowerCase();
+    if (!ALLOWED_HTML_TAGS.has(tag)) {
+      return '';
+    }
+    if (closing) {
+      return VOID_HTML_TAGS.has(tag) ? '' : `</${tag}>`;
+    }
+    if (VOID_HTML_TAGS.has(tag)) {
+      if (tag === 'img' && !closing) {
+        const srcMatch =
+          rawAttrs.match(/\bsrc\s*=\s*"([^"]*)"/i) ??
+          rawAttrs.match(/\bsrc\s*=\s*'([^']*)'/i) ??
+          rawAttrs.match(/\bsrc\s*=\s*([^\s"'=<>`]+)/i);
+        const safeSrc = srcMatch ? sanitizeImageSrc(srcMatch[1]) : null;
+        if (!safeSrc) return '';
+        const altMatch =
+          rawAttrs.match(/\balt\s*=\s*"([^"]*)"/i) ??
+          rawAttrs.match(/\balt\s*=\s*'([^']*)'/i);
+        const safeAlt = altMatch ? escapeHtmlAttr(altMatch[1].slice(0, 140)) : 'Inline image';
+        return `<img src="${escapeHtmlAttr(safeSrc)}" alt="${safeAlt}" style="max-width:100%;height:auto;border-radius:8px;margin:6px 0;" />`;
+      }
+      return closing ? '' : `<${tag}>`;
+    }
+    const safeAttrs: string[] = [];
+    if (tag === 'a') {
+      const hrefMatch =
+        rawAttrs.match(/\bhref\s*=\s*"([^"]*)"/i) ??
+        rawAttrs.match(/\bhref\s*=\s*'([^']*)'/i) ??
+        rawAttrs.match(/\bhref\s*=\s*([^\s"'=<>`]+)/i);
+      const safeHref = hrefMatch ? sanitizeHref(hrefMatch[1]) : null;
+      if (safeHref) {
+        safeAttrs.push(`href="${escapeHtmlAttr(safeHref)}"`);
+        safeAttrs.push('target="_blank"');
+        safeAttrs.push('rel="noopener noreferrer"');
+      }
+    }
+    const dirMatch = rawAttrs.match(/\bdir\s*=\s*["']?(ltr|rtl|auto)["']?/i);
+    if (dirMatch) {
+      safeAttrs.push(`dir="${dirMatch[1].toLowerCase()}"`);
+    }
+    if (tag === 'th' || tag === 'td') {
+      const colspan = rawAttrs.match(/\bcolspan\s*=\s*["']?(\d{1,2})["']?/i);
+      const rowspan = rawAttrs.match(/\browspan\s*=\s*["']?(\d{1,2})["']?/i);
+      if (colspan) safeAttrs.push(`colspan="${colspan[1]}"`);
+      if (rowspan) safeAttrs.push(`rowspan="${rowspan[1]}"`);
+    }
+    return safeAttrs.length > 0 ? `<${tag} ${safeAttrs.join(' ')}>` : `<${tag}>`;
+  });
+
+  return output.trim();
+}
+
+// ============================================================================
+// RFC 5322 .EML MESSAGE EXPORTER
+// ============================================================================
+
+function formatAddressHeader(addr: { name?: string; address: string }): string {
+  const safeAddr = addr.address.replace(/[\r\n<>]/g, '').trim();
+  const safeName = (addr.name ?? '').replace(/[\r\n"]/g, '').trim();
+  return safeName && safeName !== safeAddr ? `"${safeName}" <${safeAddr}>` : safeAddr;
+}
+
+export function buildEmlFromMessage(msg: EmailMessageView): string {
+  const dateHeader = (() => {
+    const d = new Date(msg.receivedAt);
+    return Number.isNaN(d.getTime()) ? new Date().toUTCString() : d.toUTCString();
+  })();
+
+  const headers = [
+    `From: ${formatAddressHeader({ name: msg.fromName, address: msg.fromAddress })}`,
+    `To: ${msg.to.map(formatAddressHeader).join(', ')}`,
+    ...(msg.cc.length > 0 ? [`Cc: ${msg.cc.map(formatAddressHeader).join(', ')}`] : []),
+    `Subject: ${msg.subject.replace(/[\r\n]+/g, ' ')}`,
+    `Date: ${dateHeader}`,
+    `Message-ID: ${msg.internetMessageId.replace(/[\r\n]+/g, '')}`,
+    ...(msg.inReplyTo ? [`In-Reply-To: ${msg.inReplyTo.replace(/[\r\n]+/g, '')}`] : []),
+    `Authentication-Results: spf=${msg.spfResult}; dkim=${msg.dkimResult}; dmarc=${msg.dmarcResult}`,
+    'MIME-Version: 1.0',
+  ];
+
+  const cleanHtml = msg.bodyHtml ? sanitizeEmailHtml(msg.bodyHtml) : '';
+  if (cleanHtml) {
+    const boundary = `----=_Vanguard_${msg.id.replace(/[^a-z0-9]/gi, '').slice(0, 16) || 'part'}`;
+    headers.push(`Content-Type: multipart/alternative; boundary="${boundary}"`);
+    return [
+      ...headers,
+      '',
+      `--${boundary}`,
+      'Content-Type: text/plain; charset="utf-8"',
+      'Content-Transfer-Encoding: 8bit',
+      '',
+      msg.bodyText || '',
+      '',
+      `--${boundary}`,
+      'Content-Type: text/html; charset="utf-8"',
+      'Content-Transfer-Encoding: 8bit',
+      '',
+      cleanHtml,
+      '',
+      `--${boundary}--`,
+      '',
+    ].join('\r\n');
+  }
+
+  headers.push('Content-Type: text/plain; charset="utf-8"', 'Content-Transfer-Encoding: 8bit');
+  return [...headers, '', msg.bodyText || '', ''].join('\r\n');
+}
+
+// ============================================================================
+// RFC 5545 .ICS CALENDAR PARSER
+// ============================================================================
+
+export interface ParsedIcsEvent {
+  title: string;
+  description?: string;
+  location: string;
+  startAt: string;
+  endAt: string;
+  recurrence: RecurrenceFrequency;
+  attendeeEmails: string[];
+}
+
+function unfoldRfcLines(raw: string): string[] {
+  return raw
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .replace(/\n[ \t]/g, '')
+    .split('\n');
+}
+
+function unescapeIcsText(val: string): string {
+  return val
+    .replace(/\\n/gi, '\n')
+    .replace(/\\,/g, ',')
+    .replace(/\\;/g, ';')
+    .replace(/\\\\/g, '\\')
+    .trim();
+}
+
+function parseIcsDateToIso(rawVal: string): string | null {
+  const val = rawVal.trim();
+  const dateOnly = val.match(/^(\d{4})(\d{2})(\d{2})$/);
+  if (dateOnly) {
+    return `${dateOnly[1]}-${dateOnly[2]}-${dateOnly[3]}T09:00:00.000Z`;
+  }
+  const dt = val.match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(Z?)$/);
+  if (dt) {
+    const iso = `${dt[1]}-${dt[2]}-${dt[3]}T${dt[4]}:${dt[5]}:${dt[6]}.000Z`;
+    return Number.isNaN(Date.parse(iso)) ? null : iso;
+  }
+  const fallback = Date.parse(val);
+  return Number.isNaN(fallback) ? null : new Date(fallback).toISOString();
+}
+
+export function parseIcsEvents(icsText: string, maxEvents = 50): ParsedIcsEvent[] {
+  const lines = unfoldRfcLines(icsText);
+  const events: ParsedIcsEvent[] = [];
+  let current: {
+    title?: string;
+    description?: string;
+    location?: string;
+    startAt?: string;
+    endAt?: string;
+    recurrence: RecurrenceFrequency;
+    attendeeEmails: string[];
+  } | null = null;
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    if (trimmed.toUpperCase() === 'BEGIN:VEVENT') {
+      current = { recurrence: 'NONE', attendeeEmails: [] };
+      continue;
+    }
+    if (trimmed.toUpperCase() === 'END:VEVENT') {
+      if (current && current.title && current.startAt) {
+        const endAt =
+          current.endAt && Date.parse(current.endAt) > Date.parse(current.startAt)
+            ? current.endAt
+            : new Date(Date.parse(current.startAt) + 60 * 60 * 1000).toISOString();
+        events.push({
+          title: current.title.slice(0, 200),
+          description: current.description?.slice(0, 2000),
+          location: (current.location || 'Virtual / TBD').slice(0, 200),
+          startAt: current.startAt,
+          endAt,
+          recurrence: current.recurrence,
+          attendeeEmails: Array.from(new Set(current.attendeeEmails)).slice(0, 50),
+        });
+        if (events.length >= maxEvents) break;
+      }
+      current = null;
+      continue;
+    }
+    if (!current) continue;
+
+    const colonIdx = line.indexOf(':');
+    if (colonIdx === -1) continue;
+    const keyPart = line.slice(0, colonIdx).toUpperCase();
+    const key = keyPart.split(';')[0];
+    const value = line.slice(colonIdx + 1).trim();
+
+    if (key === 'SUMMARY') {
+      current.title = unescapeIcsText(value);
+    } else if (key === 'DESCRIPTION') {
+      current.description = unescapeIcsText(value);
+    } else if (key === 'LOCATION') {
+      current.location = unescapeIcsText(value);
+    } else if (key === 'DTSTART') {
+      current.startAt = parseIcsDateToIso(value) ?? undefined;
+    } else if (key === 'DTEND') {
+      current.endAt = parseIcsDateToIso(value) ?? undefined;
+    } else if (key === 'RRULE') {
+      const freq = value.match(/FREQ=(DAILY|WEEKLY|MONTHLY)/i)?.[1]?.toUpperCase();
+      if (freq === 'DAILY' || freq === 'WEEKLY' || freq === 'MONTHLY') {
+        current.recurrence = freq;
+      }
+    } else if (key === 'ATTENDEE') {
+      const email = value.replace(/^mailto:/i, '').trim().toLowerCase();
+      if (email.includes('@')) {
+        current.attendeeEmails.push(email);
+      }
+    }
+  }
+
+  return events;
+}
+
+// ============================================================================
+// vCARD 3.0 / 4.0 SERIALIZER & PARSER (.VCF)
+// ============================================================================
+
+export interface ParsedVCard {
+  displayName: string;
+  email: string;
+  phone: string;
+  company: string;
+  jobTitle: string;
+  department: string;
+}
+
+function escapeVCardText(val: string): string {
+  return val.replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/;/g, '\\;').replace(/,/g, '\\,');
+}
+
+export function generateVCard(contact: ContactView): string {
+  const lines = [
+    'BEGIN:VCARD',
+    'VERSION:3.0',
+    `FN:${escapeVCardText(contact.displayName)}`,
+    `N:${escapeVCardText(contact.displayName)};;;;`,
+    `EMAIL;TYPE=INTERNET:${contact.email.replace(/[\r\n]/g, '')}`,
+  ];
+  if (contact.phone) {
+    lines.push(`TEL;TYPE=WORK,VOICE:${contact.phone.replace(/[\r\n]/g, '')}`);
+  }
+  if (contact.company || contact.department) {
+    lines.push(
+      `ORG:${escapeVCardText(contact.company || '')};${escapeVCardText(contact.department || '')}`
+    );
+  }
+  if (contact.jobTitle) {
+    lines.push(`TITLE:${escapeVCardText(contact.jobTitle)}`);
+  }
+  lines.push('END:VCARD');
+  return lines.join('\r\n');
+}
+
+export function generateVCardBundle(contacts: ContactView[]): string {
+  return contacts.map(generateVCard).join('\r\n') + (contacts.length > 0 ? '\r\n' : '');
+}
+
+export function parseVCards(vcfText: string, maxCards = 100): ParsedVCard[] {
+  const lines = unfoldRfcLines(vcfText);
+  const cards: ParsedVCard[] = [];
+  let current: Partial<ParsedVCard> | null = null;
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    if (trimmed.toUpperCase() === 'BEGIN:VCARD') {
+      current = {};
+      continue;
+    }
+    if (trimmed.toUpperCase() === 'END:VCARD') {
+      if (current && current.email && current.email.includes('@')) {
+        const email = current.email.trim().toLowerCase();
+        cards.push({
+          displayName: (current.displayName || email.split('@')[0] || email).slice(0, 140),
+          email: email.slice(0, 200),
+          phone: (current.phone || '').slice(0, 60),
+          company: (current.company || '').slice(0, 140),
+          jobTitle: (current.jobTitle || '').slice(0, 140),
+          department: (current.department || '').slice(0, 140),
+        });
+        if (cards.length >= maxCards) break;
+      }
+      current = null;
+      continue;
+    }
+    if (!current) continue;
+
+    const colonIdx = line.indexOf(':');
+    if (colonIdx === -1) continue;
+    const key = line.slice(0, colonIdx).split(';')[0].toUpperCase();
+    const rawVal = line.slice(colonIdx + 1).trim();
+
+    if (key === 'FN') {
+      current.displayName = unescapeIcsText(rawVal);
+    } else if (key === 'EMAIL' && !current.email) {
+      current.email = rawVal.replace(/^mailto:/i, '').trim();
+    } else if (key === 'TEL' && !current.phone) {
+      current.phone = rawVal;
+    } else if (key === 'TITLE') {
+      current.jobTitle = unescapeIcsText(rawVal);
+    } else if (key === 'ORG') {
+      const parts = rawVal.split(';').map((p) => unescapeIcsText(p));
+      current.company = parts[0] || '';
+      current.department = parts[1] || '';
+    }
+  }
+
+  return cards;
+}
+
+// ============================================================================
+// DOMAIN DNS ZONE & CSV EXPORTERS
+// ============================================================================
+
+export function generateDomainBindZone(domain: DomainRecordSummary): string {
+  const origin = domain.domainName.replace(/\.$/, '');
+  const dkimValue = domain.dkimPublicKeyPreview?.startsWith('v=DKIM1')
+    ? domain.dkimPublicKeyPreview
+    : `v=DKIM1; k=rsa; p=${domain.dkimPublicKeyPreview || '<generate-dkim-key>'}`;
+  return [
+    `$ORIGIN ${origin}.`,
+    `$TTL 3600`,
+    `${origin}. IN MX 10 ${domain.mxTarget.replace(/\.$/, '')}.`,
+    `${origin}. IN TXT "${domain.spfRecord.replace(/"/g, '\\"')}"`,
+    `${domain.dkimSelector}._domainkey.${origin}. IN TXT "${dkimValue.replace(/"/g, '\\"')}"`,
+    `_dmarc.${origin}. IN TXT "${domain.dmarcPolicy.replace(/"/g, '\\"')}"`,
+    '',
+  ].join('\n');
+}
+
+export function generateDomainDnsCsv(domain: DomainRecordSummary): string {
+  const origin = domain.domainName.replace(/\.$/, '');
+  const dkimValue = domain.dkimPublicKeyPreview?.startsWith('v=DKIM1')
+    ? domain.dkimPublicKeyPreview
+    : `v=DKIM1; k=rsa; p=${domain.dkimPublicKeyPreview || '<generate-dkim-key>'}`;
+  const esc = (v: string) => `"${v.replace(/"/g, '""')}"`;
+  const rows = [
+    ['Type', 'Host', 'Priority', 'TTL', 'Value'],
+    ['MX', origin, '10', '3600', domain.mxTarget],
+    ['TXT', origin, '', '3600', domain.spfRecord],
+    ['TXT', `${domain.dkimSelector}._domainkey.${origin}`, '', '3600', dkimValue],
+    ['TXT', `_dmarc.${origin}`, '', '3600', domain.dmarcPolicy],
+  ];
+  return rows.map((r) => r.map(esc).join(',')).join('\r\n') + '\r\n';
+}
+
+// ============================================================================
+// SAFE CSV FORMULA-NEUTRALIZING CELL ESCAPER
+// ============================================================================
+
+export function escapeCsvCell(value: unknown): string {
+  const str = value == null ? '' : String(value);
+  const sanitized = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+  return `"${sanitized.replace(/"/g, '""')}"`;
+}
+
+// ============================================================================
+// CALENDAR RECURRING EVENT EXPANSION FOR WEEKLY VIEWS
+// ============================================================================
+
+export interface CalendarOccurrenceView {
+  occurrenceId: string;
+  sourceEventId: string;
+  event: CalendarEventView;
+  startAt: string;
+  endAt: string;
+  isRecurringInstance: boolean;
+}
+
+export function expandCalendarOccurrencesForWeek(
+  events: CalendarEventView[],
+  weekStartInput: Date | string
+): CalendarOccurrenceView[] {
+  const weekStart = new Date(weekStartInput);
+  if (Number.isNaN(weekStart.getTime())) return [];
+  weekStart.setUTCHours(0, 0, 0, 0);
+  const weekEndMs = weekStart.getTime() + 7 * 24 * 60 * 60 * 1000;
+  const weekStartMs = weekStart.getTime();
+
+  const occurrences: CalendarOccurrenceView[] = [];
+
+  for (const evt of events) {
+    const baseStart = new Date(evt.startAt);
+    const baseEnd = new Date(evt.endAt);
+    if (Number.isNaN(baseStart.getTime()) || Number.isNaN(baseEnd.getTime())) continue;
+    const durationMs = Math.max(15 * 60 * 1000, baseEnd.getTime() - baseStart.getTime());
+    const rec = evt.recurrence ?? 'NONE';
+
+    if (rec === 'NONE') {
+      if (baseEnd.getTime() > weekStartMs && baseStart.getTime() < weekEndMs) {
+        occurrences.push({
+          occurrenceId: evt.id,
+          sourceEventId: evt.id,
+          event: evt,
+          startAt: evt.startAt,
+          endAt: evt.endAt,
+          isRecurringInstance: false,
+        });
+      }
+      continue;
+    }
+
+    const cursor = new Date(baseStart.getTime());
+    let guard = 0;
+    while (cursor.getTime() < weekEndMs && guard < 400) {
+      guard += 1;
+      const occStartMs = cursor.getTime();
+      const occEndMs = occStartMs + durationMs;
+      if (occEndMs > weekStartMs && occStartMs < weekEndMs) {
+        occurrences.push({
+          occurrenceId: `${evt.id}__${cursor.toISOString().slice(0, 10)}`,
+          sourceEventId: evt.id,
+          event: evt,
+          startAt: cursor.toISOString(),
+          endAt: new Date(occEndMs).toISOString(),
+          isRecurringInstance: occStartMs !== baseStart.getTime(),
+        });
+      }
+
+      if (rec === 'DAILY') {
+        cursor.setUTCDate(cursor.getUTCDate() + 1);
+      } else if (rec === 'WEEKLY') {
+        cursor.setUTCDate(cursor.getUTCDate() + 7);
+      } else if (rec === 'MONTHLY') {
+        cursor.setUTCMonth(cursor.getUTCMonth() + 1);
+      } else {
+        break;
+      }
+    }
+  }
+
+  occurrences.sort((a, b) => Date.parse(a.startAt) - Date.parse(b.startAt));
+  return occurrences;
+}
+
+
 

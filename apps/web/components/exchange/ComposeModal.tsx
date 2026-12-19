@@ -5,6 +5,7 @@ import {
   Bold,
   Clock,
   FilePlus2,
+  Image as ImageIcon,
   Italic,
   Link2,
   List,
@@ -15,9 +16,11 @@ import {
   Send,
   Trash2,
   Underline,
+  Upload,
   X,
 } from 'lucide-react';
 import type {
+  AuthSessionSummary,
   ContactView,
   DistributionGroupView,
   EmailImportance,
@@ -28,6 +31,14 @@ import type {
 import { UI_COPY, type Locale } from '@/lib/i18n';
 
 const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+const MAX_INLINE_IMAGE_BYTES = 2 * 1024 * 1024;
+const ALLOWED_INLINE_IMAGE_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/jpg',
+  'image/gif',
+  'image/webp',
+]);
 const MAX_ATTACHMENTS = 15;
 
 interface ComposeAttachmentDraft {
@@ -79,6 +90,7 @@ interface ComposeModalProps {
   locale: Locale;
   organizationId: string;
   mailboxes: MailboxSummary[];
+  activeSession?: AuthSessionSummary | null;
   contacts?: ContactView[];
   distributionGroups?: DistributionGroupView[];
   mailboxPreferences?: MailboxPreferencesView[];
@@ -118,6 +130,7 @@ export function ComposeModal({
   locale,
   organizationId,
   mailboxes,
+  activeSession = null,
   contacts = [],
   distributionGroups = [],
   mailboxPreferences = [],
@@ -128,7 +141,21 @@ export function ComposeModal({
   onSend,
 }: ComposeModalProps) {
   const t = UI_COPY[locale];
-  const sendableMailboxes = mailboxes.filter((m) => m.type === 'USER' || m.type === 'SHARED');
+  const allSendableMailboxes = mailboxes.filter((m) => m.type === 'USER' || m.type === 'SHARED');
+  const sendableMailboxes = useMemo(() => {
+    if (!activeSession || activeSession.role === 'ORG_ADMIN' || !activeSession.userId) {
+      return allSendableMailboxes;
+    }
+    const filtered = allSendableMailboxes.filter((m) => {
+      if (activeSession.mailboxIds.includes(m.id) || m.ownerUserId === activeSession.userId) {
+        return true;
+      }
+      return activeSession.delegatedMailboxes.some(
+        (d) => d.mailboxId === m.id && d.accessLevel !== 'READ_ONLY'
+      );
+    });
+    return filtered.length > 0 ? filtered : allSendableMailboxes;
+  }, [activeSession, allSendableMailboxes]);
 
   const initialTo =
     presetTo ??
@@ -186,6 +213,7 @@ export function ComposeModal({
       : []
   );
   const [readingFiles, setReadingFiles] = useState(false);
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const [linkPopoverOpen, setLinkPopoverOpen] = useState(false);
   const [linkUrlInput, setLinkUrlInput] = useState('https://');
   const [readReceiptRequested, setReadReceiptRequested] = useState(
@@ -197,6 +225,7 @@ export function ComposeModal({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const editorRef = useRef<HTMLDivElement>(null);
+  const inlineImageInputRef = useRef<HTMLInputElement>(null);
   const editorInitializedRef = useRef(false);
   const savedRangeRef = useRef<Range | null>(null);
 
@@ -306,9 +335,7 @@ export function ComposeModal({
     syncEditorContent();
   };
 
-  const handleFileInput = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files ?? []);
-    e.target.value = '';
+  const attachFiles = async (files: File[]) => {
     if (files.length === 0) return;
     setError(null);
     setReadingFiles(true);
@@ -334,6 +361,82 @@ export function ComposeModal({
       }
     } finally {
       setReadingFiles(false);
+    }
+  };
+
+  const handleFileInput = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = '';
+    await attachFiles(files);
+  };
+
+  const insertInlineImageFile = async (file: File) => {
+    setError(null);
+    const mime = file.type.toLowerCase();
+    if (!ALLOWED_INLINE_IMAGE_TYPES.has(mime)) {
+      setError(t.inlineImageBlocked);
+      return;
+    }
+    if (file.size > MAX_INLINE_IMAGE_BYTES) {
+      setError(t.inlineImageTooLarge);
+      return;
+    }
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result ?? ''));
+      reader.onerror = () => reject(new Error('Failed to read image'));
+      reader.readAsDataURL(file);
+    });
+    if (!dataUrl.startsWith('data:image/')) return;
+    const el = editorRef.current;
+    if (!el) return;
+    el.focus();
+    const img = document.createElement('img');
+    img.src = dataUrl;
+    img.alt = file.name || 'inline-image';
+    img.style.maxWidth = '100%';
+    img.style.height = 'auto';
+    const selection = window.getSelection();
+    if (selection && selection.rangeCount > 0) {
+      const range = selection.getRangeAt(0);
+      if (el.contains(range.commonAncestorContainer)) {
+        range.deleteContents();
+        range.insertNode(img);
+        range.setStartAfter(img);
+        range.collapse(true);
+        selection.removeAllRanges();
+        selection.addRange(range);
+      } else {
+        el.appendChild(img);
+      }
+    } else {
+      el.appendChild(img);
+    }
+    syncEditorContent();
+  };
+
+  const handleInlineImageInput = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    await insertInlineImageFile(file);
+  };
+
+  const handleEditorPaste = async (e: React.ClipboardEvent<HTMLDivElement>) => {
+    const files = Array.from(e.clipboardData?.files ?? []);
+    const imageFile = files.find((f) => f.type.startsWith('image/'));
+    if (imageFile) {
+      e.preventDefault();
+      await insertInlineImageFile(imageFile);
+    }
+  };
+
+  const handleFormDrop = async (e: React.DragEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setIsDraggingFiles(false);
+    const files = Array.from(e.dataTransfer?.files ?? []);
+    if (files.length > 0) {
+      await attachFiles(files);
     }
   };
 
@@ -374,7 +477,7 @@ export function ComposeModal({
       const bcc = parseList(bccRaw);
       const currentText = (editorRef.current?.innerText ?? bodyText).trim();
       const currentHtml = (editorRef.current?.innerHTML ?? bodyHtml).trim();
-      const hasRichMarkup = /<(?:b|strong|i|em|u|ul|ol|li|a\s)/i.test(currentHtml);
+      const hasRichMarkup = /<(?:b|strong|i|em|u|ul|ol|li|a\s|img\s)/i.test(currentHtml);
 
       if (actionMode !== 'DRAFT') {
         if (to.length === 0) {
@@ -511,7 +614,29 @@ export function ComposeModal({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-5 flex-1 overflow-y-auto flex flex-col gap-3">
+        <form
+          onSubmit={handleSubmit}
+          onDragOver={(e) => {
+            e.preventDefault();
+            if (!isDraggingFiles) setIsDraggingFiles(true);
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+              setIsDraggingFiles(false);
+            }
+          }}
+          onDrop={(e) => void handleFormDrop(e)}
+          className={`p-5 flex-1 overflow-y-auto flex flex-col gap-3 transition-colors ${
+            isDraggingFiles ? 'bg-[#ebf3fc]/60 dark:bg-[#132b45]/40' : ''
+          }`}
+        >
+          {isDraggingFiles && (
+            <div className="px-3 py-2.5 rounded-lg border-2 border-dashed border-[#0f6cbd] bg-[#ebf3fc] dark:bg-[#132b45] text-xs font-semibold text-[#0f6cbd] dark:text-[#62abf5] flex items-center justify-center gap-2">
+              <Upload className="w-4 h-4" />
+              <span>{t.dropFilesHint}</span>
+            </div>
+          )}
+
           {error && (
             <div
               role="alert"
@@ -529,11 +654,24 @@ export function ComposeModal({
                 onChange={(e) => setFromMailboxId(e.target.value)}
                 className="min-h-[44px] sm:min-h-[36px] px-3 py-1.5 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-sm text-[#242424] dark:text-[#f5f5f5] focus:outline-none focus:border-[#0f6cbd] dark:focus:border-[#479ef5]"
               >
-                {sendableMailboxes.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.displayName} ({m.primaryAddress})
-                  </option>
-                ))}
+                {sendableMailboxes.map((m) => {
+                  const delegation = activeSession?.delegatedMailboxes.find(
+                    (d) => d.mailboxId === m.id
+                  );
+                  const isOwned =
+                    !activeSession ||
+                    activeSession.mailboxIds.includes(m.id) ||
+                    m.ownerUserId === activeSession.userId;
+                  const delegateSuffix =
+                    !isOwned && delegation
+                      ? ` · ${delegation.accessLevel === 'SEND_ON_BEHALF' ? t.sendOnBehalfLabel : t.sendAsLabel}`
+                      : '';
+                  return (
+                    <option key={m.id} value={m.id}>
+                      {m.displayName} ({m.primaryAddress}){delegateSuffix}
+                    </option>
+                  );
+                })}
               </select>
             </label>
 
@@ -715,6 +853,22 @@ export function ComposeModal({
               >
                 <Link2 className="w-3.5 h-3.5" />
               </button>
+              <input
+                ref={inlineImageInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/gif,image/webp"
+                onChange={(e) => void handleInlineImageInput(e)}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => inlineImageInputRef.current?.click()}
+                title={t.insertInlineImageBtn}
+                aria-label={t.insertInlineImageBtn}
+                className="p-1.5 rounded hover:bg-[#e0e0e0] dark:hover:bg-[#2e2e2e] text-[#424242] dark:text-[#d6d6d6]"
+              >
+                <ImageIcon className="w-3.5 h-3.5" />
+              </button>
               <button
                 type="button"
                 onClick={() => execFormat('removeFormat')}
@@ -775,7 +929,8 @@ export function ComposeModal({
                 suppressContentEditableWarning
                 dir="auto"
                 onInput={syncEditorContent}
-                className="min-h-[150px] max-h-[320px] overflow-y-auto px-3 py-2.5 text-sm text-[#242424] dark:text-[#f5f5f5] focus:outline-none [&_ul]:list-disc [&_ul]:ps-5 [&_ol]:list-decimal [&_ol]:ps-5 [&_a]:text-[#0f6cbd] dark:[&_a]:text-[#62abf5] [&_a]:underline"
+                onPaste={(e) => void handleEditorPaste(e)}
+                className="min-h-[150px] max-h-[320px] overflow-y-auto px-3 py-2.5 text-sm text-[#242424] dark:text-[#f5f5f5] focus:outline-none [&_ul]:list-disc [&_ul]:ps-5 [&_ol]:list-decimal [&_ol]:ps-5 [&_a]:text-[#0f6cbd] dark:[&_a]:text-[#62abf5] [&_a]:underline [&_img]:max-w-full [&_img]:rounded"
               />
             </div>
           </div>
@@ -795,7 +950,7 @@ export function ComposeModal({
                 />
               </label>
               <span className="text-[11px] text-[#8a8886]">
-                {attachments.length}/{MAX_ATTACHMENTS}
+                {attachments.length}/{MAX_ATTACHMENTS} · {t.dropFilesHint}
               </span>
             </div>
 

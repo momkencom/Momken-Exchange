@@ -51,3 +51,28 @@
     font-family: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, monospace;
   }
 }
+
+@media print {
+  body {
+    background: #ffffff !important;
+    color: #111111 !important;
+  }
+  .print-hidden,
+  header,
+  nav,
+  aside {
+    display: none !important;
+  }
+  .print-area {
+    display: block !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    border: none !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    overflow: visible !important;
+    position: static !important;
+  }
+}
+

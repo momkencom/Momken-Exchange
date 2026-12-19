@@ -129,11 +129,9 @@ export async function deleteAttachmentBytes(objectKey: string): Promise<void> {
   }
 }
 
+import { sanitizeEmailHtml } from '@/packages/mail-core/src/index';
+
 export function sanitizeHtmlContent(rawHtml: string): string {
-  return rawHtml
-    .replace(/<(script|iframe|object|embed|style|link|meta|base|form|svg|math)[^>]*>[\s\S]*?<\/\1>/gi, '')
-    .replace(/<(script|iframe|object|embed|style|link|meta|base|form|svg|math)[^>]*\/?>/gi, '')
-    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-    .replace(/(href|src)\s*=\s*(["'])\s*(?:javascript|vbscript|data):[^"']*\2/gi, '$1="#"')
-    .replace(/(href|src)\s*=\s*(?:javascript|vbscript|data):[^\s>]*/gi, '$1="#"');
+  return sanitizeEmailHtml(rawHtml);
 }
+

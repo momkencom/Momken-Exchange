@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { revokeMcpToken } from '@/apps/mcp-server/src/index';
+import { ensureOAuthClientsHydrated, persistOAuthRuntime } from '@/lib/mcp-adapter';
 
 export const dynamic = 'force-dynamic';
 
 export async function POST(req: NextRequest) {
   try {
+    await ensureOAuthClientsHydrated();
     const contentType = req.headers.get('content-type') ?? '';
     let token = '';
 
@@ -24,6 +26,7 @@ export async function POST(req: NextRequest) {
     }
 
     const result = revokeMcpToken(token);
+    await persistOAuthRuntime();
     return NextResponse.json({ active: false, revoked: result.revoked }, { status: 200 });
   } catch (err) {
     return NextResponse.json(

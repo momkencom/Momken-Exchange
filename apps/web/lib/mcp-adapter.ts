@@ -1,10 +1,13 @@
 import crypto from 'node:crypto';
 import type { NextRequest } from 'next/server';
 import {
+  exportOAuthRuntimeState,
   hydrateOAuthClients,
+  hydrateOAuthRuntimeState,
   normalizeBaseUrl,
   verifyMcpBearerToken,
   type McpExchangeAdapter,
+  type OAuthRuntimeSnapshot,
   type VerifiedMcpToken,
 } from '@/apps/mcp-server/src/index';
 import {
@@ -15,8 +18,10 @@ import {
   getTenantDataset,
   listTenantApiKeys,
   loadPersistedOAuthClients,
+  loadPersistedOAuthRuntimeState,
   recordAuditLogDb,
   revokeTenantApiKey,
+  savePersistedOAuthRuntimeState,
   verifyApiKeyOrToken,
 } from '@/lib/exchange-store';
 import {
@@ -30,10 +35,21 @@ import {
 } from '@/lib/exchange-mutations';
 
 export async function ensureOAuthClientsHydrated(): Promise<void> {
-  const persisted = await loadPersistedOAuthClients();
-  if (persisted.length > 0) {
-    hydrateOAuthClients(persisted);
+  const [persistedClients, persistedRuntime] = await Promise.all([
+    loadPersistedOAuthClients(),
+    loadPersistedOAuthRuntimeState(),
+  ]);
+  if (persistedClients.length > 0) {
+    hydrateOAuthClients(persistedClients);
   }
+  if (persistedRuntime) {
+    hydrateOAuthRuntimeState(persistedRuntime as Partial<OAuthRuntimeSnapshot>);
+  }
+}
+
+export async function persistOAuthRuntime(): Promise<void> {
+  const snapshot = exportOAuthRuntimeState();
+  await savePersistedOAuthRuntimeState(snapshot);
 }
 
 export function resolveMcpIssuerOrigin(req: NextRequest): string {
@@ -208,6 +224,7 @@ export async function authenticateAnyRequest(req: NextRequest): Promise<
     return { ok: false, error: verified.error };
   }
 
+  await ensureOAuthClientsHydrated();
   const jwtCheck = verifyMcpBearerToken(authHeader);
   if (!jwtCheck.ok) {
     return { ok: false, error: jwtCheck.error };

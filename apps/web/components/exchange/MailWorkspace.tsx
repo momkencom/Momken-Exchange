@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   ArrowLeft,
+  Bookmark,
   CheckSquare,
   ChevronDown,
   ChevronRight,
@@ -16,6 +17,7 @@ import {
   FolderOpen,
   FolderPlus,
   Forward,
+  HelpCircle,
   Inbox,
   Layers,
   ListFilter,
@@ -23,6 +25,7 @@ import {
   Paperclip,
   PenSquare,
   Pin,
+  Printer,
   Reply,
   ReplyAll,
   Search,
@@ -38,13 +41,19 @@ import type {
   CustomFolderView,
   EmailImportance,
   EmailMessageView,
+  MailSnoozeRecord,
   MailboxSummary,
+  SavedSearchFilterView,
   SystemFolderType,
 } from '@/packages/types/src/index';
 import type { Locale } from '@/lib/i18n';
 import { UI_COPY } from '@/lib/i18n';
 import { formatUtcShortDateTime } from '@/lib/date-format';
-import { filterMessagesAdvanced } from '@/packages/mail-core/src/client';
+import {
+  buildEmlFromMessage,
+  filterMessagesAdvanced,
+  sanitizeEmailHtml,
+} from '@/packages/mail-core/src/client';
 
 interface MailWorkspaceProps {
   locale: Locale;
@@ -71,6 +80,18 @@ interface MailWorkspaceProps {
   ) => Promise<void>;
   onDispatchScheduled?: (messageId: string) => Promise<void>;
   onEmptyFolder?: (folder: 'JUNK' | 'DELETED') => Promise<void>;
+  snoozedMessages?: MailSnoozeRecord[];
+  savedFilters?: SavedSearchFilterView[];
+  onSnoozeMessage?: (messageId: string, snoozedUntilIso: string) => Promise<void>;
+  onWakeMessage?: (messageId: string) => Promise<void>;
+  onSaveSearchFilter?: (payload: {
+    name: string;
+    query: string;
+    folder?: SystemFolderType;
+    unreadOnly?: boolean;
+    hasAttachments?: boolean;
+  }) => Promise<void>;
+  onDeleteSavedFilter?: (filterId: string) => Promise<void>;
   onMutateMessages: (
     messageIds: string[],
     action:
@@ -115,7 +136,8 @@ function getAvatarTone(seed: string): string {
 }
 
 function buildSandboxedHtmlDoc(bodyHtml: string): string {
-  return `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;padding:0;font-family:system-ui,-apple-system,sans-serif;font-size:14px;line-height:1.6;color:#242424;word-break:break-word;}code{font-family:ui-monospace,monospace;background:#f3f2f1;padding:1px 4px;border-radius:3px;}ul{padding-inline-start:18px;margin:8px 0;}p{margin:0 0 10px 0;}</style></head><body>${bodyHtml}</body></html>`;
+  const safeHtml = sanitizeEmailHtml(bodyHtml);
+  return `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;padding:8px;font-family:system-ui,-apple-system,sans-serif;font-size:14px;line-height:1.6;color:#242424;word-break:break-word;}a{color:#0f6cbd;text-decoration:underline;}blockquote{margin:8px 0;padding-inline-start:12px;border-inline-start:3px solid #d1d1d1;color:#616161;}code,pre{font-family:ui-monospace,monospace;background:#f3f2f1;padding:1px 4px;border-radius:3px;}table{border-collapse:collapse;max-width:100%;}td,th{border:1px solid #e0e0e0;padding:4px 8px;}ul,ol{padding-inline-start:20px;margin:8px 0;}p{margin:0 0 10px 0;}</style></head><body dir="auto">${safeHtml}</body></html>`;
 }
 
 export function MailWorkspace({
@@ -136,6 +158,12 @@ export function MailWorkspace({
   onQuickReply,
   onDispatchScheduled,
   onEmptyFolder,
+  snoozedMessages = [],
+  savedFilters = [],
+  onSnoozeMessage,
+  onWakeMessage,
+  onSaveSearchFilter,
+  onDeleteSavedFilter,
   onMutateMessages,
 }: MailWorkspaceProps) {
   const t = UI_COPY[locale];
@@ -165,7 +193,41 @@ export function MailWorkspace({
   const [sendingQuickReply, setSendingQuickReply] = useState(false);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [confirmEmptyPending, setConfirmEmptyPending] = useState(false);
+  const [expandedThreadIds, setExpandedThreadIds] = useState<Record<string, boolean>>({});
+  const [snoozeMenuOpen, setSnoozeMenuOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [saveFilterOpen, setSaveFilterOpen] = useState(false);
+  const [savedFilterName, setSavedFilterName] = useState('');
   const searchInputRef = useRef<HTMLInputElement>(null);
+
+  const buildSnoozeIso = (preset: 'LATER' | 'TOMORROW' | 'NEXT_WEEK') => {
+    const now = new Date();
+    if (preset === 'LATER') {
+      return new Date(now.getTime() + 3 * 3600_000).toISOString();
+    }
+    if (preset === 'TOMORROW') {
+      const tomorrow = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1, 9, 0, 0));
+      return tomorrow.toISOString();
+    }
+    const day = now.getUTCDay();
+    const daysUntilMonday = (8 - day) % 7 || 7;
+    const nextMon = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + daysUntilMonday, 9, 0, 0));
+    return nextMon.toISOString();
+  };
+
+  const handleDownloadEml = (msg: EmailMessageView) => {
+    const eml = buildEmlFromMessage(msg);
+    const blob = new Blob([eml], { type: 'message/rfc822;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    const safeName = msg.subject.replace(/[^a-z0-9-_]+/gi, '_').slice(0, 48) || msg.id;
+    link.download = `${safeName}.eml`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
 
   const folderItems: Array<{
     key: SystemFolderType;
@@ -345,6 +407,12 @@ export function MailWorkspace({
       } else if (e.key === 'e' && activeMessage) {
         e.preventDefault();
         void onMutateMessages([activeMessage.id], 'MOVE_FOLDER', { targetFolder: 'ARCHIVE' });
+      } else if (e.key === '?') {
+        e.preventDefault();
+        setShortcutsOpen((prev) => !prev);
+      } else if (e.key === 'Escape') {
+        setShortcutsOpen(false);
+        setSnoozeMenuOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -842,6 +910,16 @@ export function MailWorkspace({
             <SlidersHorizontal className="w-3.5 h-3.5 text-[#0f6cbd] dark:text-[#479ef5]" />
             <span>{t.mailboxSettingsBtn}</span>
           </button>
+
+          <button
+            type="button"
+            onClick={() => setShortcutsOpen(true)}
+            aria-label={t.shortcutsTitle}
+            className="px-2.5 py-1.5 rounded-md text-xs font-medium text-[#424242] dark:text-[#d6d6d6] hover:bg-[#f0f0f0] dark:hover:bg-[#292929] inline-flex items-center gap-1 whitespace-nowrap transition-colors"
+          >
+            <HelpCircle className="w-3.5 h-3.5 text-[#0f6cbd] dark:text-[#479ef5]" />
+            <span>{t.shortcutsBtn}</span>
+          </button>
         </div>
 
         <div className="flex items-center gap-2 text-xs tabular-nums text-[#616161] dark:text-[#adadad] shrink-0">
@@ -881,7 +959,7 @@ export function MailWorkspace({
           aria-label={t.inbox}
           className={`${
             mobilePane === 'LIST' ? 'flex' : 'hidden lg:flex'
-          } lg:col-span-4 xl:col-span-4 lg:border-e border-[#e0e0e0] dark:border-[#2e2e2e] bg-white dark:bg-[#1f1f1f] flex-col`}
+          } print-hidden lg:col-span-4 xl:col-span-4 lg:border-e border-[#e0e0e0] dark:border-[#2e2e2e] bg-white dark:bg-[#1f1f1f] flex-col`}
         >
           <div className="px-3.5 pt-3 pb-0 border-b border-[#e0e0e0] dark:border-[#2e2e2e] flex flex-col gap-2">
             {/* Mobile Folder & Settings Row */}
@@ -1053,6 +1131,99 @@ export function MailWorkspace({
                     />
                   </div>
                 </div>
+              </div>
+            )}
+
+            {/* Saved Search Filters Strip */}
+            {(savedFilters.length > 0 || (onSaveSearchFilter && hasActiveFilters)) && (
+              <div className="flex flex-wrap items-center gap-1.5 pb-1 text-[11px]">
+                {savedFilters.length > 0 && (
+                  <span className="text-[#8a8886] text-[10px] uppercase font-semibold inline-flex items-center gap-1">
+                    <Bookmark className="w-3 h-3" />
+                    <span>{t.savedFiltersLabel}</span>
+                  </span>
+                )}
+                {savedFilters.map((flt) => (
+                  <span
+                    key={flt.id}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-[#242424] dark:text-[#e0e0e0]"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearchQuery(flt.query);
+                        setHasAttachmentsOnly(Boolean(flt.hasAttachments));
+                        setListFilter(flt.unreadOnly ? 'UNREAD' : 'ALL');
+                        if (flt.folder) {
+                          onSelectFolder(flt.folder, undefined);
+                        }
+                      }}
+                      className="font-medium hover:text-[#0f6cbd] dark:hover:text-[#62abf5]"
+                    >
+                      {flt.name}
+                    </button>
+                    {onDeleteSavedFilter && (
+                      <button
+                        type="button"
+                        onClick={() => void onDeleteSavedFilter(flt.id)}
+                        aria-label={`${t.deleteAction} ${flt.name}`}
+                        className="text-[#8a8886] hover:text-[#c50f1f]"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    )}
+                  </span>
+                ))}
+                {onSaveSearchFilter && hasActiveFilters && !saveFilterOpen && (
+                  <button
+                    type="button"
+                    onClick={() => setSaveFilterOpen(true)}
+                    className="px-2 py-0.5 rounded-full border border-dashed border-[#0f6cbd] text-[#0f6cbd] dark:text-[#62abf5] font-semibold inline-flex items-center gap-1"
+                  >
+                    <Bookmark className="w-3 h-3" />
+                    <span>{t.saveSearchBtn}</span>
+                  </button>
+                )}
+                {saveFilterOpen && onSaveSearchFilter && (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (!savedFilterName.trim()) return;
+                      await onSaveSearchFilter({
+                        name: savedFilterName.trim(),
+                        query: searchQuery.trim(),
+                        folder: selectedFolder === 'CUSTOM' ? undefined : selectedFolder,
+                        unreadOnly: listFilter === 'UNREAD',
+                        hasAttachments: hasAttachmentsOnly,
+                      });
+                      setSavedFilterName('');
+                      setSaveFilterOpen(false);
+                    }}
+                    className="inline-flex items-center gap-1"
+                  >
+                    <input
+                      type="text"
+                      required
+                      value={savedFilterName}
+                      onChange={(e) => setSavedFilterName(e.target.value)}
+                      placeholder={t.savedFilterNamePlaceholder}
+                      className="w-28 px-2 py-0.5 rounded border border-[#0f6cbd] bg-white dark:bg-[#141414] text-[11px]"
+                    />
+                    <button
+                      type="submit"
+                      className="px-2 py-0.5 rounded bg-[#0f6cbd] text-white font-semibold text-[10.5px]"
+                    >
+                      {t.addBtn}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSaveFilterOpen(false)}
+                      className="text-[#616161] px-1"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </form>
+                )}
               </div>
             )}
 
@@ -1317,7 +1488,7 @@ export function MailWorkspace({
           aria-label="Reading pane"
           className={`${
             mobilePane === 'DETAIL' ? 'flex' : 'hidden lg:flex'
-          } lg:col-span-5 xl:col-span-6 flex-col bg-[#faf9f8] dark:bg-[#141414]`}
+          } print-area lg:col-span-5 xl:col-span-6 flex-col bg-[#faf9f8] dark:bg-[#141414]`}
         >
           {!activeMessage ? (
             <div className="flex-1 flex flex-col items-center justify-center p-10 text-center gap-3">
@@ -1430,12 +1601,105 @@ export function MailWorkspace({
 
                     <button
                       type="button"
-                      onClick={() => onCreateTaskFromEmail(activeMessage)}
-                      className="px-2.5 py-1 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] text-xs font-medium text-[#424242] dark:text-[#d6d6d6] hover:bg-[#f0f0f0] dark:hover:bg-[#292929] inline-flex items-center gap-1"
+                      onClick={() => handleDownloadEml(activeMessage)}
+                      className="print-hidden px-2.5 py-1 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] text-xs font-medium text-[#424242] dark:text-[#d6d6d6] hover:bg-[#f0f0f0] dark:hover:bg-[#292929] inline-flex items-center gap-1"
                     >
-                      <CheckSquare className="w-3.5 h-3.5 text-[#0f6cbd] dark:text-[#479ef5]" />
-                      <span>{t.createTaskFromEmail}</span>
+                      <Download className="w-3.5 h-3.5 text-[#0f6cbd] dark:text-[#479ef5]" />
+                      <span>{t.downloadEmlBtn}</span>
                     </button>
+
+                    <button
+                      type="button"
+                      onClick={() => window.print()}
+                      className="print-hidden px-2.5 py-1 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] text-xs font-medium text-[#424242] dark:text-[#d6d6d6] hover:bg-[#f0f0f0] dark:hover:bg-[#292929] inline-flex items-center gap-1"
+                    >
+                      <Printer className="w-3.5 h-3.5 text-[#0f6cbd] dark:text-[#479ef5]" />
+                      <span>{t.printEmailBtn}</span>
+                    </button>
+
+                    {activeThreadMessages.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const allExpanded = activeThreadMessages.every(
+                            (m, i) => i === activeThreadMessages.length - 1 || expandedThreadIds[m.id]
+                          );
+                          const next: Record<string, boolean> = {};
+                          for (const m of activeThreadMessages) {
+                            next[m.id] = !allExpanded;
+                          }
+                          setExpandedThreadIds(next);
+                        }}
+                        className="print-hidden px-2.5 py-1 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] text-xs font-medium text-[#424242] dark:text-[#d6d6d6] hover:bg-[#f0f0f0] dark:hover:bg-[#292929] inline-flex items-center gap-1"
+                      >
+                        <Layers className="w-3.5 h-3.5 text-[#0f6cbd] dark:text-[#479ef5]" />
+                        <span>
+                          {activeThreadMessages.every(
+                            (m, i) => i === activeThreadMessages.length - 1 || expandedThreadIds[m.id]
+                          )
+                            ? t.collapseAllThreadBtn
+                            : t.expandAllThreadBtn}
+                        </span>
+                      </button>
+                    )}
+
+                      <button
+                        type="button"
+                        onClick={() => onCreateTaskFromEmail(activeMessage)}
+                        className="print-hidden px-2.5 py-1 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] text-xs font-medium text-[#424242] dark:text-[#d6d6d6] hover:bg-[#f0f0f0] dark:hover:bg-[#292929] inline-flex items-center gap-1"
+                      >
+                        <CheckSquare className="w-3.5 h-3.5 text-[#0f6cbd] dark:text-[#479ef5]" />
+                        <span>{t.createTaskFromEmail}</span>
+                      </button>
+
+                      {onSnoozeMessage && !activeMessage.categories.includes('Snoozed') && (
+                        <div className="relative print-hidden">
+                          <button
+                            type="button"
+                            onClick={() => setSnoozeMenuOpen((prev) => !prev)}
+                            className="px-2.5 py-1 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] text-xs font-medium text-[#424242] dark:text-[#d6d6d6] hover:bg-[#f0f0f0] dark:hover:bg-[#292929] inline-flex items-center gap-1"
+                          >
+                            <Clock className="w-3.5 h-3.5 text-[#0f6cbd] dark:text-[#479ef5]" />
+                            <span>{t.snoozeBtn}</span>
+                          </button>
+                          {snoozeMenuOpen && (
+                            <div className="absolute top-8 end-0 z-30 w-48 rounded-lg border border-[#d1d1d1] dark:border-[#3d3d3d] bg-white dark:bg-[#1f1f1f] shadow-lg py-1 text-xs">
+                              {(
+                                [
+                                  { id: 'LATER', label: t.snoozeLaterToday },
+                                  { id: 'TOMORROW', label: t.snoozeTomorrow },
+                                  { id: 'NEXT_WEEK', label: t.snoozeNextWeek },
+                                ] as const
+                              ).map((opt) => (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  onClick={async () => {
+                                    setSnoozeMenuOpen(false);
+                                    await onSnoozeMessage(activeMessage.id, buildSnoozeIso(opt.id));
+                                  }}
+                                  className="w-full px-3 py-1.5 text-start hover:bg-[#ebf3fc] dark:hover:bg-[#132b45] text-[#242424] dark:text-[#e0e0e0]"
+                                >
+                                  {opt.label}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {onWakeMessage &&
+                        (activeMessage.categories.includes('Snoozed') ||
+                          snoozedMessages.some((s) => s.messageId === activeMessage.id)) && (
+                          <button
+                            type="button"
+                            onClick={() => void onWakeMessage(activeMessage.id)}
+                            className="print-hidden px-2.5 py-1 rounded-md bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 text-xs font-semibold text-amber-800 dark:text-amber-300 inline-flex items-center gap-1"
+                          >
+                            <Clock className="w-3.5 h-3.5" />
+                            <span>{t.wakeMessageBtn}</span>
+                          </button>
+                        )}
                   </div>
                 </div>
 
@@ -1547,12 +1811,55 @@ export function MailWorkspace({
               <div className="flex-1 overflow-y-auto p-3 lg:p-5 flex flex-col gap-3">
                 {activeThreadMessages.map((threadMsg, idx) => {
                   const isLast = idx === activeThreadMessages.length - 1;
+                  const isExpanded = isLast || Boolean(expandedThreadIds[threadMsg.id]);
+                  if (!isExpanded) {
+                    return (
+                      <button
+                        key={threadMsg.id}
+                        type="button"
+                        onClick={() =>
+                          setExpandedThreadIds((prev) => ({ ...prev, [threadMsg.id]: true }))
+                        }
+                        className="w-full text-start rounded-lg border border-[#e6e6e6] dark:border-[#2e2e2e] bg-white dark:bg-[#1f1f1f] hover:bg-[#f5f5f5] dark:hover:bg-[#262626] px-4 py-3 flex items-center justify-between gap-3 transition-colors"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div
+                            className={`w-7 h-7 rounded-full flex items-center justify-center text-[10px] font-semibold shrink-0 ${getAvatarTone(
+                              threadMsg.fromAddress
+                            )}`}
+                          >
+                            {getInitials(threadMsg.fromName)}
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold text-[#242424] dark:text-white truncate">
+                              {threadMsg.fromName}
+                            </p>
+                            <p dir="auto" className="text-xs text-[#616161] dark:text-[#adadad] truncate">
+                              {threadMsg.snippet}
+                            </p>
+                          </div>
+                        </div>
+                        <span className="text-[11px] tabular-nums text-[#616161] dark:text-[#adadad] shrink-0">
+                          {formatShortTime(threadMsg.receivedAt)}
+                        </span>
+                      </button>
+                    );
+                  }
                   return (
                     <article
                       key={threadMsg.id}
                       className="rounded-lg border border-[#e6e6e6] dark:border-[#2e2e2e] bg-white dark:bg-[#1f1f1f] shadow-2xs p-4 lg:p-6 flex flex-col gap-4"
                     >
-                      <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-[#ededed] dark:border-[#292929]">
+                      <div
+                        className={`flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-[#ededed] dark:border-[#292929] ${
+                          !isLast ? 'cursor-pointer' : ''
+                        }`}
+                        onClick={() => {
+                          if (!isLast) {
+                            setExpandedThreadIds((prev) => ({ ...prev, [threadMsg.id]: false }));
+                          }
+                        }}
+                      >
                         <div className="flex items-center gap-3 min-w-0">
                           <div
                             className={`w-9 h-9 rounded-full flex items-center justify-center text-xs font-semibold shrink-0 ${getAvatarTone(
@@ -1719,7 +2026,7 @@ export function MailWorkspace({
                 {onQuickReply && activeMessage.folder !== 'DRAFTS' && (
                   <form
                     onSubmit={handleSendQuickReply}
-                    className="rounded-lg border border-[#e0e0e0] dark:border-[#2e2e2e] bg-white dark:bg-[#1f1f1f] p-3 flex flex-col gap-2 shadow-2xs"
+                    className="print-hidden rounded-lg border border-[#e0e0e0] dark:border-[#2e2e2e] bg-white dark:bg-[#1f1f1f] p-3 flex flex-col gap-2 shadow-2xs"
                   >
                     {/* Reply / Reply All mode switch + Canned Quick Responses */}
                     <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
@@ -1840,6 +2147,68 @@ export function MailWorkspace({
             </div>
             <div className="p-4 overflow-y-auto flex flex-col gap-4">
               {renderFolderListContent(() => setMobileFoldersOpen(false))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Keyboard Shortcuts Modal (?) */}
+      {shortcutsOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={t.shortcutsTitle}
+          onClick={() => setShortcutsOpen(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-xl border border-[#e0e0e0] dark:border-[#2e2e2e] bg-white dark:bg-[#1f1f1f] shadow-2xl overflow-hidden"
+          >
+            <div className="px-5 py-3 border-b border-[#e0e0e0] dark:border-[#2e2e2e] bg-[#fafafa] dark:bg-[#1b1b1b] flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <HelpCircle className="w-4 h-4 text-[#0f6cbd] dark:text-[#479ef5]" />
+                <h3 className="text-sm font-semibold text-[#242424] dark:text-white">
+                  {t.shortcutsTitle}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShortcutsOpen(false)}
+                aria-label={t.closeSettings}
+                className="p-1 rounded text-[#616161] hover:bg-[#ededed] dark:hover:bg-[#292929]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 flex flex-col gap-2.5 text-xs">
+              {(
+                [
+                  ['J / K', 'Next / Previous conversation'],
+                  ['C', t.newMessage],
+                  ['R', t.reply],
+                  ['E', t.moveToArchive],
+                  ['/', t.searchPlaceholder],
+                  ['⌘K / Ctrl+K', t.commandPaletteTitle],
+                  ['?', t.shortcutsTitle],
+                ] as const
+              ).map(([keyLabel, actionLabel]) => (
+                <div
+                  key={keyLabel}
+                  className="flex items-center justify-between gap-3 py-1 border-b border-[#ededed] dark:border-[#292929] last:border-b-0"
+                >
+                  <span className="text-[#424242] dark:text-[#d6d6d6]">{actionLabel}</span>
+                  <kbd
+                    dir="ltr"
+                    className="px-2 py-0.5 rounded border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] font-mono text-[11px] font-semibold text-[#242424] dark:text-white"
+                  >
+                    {keyLabel}
+                  </kbd>
+                </div>
+              ))}
+              <p className="text-[11px] text-[#616161] dark:text-[#adadad] pt-2">
+                {t.shortcutsHint}
+              </p>
             </div>
           </div>
         </div>

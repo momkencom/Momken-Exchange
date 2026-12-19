@@ -16,6 +16,8 @@ import type {
   EmailMessageView,
   EmailRuleView,
   MailDeliveryView,
+  MailboxAccessLevel,
+  MailboxDelegationEntry,
   MailboxPreferencesView,
   MailboxSummary,
   MailboxType,
@@ -243,7 +245,7 @@ export async function getTenantDataset(organizationId: string): Promise<Exchange
       include: {
         aliases: { orderBy: { createdAt: 'asc' } },
         ownerUser: { include: { profile: true } },
-        permissions: { include: { user: true } },
+        permissions: { include: { user: { include: { profile: true } } } },
       },
       orderBy: { createdAt: 'asc' },
     }),
@@ -362,10 +364,17 @@ export async function getTenantDataset(organizationId: string): Promise<Exchange
     const permDelegates = m.permissions.map((p) => p.user.email.toLowerCase());
     const jsonDelegates = asStringArray(m.delegatesJson).map((e) => e.toLowerCase());
     const mergedDelegates = Array.from(new Set([...jsonDelegates, ...permDelegates]));
+    const delegations: MailboxDelegationEntry[] = m.permissions.map((p) => ({
+      userId: p.userId,
+      userEmail: p.user.email.toLowerCase(),
+      displayName: p.user.profile?.displayName ?? p.user.email,
+      accessLevel: p.accessLevel as MailboxAccessLevel,
+    }));
 
     return {
       id: m.id,
       organizationId: m.organizationId,
+      ownerUserId: m.ownerUserId ?? undefined,
       type: m.type as MailboxType,
       primaryAddress: m.primaryAddress,
       displayName: m.displayName,
@@ -375,6 +384,7 @@ export async function getTenantDataset(organizationId: string): Promise<Exchange
       usedMb: Math.round(Number(m.usedBytes) / (1024 * 1024)),
       litigationHold: m.litigationHold,
       delegates: mergedDelegates,
+      delegations,
       aliases: m.aliases.map((a) => a.address),
     };
   });
@@ -1405,3 +1415,40 @@ export async function savePersistedOAuthClient(client: Record<string, unknown>):
     });
   }
 }
+
+export async function loadPersistedOAuthRuntimeState(): Promise<Record<string, unknown> | null> {
+  try {
+    const row = await prisma.systemSetting.findFirst({
+      where: { organizationId: null, key: 'mcp_oauth_runtime' },
+    });
+    if (!row || !row.valueJson || typeof row.valueJson !== 'object' || Array.isArray(row.valueJson)) {
+      return null;
+    }
+    return row.valueJson as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+export async function savePersistedOAuthRuntimeState(snapshot: unknown): Promise<void> {
+  const payload = snapshot as Prisma.InputJsonValue;
+  const existing = await prisma.systemSetting.findFirst({
+    where: { organizationId: null, key: 'mcp_oauth_runtime' },
+    select: { id: true },
+  });
+  if (existing) {
+    await prisma.systemSetting.update({
+      where: { id: existing.id },
+      data: { valueJson: payload },
+    });
+  } else {
+    await prisma.systemSetting.create({
+      data: {
+        organizationId: null,
+        key: 'mcp_oauth_runtime',
+        valueJson: payload,
+      },
+    });
+  }
+}
+

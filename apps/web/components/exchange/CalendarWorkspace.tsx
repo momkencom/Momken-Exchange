@@ -1,16 +1,19 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Calendar as CalendarIcon,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Download,
   MapPin,
   Plus,
   Repeat,
   Trash2,
+  Upload,
   Users,
 } from 'lucide-react';
 import type {
@@ -21,7 +24,9 @@ import type {
 import { buildUtcWorkWeek, formatUtcFullDateTime, formatUtcTime } from '@/lib/date-format';
 import {
   checkCalendarFreeBusyConflicts,
+  expandCalendarOccurrencesForWeek,
   generateIcsEvent,
+  parseIcsEvents,
 } from '@/packages/mail-core/src/client';
 import { UI_COPY, type Locale } from '@/lib/i18n';
 
@@ -70,16 +75,58 @@ export function CalendarWorkspace({
   const [attendeesRaw, setAttendeesRaw] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [selectedEventId, setSelectedEventId] = useState<string | null>(events[0]?.id ?? null);
+  const [weekOffset, setWeekOffset] = useState(0);
+  const [importNotice, setImportNotice] = useState<string | null>(null);
+  const icsInputRef = useRef<HTMLInputElement>(null);
+
+  const handleImportIcs = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (file.size > 1_048_576) {
+      setImportNotice('ICS file exceeds 1 MB limit.');
+      return;
+    }
+    const text = await file.text();
+    const parsed = parseIcsEvents(text, 25);
+    if (parsed.length === 0) {
+      setImportNotice(t.importIcsEmptyNotice);
+      return;
+    }
+    let count = 0;
+    for (const evt of parsed) {
+      await onCreateEvent({
+        organizationId,
+        title: evt.title,
+        location: evt.location,
+        startAt: evt.startAt,
+        endAt: evt.endAt,
+        showAs: 'BUSY',
+        recurrence: evt.recurrence,
+        attendeeEmails: evt.attendeeEmails,
+      });
+      count += 1;
+    }
+    setImportNotice(`${t.importIcsSuccessPrefix} ${count}`);
+  };
 
   const rooms = mailboxes.filter((m) => m.type === 'ROOM' || m.type === 'EQUIPMENT');
   const primaryUserEmail = mailboxes[0]?.primaryAddress ?? '';
 
   const weekDays = useMemo(() => {
-    return buildUtcWorkWeek(events[0]?.startAt, locale).map((day) => ({
+    const baseIso = events[0]?.startAt ?? new Date().toISOString();
+    const baseTs = Date.parse(baseIso);
+    const shiftedAnchor = Number.isNaN(baseTs)
+      ? new Date().toISOString()
+      : new Date(baseTs + weekOffset * 7 * 86_400_000).toISOString();
+    const builtDays = buildUtcWorkWeek(shiftedAnchor, locale);
+    const weekStartIso = `${builtDays[0].isoDate}T00:00:00.000Z`;
+    const expanded = expandCalendarOccurrencesForWeek(events, weekStartIso);
+    return builtDays.map((day) => ({
       ...day,
-      events: events.filter((evt) => evt.startAt.slice(0, 10) === day.isoDate),
+      events: expanded.filter((evt) => evt.startAt.slice(0, 10) === day.isoDate),
     }));
-  }, [events, locale]);
+  }, [events, locale, weekOffset]);
 
   const selectedWeekEvent = useMemo(() => {
     return events.find((e) => e.id === selectedEventId) ?? null;
@@ -167,32 +214,99 @@ export function CalendarWorkspace({
               {t.calendarSubtitle}
             </p>
           </div>
-          <div className="flex items-center gap-4">
-            {(
-              [
-                { id: 'WEEK', label: t.workWeekTab },
-                { id: 'AGENDA', label: `${t.agendaTab} (${events.length})` },
-                { id: 'ROOMS', label: `${t.roomsTab} (${rooms.length})` },
-              ] as const
-            ).map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setViewMode(tab.id)}
-                className={`min-h-[38px] lg:min-h-[32px] pb-1 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap ${
-                  viewMode === tab.id
-                    ? 'border-[#0f6cbd] dark:border-[#479ef5] text-[#0f6cbd] dark:text-[#62abf5]'
-                    : 'border-transparent text-[#616161] dark:text-[#adadad] hover:text-[#242424] dark:hover:text-white'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
+          <div className="flex flex-wrap items-center gap-3">
+            <input
+              ref={icsInputRef}
+              type="file"
+              accept=".ics,text/calendar"
+              onChange={(e) => void handleImportIcs(e)}
+              className="hidden"
+            />
+            <button
+              type="button"
+              onClick={() => icsInputRef.current?.click()}
+              className="min-h-[34px] px-2.5 py-1 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] hover:bg-[#f0f0f0] dark:hover:bg-[#292929] text-xs font-medium text-[#242424] dark:text-[#e0e0e0] inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <Upload className="w-3.5 h-3.5 text-[#0f6cbd] dark:text-[#479ef5]" />
+              <span>{t.importIcsBtn}</span>
+            </button>
+            <div className="flex items-center gap-4">
+              {(
+                [
+                  { id: 'WEEK', label: t.workWeekTab },
+                  { id: 'AGENDA', label: `${t.agendaTab} (${events.length})` },
+                  { id: 'ROOMS', label: `${t.roomsTab} (${rooms.length})` },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setViewMode(tab.id)}
+                  className={`min-h-[38px] lg:min-h-[32px] pb-1 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap ${
+                    viewMode === tab.id
+                      ? 'border-[#0f6cbd] dark:border-[#479ef5] text-[#0f6cbd] dark:text-[#62abf5]'
+                      : 'border-transparent text-[#616161] dark:text-[#adadad] hover:text-[#242424] dark:hover:text-white'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
+        {importNotice && (
+          <div
+            role="status"
+            className="px-3 py-2 rounded-md border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-xs text-emerald-800 dark:text-emerald-200 flex items-center justify-between gap-2"
+          >
+            <span>{importNotice}</span>
+            <button
+              type="button"
+              onClick={() => setImportNotice(null)}
+              className="text-xs font-semibold underline"
+            >
+              OK
+            </button>
+          </div>
+        )}
 
         {viewMode === 'WEEK' ? (
           <div className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="inline-flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setWeekOffset((w) => w - 1)}
+                  className="min-h-[32px] px-2.5 py-1 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] hover:bg-[#f0f0f0] dark:hover:bg-[#292929] text-xs font-medium inline-flex items-center gap-1"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5 rtl:rotate-180" />
+                  <span>{t.prevWeekBtn}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setWeekOffset(0)}
+                  className={`min-h-[32px] px-2.5 py-1 rounded-md border text-xs font-semibold ${
+                    weekOffset === 0
+                      ? 'border-[#0f6cbd] bg-[#ebf3fc] dark:bg-[#132b45] text-[#0f6cbd] dark:text-[#62abf5]'
+                      : 'border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-[#424242] dark:text-[#d6d6d6]'
+                  }`}
+                >
+                  {t.todayWeekBtn}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setWeekOffset((w) => w + 1)}
+                  className="min-h-[32px] px-2.5 py-1 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] hover:bg-[#f0f0f0] dark:hover:bg-[#292929] text-xs font-medium inline-flex items-center gap-1"
+                >
+                  <span>{t.nextWeekBtn}</span>
+                  <ChevronRight className="w-3.5 h-3.5 rtl:rotate-180" />
+                </button>
+              </div>
+              <span className="text-xs font-mono text-[#616161] dark:text-[#adadad]">
+                {weekDays[0]?.isoDate} – {weekDays[weekDays.length - 1]?.isoDate}
+              </span>
+            </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-5 gap-2.5">
               {weekDays.map((day) => (
                 <div
@@ -220,12 +334,12 @@ export function CalendarWorkspace({
                   ) : (
                     <div className="flex flex-col gap-2">
                       {day.events.map((evt) => {
-                        const isSelected = selectedWeekEvent?.id === evt.id;
+                        const isSelected = selectedWeekEvent?.id === evt.sourceEventId;
                         return (
                           <button
-                            key={evt.id}
+                            key={evt.occurrenceId}
                             type="button"
-                            onClick={() => setSelectedEventId(evt.id)}
+                            onClick={() => setSelectedEventId(evt.sourceEventId)}
                             aria-pressed={isSelected}
                             className={`w-full text-start rounded-md p-2 flex flex-col gap-1 border transition-colors ${
                               isSelected
@@ -233,12 +347,20 @@ export function CalendarWorkspace({
                                 : 'bg-[#ebf3fc] dark:bg-[#132b45] border-[#cfe4fa] dark:border-[#1f446b] hover:border-[#0f6cbd]/60'
                             }`}
                           >
-                            <p
-                              dir="auto"
-                              className="text-xs font-semibold text-[#0c3b5e] dark:text-[#82c0fa] leading-snug text-start"
-                            >
-                              {evt.title}
-                            </p>
+                            <div className="flex items-start justify-between gap-1 w-full">
+                              <p
+                                dir="auto"
+                                className="text-xs font-semibold text-[#0c3b5e] dark:text-[#82c0fa] leading-snug text-start"
+                              >
+                                {evt.event.title}
+                              </p>
+                              {evt.isRecurringInstance && (
+                                <Repeat
+                                  aria-label={t.recurringBadge}
+                                  className="w-3 h-3 text-[#0f6cbd] dark:text-[#62abf5] shrink-0 mt-0.5"
+                                />
+                              )}
+                            </div>
                             <p className="text-[11px] tabular-nums text-[#0f6cbd] dark:text-[#62abf5]">
                               {formatUtcTime(evt.startAt, locale)}
                             </p>
@@ -246,7 +368,7 @@ export function CalendarWorkspace({
                               dir="auto"
                               className="text-[11px] text-[#424242] dark:text-[#d6d6d6] truncate text-start w-full"
                             >
-                              {evt.location}
+                              {evt.event.location}
                             </p>
                           </button>
                         );

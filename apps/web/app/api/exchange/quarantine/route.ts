@@ -9,6 +9,7 @@ import {
   rejectQuarantinedMessageDb,
 } from '@/apps/web/lib/exchange-mutations';
 import { sanitizeHtmlContent } from '@/lib/attachment-storage';
+import { authorizeRouteAccess } from '@/lib/auth-session';
 
 export const dynamic = 'force-dynamic';
 
@@ -27,6 +28,15 @@ export async function GET(req: NextRequest) {
     }
 
     const { organizationId } = parsedQuery.data;
+    const rbac = await authorizeRouteAccess({
+      req,
+      organizationId,
+      allowedRoles: ['ORG_ADMIN', 'SECURITY_AUDITOR', 'HELPDESK'],
+      enforceCsrf: false,
+    });
+    if (!rbac.ok) {
+      return NextResponse.json({ error: rbac.error }, { status: rbac.status });
+    }
 
     // Fetch ALL JUNK folders across every mailbox in the tenant (fixes multi-mailbox bug)
     const junkFolders = await prisma.folder.findMany({
@@ -157,6 +167,17 @@ export async function POST(req: NextRequest) {
     const { organizationId, messageId, messageIds, action, targetFolder, reason, actorEmail } =
       parsed.data;
 
+    const rbac = await authorizeRouteAccess({
+      req,
+      organizationId,
+      allowedRoles: ['ORG_ADMIN', 'SECURITY_AUDITOR', 'HELPDESK'],
+      enforceCsrf: true,
+    });
+    if (!rbac.ok) {
+      return NextResponse.json({ error: rbac.error }, { status: rbac.status });
+    }
+    const effectiveActor = rbac.session.email ?? actorEmail ?? 'admin@vanguard-exchange.local';
+
     const targetIds = Array.from(
       new Set([...(messageId ? [messageId] : []), ...(messageIds ?? [])])
     );
@@ -171,7 +192,7 @@ export async function POST(req: NextRequest) {
             organizationId,
             messageId: id,
             targetFolder: targetFolder ?? 'INBOX',
-            actorEmail: actorEmail ?? 'admin@vanguard-exchange.local',
+            actorEmail: effectiveActor,
           });
           processed.push({ messageId: id, status: 'RELEASED' });
         } else {
@@ -179,7 +200,7 @@ export async function POST(req: NextRequest) {
             organizationId,
             messageId: id,
             reason: reason ?? 'Rejected by security administrator',
-            actorEmail: actorEmail ?? 'admin@vanguard-exchange.local',
+            actorEmail: effectiveActor,
           });
           processed.push({ messageId: id, status: 'REJECTED' });
         }

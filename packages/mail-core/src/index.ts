@@ -11,14 +11,27 @@ import { normalizeEmailAddress } from './client';
 export { signIngestionPayload, verifyIngestionSignature } from './hmac-signer';
 
 export {
+  buildEmlFromMessage,
   checkCalendarFreeBusyConflicts,
+  escapeCsvCell,
+  expandCalendarOccurrencesForWeek,
   filterMessagesAdvanced,
+  generateDomainBindZone,
+  generateDomainDnsCsv,
   generateIcsEvent,
+  generateVCard,
+  generateVCardBundle,
   normalizeEmailAddress,
   parseEmailSearchQuery,
+  parseIcsEvents,
+  parseVCards,
+  sanitizeEmailHtml,
   type AdvancedMailFilter,
+  type CalendarOccurrenceView,
   type FreeBusyConflict,
+  type ParsedIcsEvent,
   type ParsedSearchQuery,
+  type ParsedVCard,
 } from './client';
 
 const DANGEROUS_EXTENSIONS = new Set([

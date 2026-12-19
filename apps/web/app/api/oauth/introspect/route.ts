@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { verifyMcpBearerToken } from '@/apps/mcp-server/src/index';
+import { ensureOAuthClientsHydrated } from '@/lib/mcp-adapter';
 
 export const dynamic = 'force-dynamic';
 
 export async function POST(req: NextRequest) {
   try {
+    await ensureOAuthClientsHydrated();
     const contentType = req.headers.get('content-type') ?? '';
     let token = '';
 

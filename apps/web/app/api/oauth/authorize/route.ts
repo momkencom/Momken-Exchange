@@ -4,7 +4,11 @@ import {
   validateAuthorizeRequest,
 } from '@/apps/mcp-server/src/index';
 import { getDefaultOrganizationId, getTenantDataset } from '@/lib/exchange-store';
-import { ensureOAuthClientsHydrated, resolveMcpIssuerOrigin } from '@/lib/mcp-adapter';
+import {
+  ensureOAuthClientsHydrated,
+  persistOAuthRuntime,
+  resolveMcpIssuerOrigin,
+} from '@/lib/mcp-adapter';
 
 export const dynamic = 'force-dynamic';
 
@@ -129,6 +133,8 @@ export async function POST(req: NextRequest) {
       organizationId: dataset.organization.id,
       userEmail: matchedMailbox.primaryAddress,
     });
+
+    await persistOAuthRuntime();
 
     redirectTarget.searchParams.set('code', code);
     if (body.state) {

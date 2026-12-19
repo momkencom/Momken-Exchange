@@ -7,6 +7,7 @@ import {
   revokeTenantApiKey,
 } from '@/lib/exchange-store';
 import { authenticateAnyRequest } from '@/lib/mcp-adapter';
+import { authorizeRouteAccess, verifyCookieCsrfOrigin } from '@/lib/auth-session';
 
 export const dynamic = 'force-dynamic';
 
@@ -17,7 +18,10 @@ const CreateApiKeySchema = z.object({
   createdBy: z.string().email().optional(),
 });
 
-async function verifyOptionalAuth(req: NextRequest): Promise<
+async function verifyOptionalAuth(
+  req: NextRequest,
+  organizationId?: string
+): Promise<
   | { ok: true; organizationId?: string; actor?: string }
   | { ok: false; response: NextResponse }
 > {
@@ -27,32 +31,56 @@ async function verifyOptionalAuth(req: NextRequest): Promise<
     req.headers.has('x-setup-token') ||
     req.headers.has('x-vanguard-token');
 
-  if (!hasExplicitCred) {
-    return { ok: true };
+  if (hasExplicitCred) {
+    const auth = await authenticateAnyRequest(req);
+    if (!auth.ok) {
+      return {
+        ok: false,
+        response: NextResponse.json(
+          { error: 'unauthorized', error_description: auth.error },
+          { status: 401 }
+        ),
+      };
+    }
+    return { ok: true, organizationId: auth.token.org, actor: auth.token.sub };
   }
 
-  const auth = await authenticateAnyRequest(req);
-  if (!auth.ok) {
-    return {
-      ok: false,
-      response: NextResponse.json(
-        { error: 'unauthorized', error_description: auth.error },
-        { status: 401 }
-      ),
-    };
+  const csrf = verifyCookieCsrfOrigin({
+    method: req.method,
+    origin: req.headers.get('origin'),
+    host: req.headers.get('host'),
+    forwardedHost: req.headers.get('x-forwarded-host'),
+    requestedWith: req.headers.get('x-requested-with'),
+  });
+  if (!csrf.ok) {
+    return { ok: false, response: NextResponse.json({ error: csrf.error }, { status: 403 }) };
   }
 
-  return { ok: true, organizationId: auth.token.org, actor: auth.token.sub };
+  const orgId = organizationId || (await getDefaultOrganizationId()) || '';
+  if (!orgId) return { ok: true };
+
+  const rbac = await authorizeRouteAccess({
+    req,
+    organizationId: orgId,
+    allowedRoles: ['ORG_ADMIN', 'SECURITY_AUDITOR'],
+    enforceCsrf: false,
+  });
+  if (!rbac.ok) {
+    return { ok: false, response: NextResponse.json({ error: rbac.error }, { status: rbac.status }) };
+  }
+  return {
+    ok: true,
+    organizationId: rbac.session.organizationId,
+    actor: rbac.session.email ?? undefined,
+  };
 }
 
 export async function GET(req: NextRequest) {
-  const auth = await verifyOptionalAuth(req);
+  const requestedOrg = req.nextUrl.searchParams.get('organizationId')?.trim();
+  const auth = await verifyOptionalAuth(req, requestedOrg);
   if (!auth.ok) return auth.response;
 
-  const orgId =
-    req.nextUrl.searchParams.get('organizationId')?.trim() ||
-    auth.organizationId ||
-    (await getDefaultOrganizationId());
+  const orgId = requestedOrg || auth.organizationId || (await getDefaultOrganizationId());
 
   if (!orgId) {
     return NextResponse.json({ organizationId: '', keys: [] });
@@ -71,9 +99,6 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const auth = await verifyOptionalAuth(req);
-  if (!auth.ok) return auth.response;
-
   try {
     const raw = await req.json();
     const parsed = CreateApiKeySchema.safeParse(raw);
@@ -83,6 +108,9 @@ export async function POST(req: NextRequest) {
         { status: 400 }
       );
     }
+
+    const auth = await verifyOptionalAuth(req, parsed.data.organizationId);
+    if (!auth.ok) return auth.response;
 
     const orgId =
       parsed.data.organizationId ||
@@ -123,13 +151,11 @@ export async function POST(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
-  const auth = await verifyOptionalAuth(req);
+  const requestedOrg = req.nextUrl.searchParams.get('organizationId')?.trim();
+  const auth = await verifyOptionalAuth(req, requestedOrg);
   if (!auth.ok) return auth.response;
 
-  const orgId =
-    req.nextUrl.searchParams.get('organizationId')?.trim() ||
-    auth.organizationId ||
-    (await getDefaultOrganizationId());
+  const orgId = requestedOrg || auth.organizationId || (await getDefaultOrganizationId());
   const keyId = req.nextUrl.searchParams.get('keyId')?.trim();
 
   if (!orgId) {

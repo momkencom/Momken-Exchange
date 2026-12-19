@@ -14,6 +14,7 @@ export interface OutboundMailPayload {
   inReplyTo?: string;
   references?: string[];
   importance?: EmailImportance;
+  headers?: Record<string, string>;
   attachments?: Array<{
     filename: string;
     content: Buffer | string;
@@ -310,6 +311,7 @@ export class OutboundRelayService {
       headers: {
         'X-Vanguard-Organization-Id': payload.organizationId,
         'X-Mailer': 'Vanguard Exchange Transport 1.0',
+        ...(payload.headers ?? {}),
       },
       attachments: payload.attachments,
     });

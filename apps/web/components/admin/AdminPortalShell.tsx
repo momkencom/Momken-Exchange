@@ -13,6 +13,7 @@ import {
   Moon,
   Plug,
   Rocket,
+  Scale,
   Server,
   Shield,
   ShieldAlert,
@@ -21,7 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import type { NestDomainModuleSpec } from '@/packages/types/src/index';
+import type { AuthSessionSummary, NestDomainModuleSpec } from '@/packages/types/src/index';
 import type { ExchangeTenantDataset } from '@/lib/exchange-store';
 import {
   LOCALE_STORAGE_KEY,
@@ -33,6 +34,11 @@ import { AdminCenterWorkspace, type AdminTab } from '@/components/exchange/Admin
 import { SmtpTransportConsole } from '@/components/exchange/SmtpTransportConsole';
 import { McpOAuthConsole } from '@/components/exchange/McpOAuthConsole';
 import { FirstSetupWizard } from '@/components/exchange/FirstSetupWizard';
+import {
+  AuthSessionControl,
+  SignInGateModal,
+  type TenantAuthUserItem,
+} from '@/components/exchange/AuthSessionControl';
 
 type AdminPortalSection = AdminTab | 'TRANSPORT' | 'MCP' | 'SETUP';
 
@@ -67,6 +73,9 @@ export function AdminPortalShell({
   const [mobilePrefsOpen, setMobilePrefsOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [quarantineVersion, setQuarantineVersion] = useState(0);
+  const [activeSession, setActiveSession] = useState<AuthSessionSummary | null>(null);
+  const [tenantUsers, setTenantUsers] = useState<TenantAuthUserItem[]>([]);
+  const [signInModalOpen, setSignInModalOpen] = useState(false);
   const notificationsRef = useRef<HTMLDivElement>(null);
 
   const t = UI_COPY[locale];
@@ -130,6 +139,33 @@ export function AdminPortalShell({
     },
     [activeOrgId]
   );
+
+  useEffect(() => {
+    if (!activeOrgId) return;
+    let cancelled = false;
+    async function loadAdminAuth() {
+      try {
+        const res = await fetch(
+          `/api/exchange/auth?organizationId=${encodeURIComponent(activeOrgId)}`,
+          { cache: 'no-store' }
+        );
+        if (!cancelled && res.ok) {
+          const data = (await res.json()) as {
+            session: AuthSessionSummary;
+            users: TenantAuthUserItem[];
+          };
+          setActiveSession(data.session);
+          setTenantUsers(data.users ?? []);
+        }
+      } catch {
+        // Ignore transient network errors
+      }
+    }
+    void loadAdminAuth();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeOrgId]);
 
   useEffect(() => {
     if (!activeOrgId) return;
@@ -243,6 +279,7 @@ export function AdminPortalShell({
       icon: ShieldAlert,
       badgeCount: quarantinedCount,
     },
+    { key: 'COMPLIANCE', label: t.navCompliance, shortLabel: t.adminShortCompliance, icon: Scale },
     { key: 'TRANSPORT', label: t.adminTransport, shortLabel: t.adminShortTransport, icon: Server },
     { key: 'MCP', label: t.adminMcp, shortLabel: t.adminShortMcp, icon: Plug },
     { key: 'SETUP', label: t.adminSetup, shortLabel: t.adminShortSetup, icon: Rocket },
@@ -254,7 +291,7 @@ export function AdminPortalShell({
   return (
     <div className="min-h-screen flex flex-col bg-[#f5f5f5] dark:bg-[#141414] text-[#242424] dark:text-[#f5f5f5]">
       {/* Dedicated System Administration Suite Header (Charcoal Admin Chrome) */}
-      <header className="sticky top-0 z-30 h-[52px] md:h-12 bg-[#201f1e] dark:bg-[#0d0d0d] text-white px-3 md:px-6 flex items-center justify-between gap-2 md:gap-8 shrink-0 border-b border-white/10">
+      <header className="sticky top-0 z-30 h-[52px] md:h-12 bg-[#201f1e] dark:bg-[#0d0d0d] text-white px-3 md:px-6 flex items-center justify-between gap-2 md:gap-4 shrink-0 border-b border-white/10">
         <div className="flex items-center gap-2 min-w-0 shrink-0">
           <span className="font-display text-sm md:text-[15px] font-semibold tracking-tight text-white whitespace-nowrap shrink-0">
             <span className="sm:hidden">{t.adminBrandShort}</span>
@@ -262,8 +299,8 @@ export function AdminPortalShell({
           </span>
         </div>
 
-        <nav aria-label={t.adminBrand} className="hidden lg:flex items-center gap-3.5 overflow-x-auto">
-          {navItems.slice(0, 8).map((item) => {
+        <nav aria-label={t.adminBrand} className="hidden lg:flex items-center gap-3 overflow-x-auto">
+          {navItems.slice(0, 9).map((item) => {
             const active = section === item.key;
             return (
               <button
@@ -288,6 +325,21 @@ export function AdminPortalShell({
         </nav>
 
         <div ref={notificationsRef} className="flex items-center gap-1.5 md:gap-2 shrink-0 min-w-0 relative">
+          <div className="hidden md:flex">
+            <AuthSessionControl
+              locale={locale}
+              organizationId={activeOrgId}
+              session={activeSession}
+              users={tenantUsers}
+              onSessionUpdated={(nextSession, nextUsers) => {
+                setActiveSession(nextSession);
+                if (nextUsers) setTenantUsers(nextUsers);
+                void refreshWorkspace(activeOrgId);
+              }}
+              onOpenSignIn={() => setSignInModalOpen(true)}
+              variant="header-dark"
+            />
+          </div>
           <button
             type="button"
             onClick={() => setNotificationsOpen((prev) => !prev)}
@@ -533,6 +585,12 @@ export function AdminPortalShell({
                   domainBoundaries={domainBoundaries}
                   activeTab={section}
                   quarantineVersion={quarantineVersion}
+                  activeSession={activeSession}
+                  tenantUsers={tenantUsers}
+                  onAuthUpdated={(nextSession, nextUsers) => {
+                    setActiveSession(nextSession);
+                    if (nextUsers) setTenantUsers(nextUsers);
+                  }}
                   onTabChange={(next) => setSection(next)}
                   onOpenTransport={() => setSection('TRANSPORT')}
                   hideHeader
@@ -649,6 +707,23 @@ export function AdminPortalShell({
           </div>
         </div>
       )}
+
+      <SignInGateModal
+        locale={locale}
+        organizationId={activeOrgId}
+        open={
+          signInModalOpen ||
+          Boolean(activeSession?.enforceLoginGate && !activeSession.authenticated)
+        }
+        requiredByGate={Boolean(activeSession?.enforceLoginGate && !activeSession.authenticated)}
+        defaultEmail={tenantUsers[0]?.email ?? `admin@${dataset.organization.primaryDomain}`}
+        onClose={() => setSignInModalOpen(false)}
+        onSignedIn={(nextSession, nextUsers) => {
+          setActiveSession(nextSession);
+          if (nextUsers) setTenantUsers(nextUsers);
+          void refreshWorkspace(activeOrgId);
+        }}
+      />
     </div>
   );
 }

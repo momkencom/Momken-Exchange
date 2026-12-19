@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { exchangeOAuthToken } from '@/apps/mcp-server/src/index';
 import { getDefaultOrganizationId } from '@/lib/exchange-store';
-import { ensureOAuthClientsHydrated, resolveMcpIssuerOrigin } from '@/lib/mcp-adapter';
+import {
+  ensureOAuthClientsHydrated,
+  persistOAuthRuntime,
+  resolveMcpIssuerOrigin,
+} from '@/lib/mcp-adapter';
 
 export const dynamic = 'force-dynamic';
 
@@ -69,6 +73,7 @@ export async function POST(req: NextRequest) {
     });
 
     if (!result.ok) {
+      await persistOAuthRuntime();
       return NextResponse.json(
         {
           error: result.error,
@@ -84,6 +89,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    await persistOAuthRuntime();
     return NextResponse.json(result.body, {
       status: 200,
       headers: {

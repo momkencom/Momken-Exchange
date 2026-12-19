@@ -592,6 +592,61 @@ export interface UiDictionary {
   relayRetrySuccessNotice: string;
   relayQueueActionFailed: string;
 
+  // Live DNS, DKIM Rotation, SMTP/TLS Probe & Worker Health
+  dnsCheckLiveBtn: string;
+  dnsCheckingBtn: string;
+  dnsRotateRsaBtn: string;
+  dnsRotatingRsaBtn: string;
+  dnsExportBindBtn: string;
+  dnsExportCsvBtn: string;
+  dnsCopyKeyBtn: string;
+  dnsOverallVerified: string;
+  dnsOverallPartial: string;
+  dnsOverallUnverified: string;
+  smtpProbeHeading: string;
+  smtpProbeBtn: string;
+  smtpProbingBtn: string;
+  smtpProbeConnected: string;
+  smtpProbeCaptureMode: string;
+  smtpProbeFailed: string;
+  workerHealthHeading: string;
+  workerHealthTicksLabel: string;
+  workerHealthOutboxLabel: string;
+  workerHealthQueuedLabel: string;
+  workerHealthRejectedLabel: string;
+  workerHealthDeliveredLabel: string;
+  workerHealthRetryPolicyLabel: string;
+  workerHealthLastTickLabel: string;
+  workerHealthFlushBtn: string;
+  failedDeliveryBannerTitle: string;
+  failedDeliveryBannerViewBtn: string;
+
+  // Mail Reading, EML, Print, Undo Send, Threads
+  downloadEmlBtn: string;
+  printEmailBtn: string;
+  expandAllThreadBtn: string;
+  collapseAllThreadBtn: string;
+  undoSendBannerPrefix: string;
+  undoSendBtn: string;
+  undoSendCancelledNotice: string;
+
+  // Calendar ICS Import & RSVP
+  importIcsBtn: string;
+  importIcsSuccessPrefix: string;
+  importIcsEmptyNotice: string;
+  rsvpHeading: string;
+  rsvpAcceptBtn: string;
+  rsvpTentativeBtn: string;
+  rsvpDeclineBtn: string;
+  rsvpUpdatedNotice: string;
+
+  // Contacts vCard Import & Export
+  importVcfBtn: string;
+  exportVcfAllBtn: string;
+  exportVcfSingleBtn: string;
+  importVcfSuccessPrefix: string;
+  importVcfEmptyNotice: string;
+
   // First-Time Setup Wizard, Deployment, Coolify & Multi-Auth API Keys
   adminSetup: string;
   adminShortSetup: string;
@@ -734,6 +789,92 @@ export interface UiDictionary {
   sseCalendarUpdatedFallback: string;
   sseTaskUpdatedFallback: string;
   sseContactUpdatedFallback: string;
+
+  // Auth Session, Persona Switcher & Optional Sign-In Gate
+  authSignInBtn: string;
+  authSignOutBtn: string;
+  authPersonaLabel: string;
+  authGateActive: string;
+  authInstantMode: string;
+  authSignInModalTitle: string;
+  authEmailLabel: string;
+  authPasswordLabel: string;
+  authSubmitBtn: string;
+  authAccessDenied: string;
+  authGateToggleLabel: string;
+  authSetPasswordTitle: string;
+  authNewPasswordLabel: string;
+  authUpdatePasswordBtn: string;
+  authPasswordUpdatedNotice: string;
+  authPasswordSetBadge: string;
+  authNoPasswordBadge: string;
+
+  // Mail Snooze, Saved Search Filters & Keyboard Shortcuts
+  snoozeBtn: string;
+  snoozeLaterToday: string;
+  snoozeTomorrow: string;
+  snoozeNextWeek: string;
+  wakeMessageBtn: string;
+  snoozedBadge: string;
+  snoozedNoticePrefix: string;
+  saveSearchBtn: string;
+  savedFiltersLabel: string;
+  savedFilterNamePlaceholder: string;
+  shortcutsBtn: string;
+  shortcutsTitle: string;
+  shortcutsHint: string;
+
+  // Calendar Week Navigation & Recurring Badge
+  prevWeekBtn: string;
+  todayWeekBtn: string;
+  nextWeekBtn: string;
+  recurringBadge: string;
+
+  // Compose Drag-Drop, Inline Raster Images & Send As / Send on Behalf
+  dropFilesHint: string;
+  insertInlineImageBtn: string;
+  inlineImageTooLarge: string;
+  inlineImageBlocked: string;
+  sendAsLabel: string;
+  sendOnBehalfLabel: string;
+
+  // Admin Compliance, Retention, eDiscovery, Rule Simulator & API Keys
+  navCompliance: string;
+  adminShortCompliance: string;
+  complianceTitle: string;
+  retentionPoliciesTitle: string;
+  retentionPolicyNamePlaceholder: string;
+  createRetentionBtn: string;
+  retentionActionArchive: string;
+  retentionActionDelete: string;
+  retentionActionHold: string;
+  dryRunSweepBtn: string;
+  executeSweepBtn: string;
+  retentionSweepSummaryPrefix: string;
+  retentionSkippedHoldSuffix: string;
+  ediscoveryTitle: string;
+  ediscoveryQueryPlaceholder: string;
+  ediscoverySearchBtn: string;
+  ediscoveryHoldOnly: string;
+  exportJsonBtn: string;
+  apiKeysTitle: string;
+  apiKeyNamePlaceholder: string;
+  createApiKeyBtn: string;
+  revokeApiKeyBtn: string;
+  apiKeyCreatedWarning: string;
+  delegateAccessLevelLabel: string;
+  accessLevelFull: string;
+  accessLevelSendAs: string;
+  accessLevelSendOnBehalf: string;
+  accessLevelReadOnly: string;
+  ruleSimulatorTitle: string;
+  simEnvelopeFromLabel: string;
+  simSubjectLabel: string;
+  simAttachmentsLabel: string;
+  runRuleSimBtn: string;
+  simVerdictDelivered: string;
+  simVerdictQuarantined: string;
+  simVerdictRejected: string;
 }
 
 export const UI_COPY: Record<Locale, UiDictionary> = {
@@ -1318,6 +1459,57 @@ export const UI_COPY: Record<Locale, UiDictionary> = {
     relayRetrySuccessNotice: 'Delivery retry dispatched',
     relayQueueActionFailed: 'Queue action failed',
 
+    dnsCheckLiveBtn: 'Check Live DNS',
+    dnsCheckingBtn: 'Checking...',
+    dnsRotateRsaBtn: 'Generate RSA-2048 DKIM',
+    dnsRotatingRsaBtn: 'Generating...',
+    dnsExportBindBtn: 'BIND Zone',
+    dnsExportCsvBtn: 'DNS CSV',
+    dnsCopyKeyBtn: 'Copy TXT',
+    dnsOverallVerified: 'All Records Verified',
+    dnsOverallPartial: 'Partially Verified',
+    dnsOverallUnverified: 'Unverified',
+    smtpProbeHeading: 'Outbound SMTP & TLS Handshake Probe',
+    smtpProbeBtn: 'Test Connection',
+    smtpProbingBtn: 'Probing...',
+    smtpProbeConnected: 'Connected',
+    smtpProbeCaptureMode: 'Stream Capture Mode (no live SMTP_RELAY_HOST configured)',
+    smtpProbeFailed: 'Probe Failed',
+    workerHealthHeading: 'Worker Health & Queue Metrics',
+    workerHealthTicksLabel: 'Ticks Completed',
+    workerHealthOutboxLabel: 'Scheduled Outbox',
+    workerHealthQueuedLabel: 'Queued Retries',
+    workerHealthRejectedLabel: 'Rejected / Failed',
+    workerHealthDeliveredLabel: 'Delivered',
+    workerHealthRetryPolicyLabel: 'Retry Policy',
+    workerHealthLastTickLabel: 'Last Tick',
+    workerHealthFlushBtn: 'Flush Queue',
+    failedDeliveryBannerTitle: 'Outbound delivery attention required',
+    failedDeliveryBannerViewBtn: 'Open Relay Log',
+
+    downloadEmlBtn: 'Download .eml',
+    printEmailBtn: 'Print',
+    expandAllThreadBtn: 'Expand All',
+    collapseAllThreadBtn: 'Collapse Earlier',
+    undoSendBannerPrefix: 'Sending message in',
+    undoSendBtn: 'Undo',
+    undoSendCancelledNotice: 'Send cancelled — draft restored',
+
+    importIcsBtn: 'Import .ics',
+    importIcsSuccessPrefix: 'Imported calendar event(s):',
+    importIcsEmptyNotice: 'No valid VEVENT entries found in this .ics file.',
+    rsvpHeading: 'Your RSVP',
+    rsvpAcceptBtn: 'Accept',
+    rsvpTentativeBtn: 'Tentative',
+    rsvpDeclineBtn: 'Decline',
+    rsvpUpdatedNotice: 'RSVP updated',
+
+    importVcfBtn: 'Import .vcf',
+    exportVcfAllBtn: 'Export All .vcf',
+    exportVcfSingleBtn: 'vCard',
+    importVcfSuccessPrefix: 'Imported contact(s):',
+    importVcfEmptyNotice: 'No valid vCard entries with email found.',
+
     adminSetup: 'Setup & Deploy',
     adminShortSetup: 'Setup',
     setupWizardTitle: 'Vanguard Exchange — First-Time Setup & Deployment',
@@ -1455,6 +1647,87 @@ export const UI_COPY: Record<Locale, UiDictionary> = {
     sseCalendarUpdatedFallback: 'Calendar updated',
     sseTaskUpdatedFallback: 'Tasks & notes updated',
     sseContactUpdatedFallback: 'Contacts directory updated',
+
+    authSignInBtn: 'Sign in',
+    authSignOutBtn: 'Sign out',
+    authPersonaLabel: 'Active user',
+    authGateActive: 'Sign-In Gate Active',
+    authInstantMode: 'Instant Demo Mode',
+    authSignInModalTitle: 'Sign in to Vanguard Exchange',
+    authEmailLabel: 'Email address',
+    authPasswordLabel: 'Password',
+    authSubmitBtn: 'Sign in',
+    authAccessDenied: 'Access denied for the active account role.',
+    authGateToggleLabel: 'Require user authentication (Sign-In Gate)',
+    authSetPasswordTitle: 'Directory Passwords & Gate Control',
+    authNewPasswordLabel: 'New password (min 8 chars)',
+    authUpdatePasswordBtn: 'Set password',
+    authPasswordUpdatedNotice: 'Password updated cleanly.',
+    authPasswordSetBadge: 'Password set',
+    authNoPasswordBadge: 'No password',
+
+    snoozeBtn: 'Snooze',
+    snoozeLaterToday: 'Later today (+3h)',
+    snoozeTomorrow: 'Tomorrow 09:00 UTC',
+    snoozeNextWeek: 'Next Monday 09:00 UTC',
+    wakeMessageBtn: 'Move back to Inbox',
+    snoozedBadge: 'Snoozed',
+    snoozedNoticePrefix: 'Snoozed until',
+    saveSearchBtn: 'Save filter',
+    savedFiltersLabel: 'Saved filters:',
+    savedFilterNamePlaceholder: 'Filter name...',
+    shortcutsBtn: 'Shortcuts',
+    shortcutsTitle: 'Keyboard Shortcuts',
+    shortcutsHint: 'Press Esc to close modals or ? anytime in Mail to open this guide.',
+
+    prevWeekBtn: 'Prev week',
+    todayWeekBtn: 'Today',
+    nextWeekBtn: 'Next week',
+    recurringBadge: 'Recurring',
+
+    dropFilesHint: 'Drop files here to attach or paste PNG/JPEG/GIF/WebP screenshots inline',
+    insertInlineImageBtn: 'Inline image',
+    inlineImageTooLarge: 'Inline image exceeds 2 MB limit.',
+    inlineImageBlocked: 'Only PNG, JPEG, GIF, and WebP inline images are allowed (SVG blocked).',
+    sendAsLabel: 'Send As',
+    sendOnBehalfLabel: 'Send on Behalf',
+
+    navCompliance: 'Compliance & Keys',
+    adminShortCompliance: 'Compliance',
+    complianceTitle: 'Retention, eDiscovery, Auth Gate & API Keys',
+    retentionPoliciesTitle: 'Retention Policies & Automated Sweeps',
+    retentionPolicyNamePlaceholder: 'Archive mail older than 365 days',
+    createRetentionBtn: 'Create policy',
+    retentionActionArchive: 'Archive',
+    retentionActionDelete: 'Permanent Delete',
+    retentionActionHold: 'Apply Legal Hold',
+    dryRunSweepBtn: 'Dry-run sweep',
+    executeSweepBtn: 'Execute sweep',
+    retentionSweepSummaryPrefix: 'Matched messages:',
+    retentionSkippedHoldSuffix: 'skipped by Litigation Hold',
+    ediscoveryTitle: 'eDiscovery Cross-Mailbox Search',
+    ediscoveryQueryPlaceholder: 'Search subject, body, sender, attachment, or Message-ID...',
+    ediscoverySearchBtn: 'Run eDiscovery search',
+    ediscoveryHoldOnly: 'Litigation Hold mailboxes only',
+    exportJsonBtn: 'Export JSON',
+    apiKeysTitle: 'Tenant API Keys',
+    apiKeyNamePlaceholder: 'Key label (e.g. SIEM Collector)',
+    createApiKeyBtn: 'Generate API key',
+    revokeApiKeyBtn: 'Revoke',
+    apiKeyCreatedWarning: 'Copy this secret key now. It will not be displayed again:',
+    delegateAccessLevelLabel: 'Access level',
+    accessLevelFull: 'Full Access',
+    accessLevelSendAs: 'Send As',
+    accessLevelSendOnBehalf: 'Send on Behalf',
+    accessLevelReadOnly: 'Read Only',
+    ruleSimulatorTitle: 'Transport Rule Dry-Run Simulator',
+    simEnvelopeFromLabel: 'Envelope From',
+    simSubjectLabel: 'Test Subject',
+    simAttachmentsLabel: 'Attachment names (comma-separated)',
+    runRuleSimBtn: 'Run Simulation',
+    simVerdictDelivered: 'DELIVERED',
+    simVerdictQuarantined: 'QUARANTINED',
+    simVerdictRejected: 'REJECTED',
   },
   ar: {
     brand: 'فانغارد إكستشينج',
@@ -2037,6 +2310,57 @@ export const UI_COPY: Record<Locale, UiDictionary> = {
     relayRetrySuccessNotice: 'تم إرسال طلب إعادة التسليم',
     relayQueueActionFailed: 'تعذر تنفيذ إجراء الطابور',
 
+    dnsCheckLiveBtn: 'فحص DNS المباشر',
+    dnsCheckingBtn: 'جارٍ الفحص...',
+    dnsRotateRsaBtn: 'توليد مفتاح DKIM 2048-bit',
+    dnsRotatingRsaBtn: 'جارٍ التوليد...',
+    dnsExportBindBtn: 'ملف BIND',
+    dnsExportCsvBtn: 'CSV للسجلات',
+    dnsCopyKeyBtn: 'نسخ TXT',
+    dnsOverallVerified: 'تم التحقق من جميع السجلات',
+    dnsOverallPartial: 'تم التحقق جزئياً',
+    dnsOverallUnverified: 'غير مُتحقّق منه',
+    smtpProbeHeading: 'فحص اتصال SMTP الصادر ومصافحة TLS',
+    smtpProbeBtn: 'اختبار الاتصال',
+    smtpProbingBtn: 'جارٍ الفحص...',
+    smtpProbeConnected: 'متصل',
+    smtpProbeCaptureMode: 'وضع التقاط البث (لم يتم تعيين SMTP_RELAY_HOST مباشر)',
+    smtpProbeFailed: 'فشل الفحص',
+    workerHealthHeading: 'صحة المعالج الخلفي ومقاييس الطوابير',
+    workerHealthTicksLabel: 'الدورات المكتملة',
+    workerHealthOutboxLabel: 'المجدولة في الصادر',
+    workerHealthQueuedLabel: 'قيد إعادة المحاولة',
+    workerHealthRejectedLabel: 'المرفوضة / الفاشلة',
+    workerHealthDeliveredLabel: 'المُسلّمة',
+    workerHealthRetryPolicyLabel: 'سياسة إعادة المحاولة',
+    workerHealthLastTickLabel: 'آخر دورة',
+    workerHealthFlushBtn: 'تصريف الطابور',
+    failedDeliveryBannerTitle: 'يتطلب الإرسال الصادر متابعة فورية',
+    failedDeliveryBannerViewBtn: 'فتح سجل النقل',
+
+    downloadEmlBtn: 'تنزيل .eml',
+    printEmailBtn: 'طباعة',
+    expandAllThreadBtn: 'توسيع الكل',
+    collapseAllThreadBtn: 'طي الرسائل السابقة',
+    undoSendBannerPrefix: 'سيتم إرسال الرسالة خلال',
+    undoSendBtn: 'تراجع',
+    undoSendCancelledNotice: 'تم إلغاء الإرسال واستعادة المسودة',
+
+    importIcsBtn: 'استيراد .ics',
+    importIcsSuccessPrefix: 'تم استيراد أحداث التقويم:',
+    importIcsEmptyNotice: 'لم يتم العثور على أحداث VEVENT صالحة في ملف .ics.',
+    rsvpHeading: 'ردك على الدعوة',
+    rsvpAcceptBtn: 'قبول',
+    rsvpTentativeBtn: 'مبدئي',
+    rsvpDeclineBtn: 'اعتذار',
+    rsvpUpdatedNotice: 'تم تحديث الرد',
+
+    importVcfBtn: 'استيراد .vcf',
+    exportVcfAllBtn: 'تصدير الكل .vcf',
+    exportVcfSingleBtn: 'vCard',
+    importVcfSuccessPrefix: 'تم استيراد جهات الاتصال:',
+    importVcfEmptyNotice: 'لم يتم العثور على بطاقات vCard صالحة تحتوي على بريد إلكتروني.',
+
     adminSetup: 'التثبيت والنشر',
     adminShortSetup: 'التثبيت',
     setupWizardTitle: 'فانغارد إكستشينج — معالج الإعداد الأولي والنشر',
@@ -2174,5 +2498,86 @@ export const UI_COPY: Record<Locale, UiDictionary> = {
     sseCalendarUpdatedFallback: 'تم تحديث التقويم',
     sseTaskUpdatedFallback: 'تم تحديث المهام والملاحظات',
     sseContactUpdatedFallback: 'تم تحديث دليل جهات الاتصال',
+
+    authSignInBtn: 'تسجيل الدخول',
+    authSignOutBtn: 'تسجيل الخروج',
+    authPersonaLabel: 'المستخدم النشط',
+    authGateActive: 'بوابة الدخول مفعّلة',
+    authInstantMode: 'وضع المعاينة الفوري',
+    authSignInModalTitle: 'تسجيل الدخول إلى فانغارد إكستشينج',
+    authEmailLabel: 'البريد الإلكتروني',
+    authPasswordLabel: 'كلمة المرور',
+    authSubmitBtn: 'دخول',
+    authAccessDenied: 'تم رفض الوصول بناءً على صلاحية الحساب النشط.',
+    authGateToggleLabel: 'إلزام المصادقة بكلمة مرور (تفعيل بوابة الدخول)',
+    authSetPasswordTitle: 'كلمات مرور الدليل وبوابة الدخول',
+    authNewPasswordLabel: 'كلمة مرور جديدة (8 أحرف على الأقل)',
+    authUpdatePasswordBtn: 'تعيين كلمة المرور',
+    authPasswordUpdatedNotice: 'تم تحديث كلمة المرور بنجاح.',
+    authPasswordSetBadge: 'كلمة المرور معيّنة',
+    authNoPasswordBadge: 'بدون كلمة مرور',
+
+    snoozeBtn: 'تأجيل',
+    snoozeLaterToday: 'لاحقاً اليوم (+3 ساعات)',
+    snoozeTomorrow: 'غداً 09:00 UTC',
+    snoozeNextWeek: 'الاثنين القادم 09:00 UTC',
+    wakeMessageBtn: 'إعادة إلى البريد الوارد',
+    snoozedBadge: 'مؤجل',
+    snoozedNoticePrefix: 'مؤجل حتى',
+    saveSearchBtn: 'حفظ الفلتر',
+    savedFiltersLabel: 'الفلاتر المحفوظة:',
+    savedFilterNamePlaceholder: 'اسم الفلتر...',
+    shortcutsBtn: 'الاختصارات',
+    shortcutsTitle: 'اختصارات لوحة المفاتيح',
+    shortcutsHint: 'اضغط Esc لإغلاق النوافذ أو ? في أي وقت داخل البريد لفتح الدليل.',
+
+    prevWeekBtn: 'الأسبوع السابق',
+    todayWeekBtn: 'اليوم',
+    nextWeekBtn: 'الأسبوع التالي',
+    recurringBadge: 'متكرر',
+
+    dropFilesHint: 'أسقط الملفات هنا لإرفاقها أو الصق صور PNG/JPEG/GIF/WebP مباشرة',
+    insertInlineImageBtn: 'صورة مضمّنة',
+    inlineImageTooLarge: 'حجم الصورة المضمّنة يتجاوز الحد الأقصى (2 ميجابايت).',
+    inlineImageBlocked: 'يُسمح فقط بصور PNG و JPEG و GIF و WebP (تم حظر SVG).',
+    sendAsLabel: 'إرسال بصفته',
+    sendOnBehalfLabel: 'إرسال بالنيابة عن',
+
+    navCompliance: 'الامتثال والمفاتيح',
+    adminShortCompliance: 'الامتثال',
+    complianceTitle: 'الاحتفاظ، الاستكشاف الإلكتروني، بوابة الدخول ومفاتيح API',
+    retentionPoliciesTitle: 'سياسات الاحتفاظ والفحص التلقائي',
+    retentionPolicyNamePlaceholder: 'أرشفة البريد الأقدم من 365 يوماً',
+    createRetentionBtn: 'إنشاء سياسة',
+    retentionActionArchive: 'أرشفة',
+    retentionActionDelete: 'حذف نهائي',
+    retentionActionHold: 'تطبيق الحجز القانوني',
+    dryRunSweepBtn: 'محاكاة الفحص',
+    executeSweepBtn: 'تنفيذ الفحص',
+    retentionSweepSummaryPrefix: 'الرسائل المطابقة:',
+    retentionSkippedHoldSuffix: 'تم تخطيها بسبب الحجز القانوني',
+    ediscoveryTitle: 'الاستكشاف الإلكتروني عبر جميع الصناديق',
+    ediscoveryQueryPlaceholder: 'ابحث في الموضوع أو النص أو المرسل أو المرفق أو معرف الرسالة...',
+    ediscoverySearchBtn: 'تشغيل بحث الاستكشاف',
+    ediscoveryHoldOnly: 'الصناديق الخاضعة للحجز القانوني فقط',
+    exportJsonBtn: 'تصدير JSON',
+    apiKeysTitle: 'مفاتيح API للمؤسسة',
+    apiKeyNamePlaceholder: 'اسم المفتاح (مثل جامع SIEM)',
+    createApiKeyBtn: 'إنشاء مفتاح API',
+    revokeApiKeyBtn: 'إلغاء',
+    apiKeyCreatedWarning: 'انسخ هذا المفتاح السري الآن، ولن يظهر مرة أخرى:',
+    delegateAccessLevelLabel: 'مستوى الصلاحية',
+    accessLevelFull: 'وصول كامل',
+    accessLevelSendAs: 'إرسال بصفته',
+    accessLevelSendOnBehalf: 'إرسال بالنيابة',
+    accessLevelReadOnly: 'للقراءة فقط',
+    ruleSimulatorTitle: 'محاكي قواعد النقل البريدي (اختبار جاف)',
+    simEnvelopeFromLabel: 'مرسل الغلاف البريدي',
+    simSubjectLabel: 'موضوع الاختبار',
+    simAttachmentsLabel: 'أسماء المرفقات (مفصولة بفاصلة)',
+    runRuleSimBtn: 'تشغيل المحاكاة',
+    simVerdictDelivered: 'سيتم التسليم',
+    simVerdictQuarantined: 'سيتم الحجر',
+    simVerdictRejected: 'سيتم الرفض',
   },
 };
