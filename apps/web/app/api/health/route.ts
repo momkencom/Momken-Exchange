@@ -1,16 +1,21 @@
 import { NextResponse } from 'next/server';
 import { prisma, getActiveDatabaseInfo } from '@/packages/database/src/index';
+import { resolveOutboundRelayMode } from '@/apps/mail-server/src/outbound-relay.service';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET() {
   const dbInfo = getActiveDatabaseInfo();
   const startedAt = Date.now();
+  const isProd = process.env.NODE_ENV === 'production';
+
   try {
     await prisma.$queryRawUnsafe('SELECT 1');
-    const tenantsLoaded = await prisma.organization.count({
-      where: { deletedAt: null },
-    });
+    const [tenantsLoaded, activeDomains, queuedDeliveries] = await Promise.all([
+      prisma.organization.count({ where: { deletedAt: null } }),
+      prisma.domain.count({ where: { status: 'VERIFIED' } }),
+      prisma.mailDelivery.count({ where: { status: 'QUEUED' } }),
+    ]);
 
     return NextResponse.json(
       {
@@ -24,8 +29,16 @@ export async function GET() {
           provider: dbInfo.provider,
           latencyMs: Date.now() - startedAt,
         },
+        transport: {
+          relayMode: resolveOutboundRelayMode(),
+          verifiedDomains: activeDomains,
+          queuedDeliveries,
+          ingestSecretConfigured: Boolean(process.env.INGEST_SHARED_SECRET?.trim()),
+          mfaKeyConfigured: Boolean(process.env.MFA_ENCRYPTION_KEY?.trim()),
+          dkimKeyConfigured: Boolean(process.env.DKIM_PRIVATE_KEY?.trim()),
+        },
       },
-      { status: 200 }
+      { status: 200, headers: { 'Cache-Control': 'no-store' } }
     );
   } catch (error) {
     return NextResponse.json(
@@ -38,10 +51,12 @@ export async function GET() {
         database: {
           connected: false,
           provider: dbInfo.provider,
-          error: error instanceof Error ? error.message : 'Database connection error',
+          ...(isProd
+            ? { error: 'Database connectivity check failed' }
+            : { error: error instanceof Error ? error.message : 'Database connection error' }),
         },
       },
-      { status: 503 }
+      { status: 503, headers: { 'Cache-Control': 'no-store' } }
     );
   }
 }

@@ -866,11 +866,37 @@ export function AdminCenterWorkspace({
   }, [organization.id]);
 
   useEffect(() => {
-    if (tab === 'DOMAINS') {
-      void fetchDmarcReports();
-      void fetchThreatIntel();
-    }
-  }, [tab, fetchDmarcReports, fetchThreatIntel]);
+    if (tab !== 'DOMAINS') return;
+    let cancelled = false;
+    const orgParam = encodeURIComponent(organization.id);
+    fetch(`/api/exchange/dmarc-reports?organizationId=${orgParam}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { reports?: DmarcRuaReportView[] } | null) => {
+        if (!cancelled && data) {
+          setDmarcReports(data.reports ?? []);
+          setDmarcError(null);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setDmarcError('Failed to load DMARC RUA aggregate reports');
+      });
+
+    fetch(`/api/exchange/threat-intel?organizationId=${orgParam}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { feeds?: ThreatIntelligenceFeedItem[]; reputation?: DomainReputationSummary } | null) => {
+        if (!cancelled && data) {
+          setThreatFeeds(data.feeds ?? []);
+          setDomainReputation(data.reputation ?? null);
+        }
+      })
+      .catch(() => {
+        // Ignore
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [tab, organization.id]);
 
   const handleUploadDmarcXml = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -3309,7 +3335,9 @@ export function AdminCenterWorkspace({
                   No DMARC RUA aggregate feedback reports parsed yet. Click load sample or upload an XML report.
                 </p>
               ) : (
-                dmarcReports.map((rep) => (
+                dmarcReports.map((rep) => {
+                  const alignmentRate = rep.totalMessages > 0 ? rep.alignedPassedMessages / rep.totalMessages : 0;
+                  return (
                   <div key={rep.id} className="py-3 flex flex-col gap-2.5 text-xs">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="min-w-0">
@@ -3317,20 +3345,20 @@ export function AdminCenterWorkspace({
                           {rep.orgName} · <span className="font-mono text-[#0f6cbd] dark:text-[#479ef5]">{rep.domain}</span>
                         </p>
                         <p className="text-[11px] text-[#616161] dark:text-[#adadad]">
-                          ID: <span className="font-mono">{rep.reportId}</span> · {rep.totalEvaluatedMessages} messages evaluated
+                          ID: <span className="font-mono">{rep.reportId}</span> · {rep.totalMessages} {t.dmarcTotalMsgsLabel}
                         </p>
                       </div>
                       <div className="flex items-center gap-2">
                         <span className="px-2 py-0.5 rounded text-[11px] font-mono font-semibold bg-emerald-100 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300">
-                          {t.dmarcAlignmentRateLabel}: {Math.round(rep.alignmentRate * 100)}%
+                          {t.dmarcAlignmentRateLabel}: {Math.round(alignmentRate * 100)}%
                         </span>
                         <span className="px-2 py-0.5 rounded text-[11px] font-mono font-semibold bg-[#ebf3fc] dark:bg-[#132b45] text-[#0f6cbd] dark:text-[#62abf5]">
-                          {t.dmarcPassedLabel}: {rep.passedCount} / {rep.failedCount} failed
+                          {t.dmarcPassedLabel}: {rep.alignedPassedMessages} / {rep.failedMessages} {t.dmarcFailedLabel}
                         </span>
                       </div>
                     </div>
 
-                    {rep.sourceIpSummaries.length > 0 && (
+                    {rep.records.length > 0 && (
                       <div className="overflow-x-auto">
                         <table className="w-full text-start text-[11px] font-mono">
                           <thead>
@@ -3343,8 +3371,8 @@ export function AdminCenterWorkspace({
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-[#ededed] dark:divide-[#292929]">
-                            {rep.sourceIpSummaries.map((s) => (
-                              <tr key={`${rep.id}-${s.sourceIp}`}>
+                            {rep.records.map((s, idx) => (
+                              <tr key={`${rep.id}-${s.sourceIp}-${idx}`}>
                                 <td className="py-1 px-2">{s.sourceIp}</td>
                                 <td className="py-1 px-2 text-end tabular-nums">{s.count}</td>
                                 <td className="py-1 px-2 text-center">{s.disposition}</td>
@@ -3361,7 +3389,8 @@ export function AdminCenterWorkspace({
                       </div>
                     )}
                   </div>
-                ))
+                  );
+                })
               )}
             </div>
           </div>

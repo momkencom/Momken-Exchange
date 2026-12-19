@@ -9,6 +9,7 @@ import {
 import { getTenantDataset } from '@/lib/exchange-store';
 import { createNoteDb, createTaskDb } from '@/lib/exchange-mutations';
 import { broadcastExchangeEvent } from '@/lib/exchange-events';
+import { authorizeRouteAccess } from '@/lib/auth-session';
 import type { NoteView, TaskView } from '@/packages/types/src/index';
 
 export const dynamic = 'force-dynamic';
@@ -25,6 +26,15 @@ export async function POST(req: NextRequest) {
           { status: 400 }
         );
       }
+      const rbac = await authorizeRouteAccess({
+        req,
+        organizationId: parsedNote.data.organizationId,
+        allowedRoles: ['ORG_ADMIN', 'SECURITY_AUDITOR', 'HELPDESK', 'USER'],
+        enforceCsrf: true,
+      });
+      if (!rbac.ok) {
+        return NextResponse.json({ error: rbac.error }, { status: rbac.status });
+      }
       const dataset = await getTenantDataset(parsedNote.data.organizationId);
       if (!dataset) {
         return NextResponse.json({ error: 'Tenant organization not found' }, { status: 404 });
@@ -39,6 +49,16 @@ export async function POST(req: NextRequest) {
         { error: parsed.error.issues[0]?.message ?? 'Invalid task payload' },
         { status: 400 }
       );
+    }
+
+    const rbac = await authorizeRouteAccess({
+      req,
+      organizationId: parsed.data.organizationId,
+      allowedRoles: ['ORG_ADMIN', 'SECURITY_AUDITOR', 'HELPDESK', 'USER'],
+      enforceCsrf: true,
+    });
+    if (!rbac.ok) {
+      return NextResponse.json({ error: rbac.error }, { status: rbac.status });
     }
 
     const dataset = await getTenantDataset(parsed.data.organizationId);
@@ -66,6 +86,15 @@ export async function PATCH(req: NextRequest) {
     }
 
     const body = parsed.data;
+    const rbac = await authorizeRouteAccess({
+      req,
+      organizationId: body.organizationId,
+      allowedRoles: ['ORG_ADMIN', 'SECURITY_AUDITOR', 'HELPDESK', 'USER'],
+      enforceCsrf: true,
+    });
+    if (!rbac.ok) {
+      return NextResponse.json({ error: rbac.error }, { status: rbac.status });
+    }
     if (body.kind === 'NOTE' && body.noteId) {
       const existing = await prisma.note.findFirst({
         where: { id: body.noteId, organizationId: body.organizationId },
@@ -156,6 +185,15 @@ export async function DELETE(req: NextRequest) {
     }
 
     const body = parsed.data;
+    const rbac = await authorizeRouteAccess({
+      req,
+      organizationId: body.organizationId,
+      allowedRoles: ['ORG_ADMIN', 'SECURITY_AUDITOR', 'HELPDESK', 'USER'],
+      enforceCsrf: true,
+    });
+    if (!rbac.ok) {
+      return NextResponse.json({ error: rbac.error }, { status: rbac.status });
+    }
     if (body.kind === 'NOTE') {
       await prisma.note.deleteMany({
         where: { id: body.targetId, organizationId: body.organizationId },

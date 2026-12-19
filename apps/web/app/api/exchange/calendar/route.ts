@@ -9,6 +9,7 @@ import { checkCalendarFreeBusyConflicts } from '@/packages/mail-core/src/index';
 import { getDefaultOrganizationId, getTenantDataset } from '@/lib/exchange-store';
 import { createCalendarEventDb } from '@/lib/exchange-mutations';
 import { broadcastExchangeEvent } from '@/lib/exchange-events';
+import { authorizeRouteAccess } from '@/lib/auth-session';
 
 export const dynamic = 'force-dynamic';
 
@@ -16,6 +17,15 @@ export async function GET(req: NextRequest) {
   const orgId = req.nextUrl.searchParams.get('organizationId') ?? (await getDefaultOrganizationId());
   if (!orgId) {
     return NextResponse.json({ error: 'Tenant organization not found' }, { status: 404 });
+  }
+  const rbac = await authorizeRouteAccess({
+    req,
+    organizationId: orgId,
+    allowedRoles: ['ORG_ADMIN', 'SECURITY_AUDITOR', 'HELPDESK', 'USER'],
+    enforceCsrf: false,
+  });
+  if (!rbac.ok) {
+    return NextResponse.json({ error: rbac.error }, { status: rbac.status });
   }
   const startAt = req.nextUrl.searchParams.get('startAt') ?? '';
   const endAt = req.nextUrl.searchParams.get('endAt') ?? '';
@@ -55,6 +65,15 @@ export async function POST(req: NextRequest) {
     }
 
     const input = parsed.data;
+    const rbac = await authorizeRouteAccess({
+      req,
+      organizationId: input.organizationId,
+      allowedRoles: ['ORG_ADMIN', 'SECURITY_AUDITOR', 'HELPDESK', 'USER'],
+      enforceCsrf: true,
+    });
+    if (!rbac.ok) {
+      return NextResponse.json({ error: rbac.error }, { status: rbac.status });
+    }
     const dataset = await getTenantDataset(input.organizationId);
     if (!dataset) {
       return NextResponse.json({ error: 'Tenant organization not found' }, { status: 404 });
@@ -80,6 +99,15 @@ export async function PATCH(req: NextRequest) {
     }
 
     const body = parsed.data;
+    const rbac = await authorizeRouteAccess({
+      req,
+      organizationId: body.organizationId,
+      allowedRoles: ['ORG_ADMIN', 'SECURITY_AUDITOR', 'HELPDESK', 'USER'],
+      enforceCsrf: true,
+    });
+    if (!rbac.ok) {
+      return NextResponse.json({ error: rbac.error }, { status: rbac.status });
+    }
     const evt = await prisma.calendarEvent.findFirst({
       where: { id: body.eventId, organizationId: body.organizationId },
       include: { attendees: true },
@@ -126,6 +154,15 @@ export async function DELETE(req: NextRequest) {
     }
 
     const body = parsed.data;
+    const rbac = await authorizeRouteAccess({
+      req,
+      organizationId: body.organizationId,
+      allowedRoles: ['ORG_ADMIN', 'SECURITY_AUDITOR', 'HELPDESK', 'USER'],
+      enforceCsrf: true,
+    });
+    if (!rbac.ok) {
+      return NextResponse.json({ error: rbac.error }, { status: rbac.status });
+    }
     const deleted = await prisma.calendarEvent.deleteMany({
       where: { id: body.eventId, organizationId: body.organizationId },
     });

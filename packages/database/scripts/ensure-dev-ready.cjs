@@ -59,7 +59,16 @@ if (!existsSync(rootEnvFile)) {
 
 const npmBin = process.platform === 'win32' ? 'npm.cmd' : 'npm';
 
-if (!existsSync(sqliteClientEntry)) {
+let pgClientGenerated = false;
+try {
+  const pkgPath = require.resolve('@prisma/client', { paths: [dbRoot, repoRoot] });
+  const pgDts = resolve(pkgPath, '../../.prisma/client/index.d.ts');
+  pgClientGenerated = existsSync(pgDts);
+} catch {
+  pgClientGenerated = false;
+}
+
+if (!existsSync(sqliteClientEntry) || !pgClientGenerated) {
   execFileSync(npmBin, ['run', 'db:generate:all'], {
     cwd: dbRoot,
     env: process.env,

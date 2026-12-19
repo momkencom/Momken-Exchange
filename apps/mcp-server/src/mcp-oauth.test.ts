@@ -94,6 +94,52 @@ function createTestMcpAdapter(): McpExchangeAdapter {
       recentDeliveries: [],
     }),
     recordMcpAudit: () => undefined,
+    listNotes: (organizationId) => [
+      {
+        id: 'note_1',
+        organizationId,
+        title: 'Runbook',
+        content: 'Verify DMARC alignment',
+        color: 'BLUE',
+        updatedAt: '2026-12-16T08:00:00.000Z',
+      },
+    ],
+    createNote: ({ organizationId, title, content, color }) => ({
+      id: 'note_created',
+      organizationId,
+      title,
+      content,
+      color,
+      updatedAt: new Date().toISOString(),
+    }),
+    getWorkerHealth: (organizationId) => ({
+      organizationId,
+      relayMode: 'STREAM_CAPTURE',
+      worker: { ticksCompleted: 3 },
+      queues: {
+        outboxScheduled: 0,
+        queuedDeliveries: 0,
+        deliveredDeliveries: 12,
+        rejectedDeliveries: 0,
+        quarantinedTotal: 1,
+      },
+      checkedAtIso: new Date().toISOString(),
+    }),
+    getThreatIntelSummary: () => ({
+      feeds: [],
+      reputation: {
+        domainName: 'meridian-aero.com',
+        reputationScore: 98,
+        outboundDeliveredCount: 12,
+        outboundBouncedCount: 0,
+        spamComplaintRate: 0,
+        blocklistHitsCount: 0,
+        tlsHandshakeSuccessRate: 1,
+        dnssecActive: true,
+        lastEvaluatedIso: new Date().toISOString(),
+      },
+      checkedAtIso: new Date().toISOString(),
+    }),
   };
 }
 
@@ -111,12 +157,30 @@ test('MCP OAuth2 server executes DCR + PKCE S256 + refresh rotation + scope chec
   const baseUrl = `http://127.0.0.1:${port}`;
 
   try {
-    // 1. Metadata discovery
+    // 1. Metadata discovery advertises canonical /mcp resource (not /api/mcp)
     const prmRes = await fetch(`${baseUrl}/.well-known/oauth-protected-resource`);
     assert.equal(prmRes.status, 200);
-    const prm = (await prmRes.json()) as { bearer_methods_supported: string[]; scopes_supported: string[] };
+    const prm = (await prmRes.json()) as {
+      resource: string;
+      bearer_methods_supported: string[];
+      scopes_supported: string[];
+    };
+    assert.ok(prm.resource.endsWith('/mcp'), `Expected resource ending in /mcp, got ${prm.resource}`);
+    assert.ok(!prm.resource.includes('/api/mcp'));
     assert.deepEqual(prm.bearer_methods_supported, ['header']);
     assert.ok(prm.scopes_supported.includes('mcp:mail.read'));
+    assert.ok(prm.scopes_supported.includes('mcp:notes.write'));
+    assert.ok(prm.scopes_supported.includes('mcp:mail.write'));
+
+    // 1b. Legacy /api/mcp redirects permanently (308) to /mcp
+    const legacyRes = await fetch(`${baseUrl}/api/mcp?foo=bar`, { redirect: 'manual' });
+    assert.equal(legacyRes.status, 308);
+    assert.equal(legacyRes.headers.get('location'), '/mcp?foo=bar');
+
+    // 1c. OPTIONS /mcp preflight succeeds
+    const optionsRes = await fetch(`${baseUrl}/mcp`, { method: 'OPTIONS' });
+    assert.equal(optionsRes.status, 204);
+    assert.ok((optionsRes.headers.get('allow') ?? '').includes('DELETE'));
 
     // 2. Unauthenticated MCP request returns 401 with WWW-Authenticate resource_metadata
     const unauthRes = await fetch(`${baseUrl}/mcp`, {
@@ -236,6 +300,50 @@ test('MCP OAuth2 server executes DCR + PKCE S256 + refresh rotation + scope chec
     };
     assert.ok(callReadJson.result.structuredContent.length >= 1);
 
+    // 5b. tools/list exposes the expanded enterprise suite
+    const toolsListRes = await fetch(`${baseUrl}/mcp`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${tokenJson.access_token}`,
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 21, method: 'tools/list' }),
+    });
+    assert.equal(toolsListRes.status, 200);
+    const toolsListJson = (await toolsListRes.json()) as {
+      result: { tools: Array<{ name: string }> };
+    };
+    const toolNames = new Set(toolsListJson.result.tools.map((t) => t.name));
+    for (const expected of [
+      'list_mail_folders',
+      'reply_mail_message',
+      'update_mail_messages',
+      'save_mail_draft',
+      'check_calendar_availability',
+      'create_calendar_event',
+      'respond_calendar_event',
+      'create_contact',
+      'create_task',
+      'list_notes',
+      'create_note',
+      'list_quarantine_messages',
+      'get_threat_intel_summary',
+      'list_active_sessions',
+      'revoke_user_session',
+      'get_worker_health',
+      'flush_outbound_queue',
+      'list_audit_logs',
+    ]) {
+      assert.ok(toolNames.has(expected), `Expected tool ${expected} in tools/list`);
+    }
+
+    // 5c. Authenticated DELETE /mcp closes session cleanly
+    const delRes = await fetch(`${baseUrl}/mcp`, {
+      method: 'DELETE',
+      headers: { authorization: `Bearer ${tokenJson.access_token}` },
+    });
+    assert.equal(delRes.status, 204);
+
     // 6. Calling tool without required scope (send_mail_message needs mcp:mail.send) returns 403
     const callForbiddenRes = await fetch(`${baseUrl}/mcp`, {
       method: 'POST',
@@ -258,6 +366,29 @@ test('MCP OAuth2 server executes DCR + PKCE S256 + refresh rotation + scope chec
       }),
     });
     assert.equal(callForbiddenRes.status, 403);
+
+    // 6b. Calling notes/admin tools without required scope also returns 403
+    const noteForbiddenRes = await fetch(`${baseUrl}/mcp`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${tokenJson.access_token}`,
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 31,
+        method: 'tools/call',
+        params: { name: 'create_note', arguments: { title: 'Blocked', content: 'No scope' } },
+      }),
+    });
+    assert.equal(noteForbiddenRes.status, 403);
+
+    // 6c. JWT audience claim points to /mcp
+    const jwtPayload = JSON.parse(
+      Buffer.from(tokenJson.access_token.split('.')[1], 'base64url').toString('utf8')
+    ) as { aud: string };
+    assert.ok(jwtPayload.aud.endsWith('/mcp'), `Expected aud ending in /mcp, got ${jwtPayload.aud}`);
+    assert.ok(!jwtPayload.aud.includes('/api/mcp'));
 
     // 7. Refresh token rotation
     const refreshRes = await fetch(`${baseUrl}/api/oauth/token`, {

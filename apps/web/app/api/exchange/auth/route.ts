@@ -41,7 +41,8 @@ export async function GET(req: NextRequest) {
     const session = await resolveSessionFromRequest(req, orgId);
     const includeInactive =
       session.role === 'ORG_ADMIN' || session.role === 'HELPDESK' || session.role === 'SECURITY_AUDITOR';
-    const users = await listTenantAuthUsers(orgId, includeInactive);
+    const shouldExposeDirectory = !session.enforceLoginGate || session.authenticated;
+    const users = shouldExposeDirectory ? await listTenantAuthUsers(orgId, includeInactive) : [];
 
     const mfaStatus =
       session.authenticated && session.userId
@@ -427,7 +428,7 @@ export async function POST(req: NextRequest) {
       }
 
       const users = await listTenantAuthUsers(input.organizationId, true);
-      return NextResponse.json({ ok: true, ...result, users });
+      return NextResponse.json({ ...result, users });
     }
 
     if (input.action === 'SWITCH_PERSONA') {

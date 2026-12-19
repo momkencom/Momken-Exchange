@@ -53,7 +53,8 @@ export async function wakeAllDueSnoozedMessages(options: {
   const wokenMessageIds: string[] = [];
 
   for (const row of settings) {
-    if (!Array.isArray(row.valueJson)) continue;
+    if (!row.organizationId || !Array.isArray(row.valueJson)) continue;
+    const organizationId = row.organizationId;
     const records = row.valueJson as unknown as MailSnoozeRecord[];
     const due = records.filter((r) => {
       const ts = Date.parse(r.snoozedUntilIso);
@@ -68,14 +69,14 @@ export async function wakeAllDueSnoozedMessages(options: {
 
     for (const item of due) {
       const msg = await prisma.emailMessage.findFirst({
-        where: { id: item.messageId, organizationId: row.organizationId, deletedAt: null },
+        where: { id: item.messageId, organizationId, deletedAt: null },
         select: { id: true, mailboxId: true, categoriesJson: true },
       });
       if (!msg) continue;
 
       const restoreFolder: SystemFolderType =
         item.previousFolder === 'ARCHIVE' ? 'INBOX' : item.previousFolder || 'INBOX';
-      const folderId = await ensureFolderId(row.organizationId, msg.mailboxId, restoreFolder);
+      const folderId = await ensureFolderId(organizationId, msg.mailboxId, restoreFolder);
       const cats = Array.isArray(msg.categoriesJson) ? (msg.categoriesJson as string[]) : [];
 
       await prisma.emailMessage.update({

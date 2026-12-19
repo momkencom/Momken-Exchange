@@ -1,6 +1,8 @@
 import { NextRequest } from 'next/server';
 import { z } from 'zod';
 import { exchangeEvents, type ExchangeEventPayload } from '@/apps/web/lib/exchange-events';
+import { authorizeRouteAccess } from '@/lib/auth-session';
+import { getDefaultOrganizationId } from '@/lib/exchange-store';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -21,7 +23,21 @@ export async function GET(req: NextRequest) {
     });
   }
 
-  const organizationId = parsed.data.organizationId ?? null;
+  const organizationId = parsed.data.organizationId ?? (await getDefaultOrganizationId());
+  if (organizationId) {
+    const rbac = await authorizeRouteAccess({
+      req,
+      organizationId,
+      allowedRoles: ['ORG_ADMIN', 'SECURITY_AUDITOR', 'HELPDESK', 'USER'],
+      enforceCsrf: false,
+    });
+    if (!rbac.ok) {
+      return new Response(JSON.stringify({ error: rbac.error }), {
+        status: rbac.status,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+  }
   const encoder = new TextEncoder();
 
   const stream = new ReadableStream({

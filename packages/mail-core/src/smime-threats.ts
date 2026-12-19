@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import type { SmimeSignatureSummary, ThreatIntelligenceFeedItem } from '@vanguard/types';
+import type { SmimeSignatureSummary, ThreatIntelligenceFeedItem } from '../../types/src/index';
 
 export function signMessageSmime(
   plainText: string,

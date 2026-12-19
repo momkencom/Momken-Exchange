@@ -151,7 +151,7 @@ function pruneExpiredEntries(store: OAuthStateStore) {
 export function buildProtectedResourceMetadata(baseUrl: string) {
   const origin = normalizeBaseUrl(baseUrl);
   return {
-    resource: `${origin}/api/mcp`,
+    resource: `${origin}/mcp`,
     authorization_servers: [origin],
     bearer_methods_supported: ['header'],
     scopes_supported: [...SUPPORTED_MCP_SCOPES],
@@ -485,7 +485,7 @@ function issueTokenBundle(params: {
     iat: now,
     exp,
     iss: issuer,
-    aud: `${issuer}/api/mcp`,
+    aud: `${issuer}/mcp`,
   };
 
   const accessToken = signAccessTokenJwt(payload);
@@ -787,6 +787,12 @@ export function verifyMcpBearerToken(rawAuthHeader: string | null | undefined):
       return { ok: false, error: 'Access token has been revoked', status: 401 };
     }
 
+    const resolvedIss = raw.iss ? normalizeBaseUrl(raw.iss) : cfg.issuer;
+    const expectedAud = `${resolvedIss}/mcp`;
+    if (raw.aud && raw.aud !== expectedAud && raw.aud !== `${cfg.issuer}/mcp`) {
+      return { ok: false, error: 'Access token audience mismatch', status: 401 };
+    }
+
     return {
       ok: true,
       token: {
@@ -797,8 +803,8 @@ export function verifyMcpBearerToken(rawAuthHeader: string | null | undefined):
         scopes: (raw.scope ?? '').split(/\s+/).filter(Boolean),
         iat: raw.iat ?? now,
         exp: raw.exp,
-        iss: raw.iss ?? cfg.issuer,
-        aud: raw.aud ?? `${cfg.issuer}/api/mcp`,
+        iss: resolvedIss,
+        aud: raw.aud ?? expectedAud,
       },
     };
   } catch {

@@ -1334,8 +1334,8 @@ export async function composeOrSendEmailDb(input: {
       readReceiptRequested: Boolean(input.readReceiptRequested),
       hasAttachments: attachments.length > 0,
       spfResult: 'pass',
-      dkimResult: 'pass',
-      dmarcResult: 'pass',
+      dkimResult: relayResult.dkimSigned ? 'pass' : 'none',
+      dmarcResult: relayResult.dkimSigned ? 'pass' : 'none',
       sentAt: new Date(),
       recipients: {
         create: [

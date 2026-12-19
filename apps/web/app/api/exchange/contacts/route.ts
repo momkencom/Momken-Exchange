@@ -8,6 +8,7 @@ import {
 import { getTenantDataset } from '@/lib/exchange-store';
 import { createContactDb } from '@/lib/exchange-mutations';
 import { broadcastExchangeEvent } from '@/lib/exchange-events';
+import { authorizeRouteAccess } from '@/lib/auth-session';
 
 export const dynamic = 'force-dynamic';
 
@@ -20,6 +21,16 @@ export async function POST(req: NextRequest) {
         { error: parsed.error.issues[0]?.message ?? 'Invalid contact payload' },
         { status: 400 }
       );
+    }
+
+    const rbac = await authorizeRouteAccess({
+      req,
+      organizationId: parsed.data.organizationId,
+      allowedRoles: ['ORG_ADMIN', 'SECURITY_AUDITOR', 'HELPDESK', 'USER'],
+      enforceCsrf: true,
+    });
+    if (!rbac.ok) {
+      return NextResponse.json({ error: rbac.error }, { status: rbac.status });
     }
 
     const contact = await createContactDb(parsed.data);
@@ -47,6 +58,15 @@ export async function PATCH(req: NextRequest) {
     }
 
     const body = parsed.data;
+    const rbac = await authorizeRouteAccess({
+      req,
+      organizationId: body.organizationId,
+      allowedRoles: ['ORG_ADMIN', 'SECURITY_AUDITOR', 'HELPDESK', 'USER'],
+      enforceCsrf: true,
+    });
+    if (!rbac.ok) {
+      return NextResponse.json({ error: rbac.error }, { status: rbac.status });
+    }
     const existing = await prisma.contact.findFirst({
       where: { id: body.contactId, organizationId: body.organizationId },
     });
@@ -93,6 +113,15 @@ export async function DELETE(req: NextRequest) {
     }
 
     const body = parsed.data;
+    const rbac = await authorizeRouteAccess({
+      req,
+      organizationId: body.organizationId,
+      allowedRoles: ['ORG_ADMIN', 'SECURITY_AUDITOR', 'HELPDESK', 'USER'],
+      enforceCsrf: true,
+    });
+    if (!rbac.ok) {
+      return NextResponse.json({ error: rbac.error }, { status: rbac.status });
+    }
     const target = await prisma.contact.findFirst({
       where: { id: body.contactId, organizationId: body.organizationId },
     });

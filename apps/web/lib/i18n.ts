@@ -898,10 +898,35 @@ export interface UiDictionary {
   mfaRecoveryOrCodeHint: string;
   mfaVerifySignInBtn: string;
   sessionsSectionTitle: string;
+  sessionsTab: string;
+  sessionsDescription: string;
+  sessionsSummaryActive: string;
+  sessionsSummaryRemote: string;
+  sessionsSearchPlaceholder: string;
+  sessionsRefreshBtn: string;
+  sessionsLoadingLabel: string;
   sessionCurrentBadge: string;
+  sessionRemoteBadge: string;
+  sessionIpLabel: string;
+  sessionSignedInLabel: string;
+  sessionExpiresLabel: string;
+  sessionExpiresInDays: string;
+  sessionExpiresInHours: string;
+  sessionExpiresSoon: string;
+  sessionExpiredLabel: string;
   sessionRevokeBtn: string;
+  sessionRevokeConfirmBtn: string;
+  sessionRevokeCurrentWarning: string;
   sessionRevokeOthersBtn: string;
+  sessionRevokeOthersConfirmBtn: string;
+  sessionRevokedNotice: string;
+  sessionOthersRevokedPrefix: string;
   sessionNoOtherActive: string;
+  sessionNoMatches: string;
+  sessionSignInRequiredNotice: string;
+  sessionLoadError: string;
+  sessionRevokeError: string;
+  sessionUnknownDevice: string;
   userLifecycleTitle: string;
   userStatusActive: string;
   userStatusSuspended: string;
@@ -960,6 +985,16 @@ export interface UiDictionary {
   templateBodyPlaceholder: string;
   templateSaveBtn: string;
   templateEmptyHint: string;
+  customTemplatesHeading: string;
+  customTemplatesDescription: string;
+  loadingPlaceholder: string;
+  noCustomTemplatesYet: string;
+  editAction: string;
+  editTemplateTitle: string;
+  createTemplateTitle: string;
+  cancelAction: string;
+  saveTemplateBtn: string;
+  createTemplateBtn: string;
   schedulePresetTomorrowBtn: string;
   schedulePresetNextMonBtn: string;
   calendarShareBtn: string;
@@ -1446,7 +1481,7 @@ export const UI_COPY: Record<Locale, UiDictionary> = {
     mcpSelectToolLabel: 'MCP Method / Tool',
     mcpToolArgsLabel: 'Arguments (JSON)',
     mcpExecuteToolBtn: 'Execute MCP Request',
-    mcpExecutingBtn: 'Calling /api/mcp...',
+    mcpExecutingBtn: 'Calling /mcp...',
     mcpToolResultLabel: 'JSON-RPC 2.0 Response',
     mcpClientConfigHeading: 'Desktop & IDE MCP Client Config',
     mcpScopesHeading: 'Supported OAuth2 Scopes',
@@ -1850,10 +1885,35 @@ export const UI_COPY: Record<Locale, UiDictionary> = {
     mfaRecoveryOrCodeHint: '6-digit TOTP or XXXX-XXXX recovery code',
     mfaVerifySignInBtn: 'Verify & Sign In',
     sessionsSectionTitle: 'Active Browser Sessions',
+    sessionsTab: 'Sessions',
+    sessionsDescription: 'Inspect browsers and devices currently signed in to your account and revoke access remotely at any time.',
+    sessionsSummaryActive: 'Active Sessions',
+    sessionsSummaryRemote: 'Other Devices',
+    sessionsSearchPlaceholder: 'Filter by browser, OS, or IP...',
+    sessionsRefreshBtn: 'Refresh',
+    sessionsLoadingLabel: 'Loading active sessions...',
     sessionCurrentBadge: 'Current Session',
+    sessionRemoteBadge: 'Remote Device',
+    sessionIpLabel: 'IP Address',
+    sessionSignedInLabel: 'Signed in',
+    sessionExpiresLabel: 'Expires',
+    sessionExpiresInDays: 'd left',
+    sessionExpiresInHours: 'h left',
+    sessionExpiresSoon: 'Expiring soon',
+    sessionExpiredLabel: 'Expired',
     sessionRevokeBtn: 'Revoke',
+    sessionRevokeConfirmBtn: 'Confirm Revoke',
+    sessionRevokeCurrentWarning: 'This will sign out your current browser session.',
     sessionRevokeOthersBtn: 'Revoke All Other Sessions',
+    sessionRevokeOthersConfirmBtn: 'Confirm Revoke Others',
+    sessionRevokedNotice: 'Session access revoked remotely.',
+    sessionOthersRevokedPrefix: 'Remote sessions revoked:',
     sessionNoOtherActive: 'No other active browser sessions.',
+    sessionNoMatches: 'No sessions match your filter.',
+    sessionSignInRequiredNotice: 'Sign in with a browser session to view and manage remote devices.',
+    sessionLoadError: 'Could not load active browser sessions.',
+    sessionRevokeError: 'Failed to revoke browser session.',
+    sessionUnknownDevice: 'Unrecognized Browser',
     userLifecycleTitle: 'User Directory, MFA & Lockout Controls',
     userStatusActive: 'ACTIVE',
     userStatusSuspended: 'SUSPENDED',
@@ -1876,8 +1936,6 @@ export const UI_COPY: Record<Locale, UiDictionary> = {
     threatIndicatorsLabel: 'Threat Indicators',
     severityLabel: 'Severity',
     confidenceLabel: 'Confidence',
-    userMfaBadgeOff: 'MFA Off',
-    userFailedAttemptsSuffix: 'failed attempts',
 
     workerSnoozesWokenLabel: 'Snoozes Woken',
     workerRetentionLabel: 'Retention Sweeps',
@@ -1911,6 +1969,16 @@ export const UI_COPY: Record<Locale, UiDictionary> = {
     templateBodyPlaceholder: 'Reusable message body...',
     templateSaveBtn: 'Save Template',
     templateEmptyHint: 'No custom templates saved yet. Templates appear inside the Compose template picker.',
+    customTemplatesHeading: 'Personal Templates',
+    customTemplatesDescription: 'Create reusable email templates accessible from the Compose toolbar.',
+    loadingPlaceholder: 'Loading...',
+    noCustomTemplatesYet: 'No custom templates saved yet.',
+    editAction: 'Edit',
+    editTemplateTitle: 'Edit Template',
+    createTemplateTitle: 'Create New Template',
+    cancelAction: 'Cancel',
+    saveTemplateBtn: 'Save Changes',
+    createTemplateBtn: 'Create Template',
     schedulePresetTomorrowBtn: 'Tomorrow 09:00 UTC',
     schedulePresetNextMonBtn: 'Next Mon 09:00 UTC',
     calendarShareBtn: 'Share & ICS Feed',
@@ -2395,7 +2463,7 @@ export const UI_COPY: Record<Locale, UiDictionary> = {
     mcpSelectToolLabel: 'أداة / إجراء MCP',
     mcpToolArgsLabel: 'المعاملات (JSON)',
     mcpExecuteToolBtn: 'تنفيذ طلب MCP',
-    mcpExecutingBtn: 'جارٍ الاتصال بـ /api/mcp...',
+    mcpExecutingBtn: 'جارٍ الاتصال بـ /mcp...',
     mcpToolResultLabel: 'استجابة JSON-RPC 2.0',
     mcpClientConfigHeading: 'إعدادات عميل MCP لسطح المكتب و IDE',
     mcpScopesHeading: 'نطاقات OAuth2 المدعومة',
@@ -2799,10 +2867,35 @@ export const UI_COPY: Record<Locale, UiDictionary> = {
     mfaRecoveryOrCodeHint: 'رمز من 6 أرقام أو رمز استرداد XXXX-XXXX',
     mfaVerifySignInBtn: 'تحقق وتسجيل الدخول',
     sessionsSectionTitle: 'جلسات المتصفح النشطة',
+    sessionsTab: 'الجلسات',
+    sessionsDescription: 'استعرض المتصفحات والأجهزة المسجّل دخولها حالياً إلى حسابك وأبطل صلاحيتها عن بُعد في أي وقت.',
+    sessionsSummaryActive: 'الجلسات النشطة',
+    sessionsSummaryRemote: 'أجهزة أخرى',
+    sessionsSearchPlaceholder: 'تصفية حسب المتصفح أو النظام أو IP...',
+    sessionsRefreshBtn: 'تحديث',
+    sessionsLoadingLabel: 'جارٍ تحميل الجلسات النشطة...',
     sessionCurrentBadge: 'الجلسة الحالية',
+    sessionRemoteBadge: 'جهاز بعيد',
+    sessionIpLabel: 'عنوان IP',
+    sessionSignedInLabel: 'وقت الدخول',
+    sessionExpiresLabel: 'تنتهي',
+    sessionExpiresInDays: 'ي متبقي',
+    sessionExpiresInHours: 'س متبقي',
+    sessionExpiresSoon: 'تنتهي قريباً',
+    sessionExpiredLabel: 'منتهية',
     sessionRevokeBtn: 'إبطال',
+    sessionRevokeConfirmBtn: 'تأكيد الإبطال',
+    sessionRevokeCurrentWarning: 'سيؤدي هذا إلى تسجيل الخروج من متصفحك الحالي.',
     sessionRevokeOthersBtn: 'إبطال جميع الجلسات الأخرى',
+    sessionRevokeOthersConfirmBtn: 'تأكيد إبطال الأخرى',
+    sessionRevokedNotice: 'تم إبطال صلاحية الجلسة عن بُعد.',
+    sessionOthersRevokedPrefix: 'الجلسات البعيدة التي أُبطلت:',
     sessionNoOtherActive: 'لا توجد جلسات متصفح أخرى نشطة.',
+    sessionNoMatches: 'لا توجد جلسات مطابقة للتصفية.',
+    sessionSignInRequiredNotice: 'سجّل الدخول بجلسة متصفح لعرض الأجهزة البعيدة وإدارتها.',
+    sessionLoadError: 'تعذر تحميل جلسات المتصفح النشطة.',
+    sessionRevokeError: 'تعذر إبطال جلسة المتصفح.',
+    sessionUnknownDevice: 'متصفح غير معروف',
     userLifecycleTitle: 'دليل المستخدمين وحالات القفل والمصادقة',
     userStatusActive: 'نشط',
     userStatusSuspended: 'معلّق',
@@ -2825,8 +2918,6 @@ export const UI_COPY: Record<Locale, UiDictionary> = {
     threatIndicatorsLabel: 'مؤشرات التهديد',
     severityLabel: 'الخطورة',
     confidenceLabel: 'نسبة الثقة',
-    userMfaBadgeOff: 'بدون MFA',
-    userFailedAttemptsSuffix: 'محاولات فاشلة',
 
     workerSnoozesWokenLabel: 'تذكيرات مستيقظة',
     workerRetentionLabel: 'معالجات الاحتفاظ',
@@ -2860,6 +2951,16 @@ export const UI_COPY: Record<Locale, UiDictionary> = {
     templateBodyPlaceholder: 'نص القالب القابل لإعادة الاستخدام...',
     templateSaveBtn: 'حفظ القالب',
     templateEmptyHint: 'لا توجد قوالب مخصصة بعد. تظهر القوالب المحفوظة داخل قائمة إنشاء الرسالة.',
+    customTemplatesHeading: 'القوالب الشخصية',
+    customTemplatesDescription: 'أنشئ قوالب بريد قابلة لإعادة الاستخدام تظهر في نافذة إنشاء الرسالة.',
+    loadingPlaceholder: 'جارٍ التحميل...',
+    noCustomTemplatesYet: 'لا توجد قوالب مخصصة بعد.',
+    editAction: 'تعديل',
+    editTemplateTitle: 'تعديل القالب',
+    createTemplateTitle: 'إنشاء قالب جديد',
+    cancelAction: 'إلغاء',
+    saveTemplateBtn: 'حفظ التعديلات',
+    createTemplateBtn: 'إنشاء القالب',
     schedulePresetTomorrowBtn: 'غداً 09:00 UTC',
     schedulePresetNextMonBtn: 'الاثنين القادم 09:00 UTC',
     calendarShareBtn: 'المشاركة ورابط ICS',

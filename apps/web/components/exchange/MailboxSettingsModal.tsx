@@ -1,15 +1,17 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
-import { BellOff, Edit3, FileSignature, FileText, HardDrive, Plus, SlidersHorizontal, Trash2, X } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { BellOff, Edit3, FileSignature, FileText, HardDrive, Laptop, Plus, SlidersHorizontal, Trash2, X } from 'lucide-react';
 import type {
   CustomFolderView,
   EmailRuleView,
   MailboxPreferencesView,
   MailboxSummary,
   MailboxTemplateItem,
+  UserSessionItem,
 } from '@/packages/types/src/index';
 import { UI_COPY, type Locale } from '@/lib/i18n';
+import { ActiveSessionManager } from './ActiveSessionManager';
 
 interface MailboxSettingsModalProps {
   locale: Locale;
@@ -35,7 +37,11 @@ export function MailboxSettingsModal({
   onTemplatesChanged,
 }: MailboxSettingsModalProps) {
   const t = UI_COPY[locale];
-  const [tab, setTab] = useState<'SIGNATURE' | 'OOF' | 'RULES' | 'TEMPLATES'>('SIGNATURE');
+  const [tab, setTab] = useState<'SIGNATURE' | 'OOF' | 'RULES' | 'TEMPLATES' | 'SESSIONS'>('SIGNATURE');
+  const [activeSessionCount, setActiveSessionCount] = useState<number | null>(null);
+  const handleSessionsChanged = useCallback((list: UserSessionItem[]) => {
+    setActiveSessionCount(list.length);
+  }, []);
 
   const [signatureText, setSignatureText] = useState(
     preferences?.signatureText ?? `${mailbox.displayName}\n${mailbox.title ?? ''}`
@@ -223,6 +229,7 @@ export function MailboxSettingsModal({
               { id: 'OOF', label: t.oofTab, icon: BellOff },
               { id: 'RULES', label: t.inboxRulesTab, icon: SlidersHorizontal },
               { id: 'TEMPLATES', label: t.templatesTab, icon: FileText },
+              { id: 'SESSIONS', label: t.sessionsTab, icon: Laptop },
             ] as const
           ).map((item) => {
             const Icon = item.icon;
@@ -239,6 +246,11 @@ export function MailboxSettingsModal({
               >
                 <Icon className="w-3.5 h-3.5" />
                 <span>{item.label}</span>
+                {item.id === 'SESSIONS' && activeSessionCount !== null && (
+                  <span className="ms-0.5 px-1.5 py-0.5 rounded-full bg-[#ebf3fc] dark:bg-[#132b45] text-[#0f6cbd] dark:text-[#62abf5] text-[10px] tabular-nums">
+                    {activeSessionCount}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -607,6 +619,15 @@ export function MailboxSettingsModal({
                 </div>
               </form>
             </div>
+          )}
+
+          {tab === 'SESSIONS' && (
+            <ActiveSessionManager
+              locale={locale}
+              organizationId={organizationId}
+              onSessionsChange={handleSessionsChanged}
+              onAuthChanged={onRefreshWorkspace}
+            />
           )}
         </div>
       </div>

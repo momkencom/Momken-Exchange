@@ -1,18 +1,15 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Image from 'next/image';
 import {
   Check,
   Copy,
   KeyRound,
-  Laptop,
-  LogOut,
   RefreshCw,
   Shield,
   ShieldAlert,
   ShieldCheck,
-  Trash2,
   X,
 } from 'lucide-react';
 import type {
@@ -20,8 +17,8 @@ import type {
   MfaStatusSummary,
   UserSessionItem,
 } from '@/packages/types/src/index';
-import { formatUtcFullDateTime } from '@/lib/date-format';
 import { UI_COPY, type Locale } from '@/lib/i18n';
+import { ActiveSessionManager } from './ActiveSessionManager';
 
 interface SecuritySessionsModalProps {
   locale: Locale;
@@ -67,37 +64,35 @@ export function SecuritySessionsModal({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await fetch(
-        `/api/exchange/auth?organizationId=${encodeURIComponent(organizationId)}`,
-        { cache: 'no-store' }
-      );
-      if (res.ok) {
-        const data = (await res.json()) as {
-          mfaStatus?: MfaStatusSummary;
-          sessions?: UserSessionItem[];
-        };
-        if (data.mfaStatus) setMfaStatus(data.mfaStatus);
-        setSessions(data.sessions ?? []);
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, [organizationId]);
-
   useEffect(() => {
     if (!open) return;
-    setSetupData(null);
-    setSetupTotpInput('');
-    setManageCodeInput('');
-    setRecoveryCodes(null);
-    setError(null);
-    setNotice(null);
-    void loadData();
-  }, [open, loadData]);
+    let cancelled = false;
+    Promise.resolve().then(() => {
+      if (cancelled) return;
+      setSetupData(null);
+      setSetupTotpInput('');
+      setManageCodeInput('');
+      setRecoveryCodes(null);
+      setError(null);
+      setNotice(null);
+      setLoading(true);
+    });
+    fetch(`/api/exchange/auth?organizationId=${encodeURIComponent(organizationId)}`, {
+      cache: 'no-store',
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { mfaStatus?: MfaStatusSummary; sessions?: UserSessionItem[] } | null) => {
+        if (cancelled || !data) return;
+        if (data.mfaStatus) setMfaStatus(data.mfaStatus);
+        setSessions(data.sessions ?? []);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, organizationId]);
 
   if (!open) return null;
 
@@ -213,56 +208,6 @@ export function SecuritySessionsModal({
       await onRefreshAuth?.();
       await onStatusUpdated?.();
       setNotice(t.mfaStatusDisabled);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleRevokeSession = async (sessionId: string) => {
-    setBusy(true);
-    setError(null);
-    try {
-      const res = await fetch('/api/exchange/auth', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          action: 'REVOKE_SESSION',
-          organizationId,
-          sessionId,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error ?? 'Failed to revoke session');
-        return;
-      }
-      setSessions(data.sessions ?? []);
-      await onRefreshAuth?.();
-      await onStatusUpdated?.();
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleRevokeOtherSessions = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      const res = await fetch('/api/exchange/auth', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          action: 'REVOKE_OTHER_SESSIONS',
-          organizationId,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error ?? 'Failed to revoke other sessions');
-        return;
-      }
-      setSessions(data.sessions ?? []);
-      setNotice(`${data.revokedCount ?? 0} ${t.sessionRevokeOthersBtn}`);
     } finally {
       setBusy(false);
     }
@@ -496,66 +441,18 @@ export function SecuritySessionsModal({
           </section>
 
           {/* Section 2: Active Browser Sessions */}
-          <section className="rounded-lg border border-[#e0e0e0] dark:border-[#2e2e2e] bg-[#fafafa] dark:bg-[#141414] p-4 flex flex-col gap-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Laptop className="w-4 h-4 text-[#0f6cbd] dark:text-[#479ef5]" />
-                <h3 className="text-sm font-semibold text-[#242424] dark:text-white">
-                  {t.sessionsSectionTitle} ({sessions.length})
-                </h3>
-              </div>
-              {sessions.some((s) => !s.isCurrent) && (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void handleRevokeOtherSessions()}
-                  className="px-2.5 py-1 rounded-md border border-rose-300 dark:border-rose-800 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 font-semibold inline-flex items-center gap-1"
-                >
-                  <LogOut className="w-3.5 h-3.5" />
-                  <span>{t.sessionRevokeOthersBtn}</span>
-                </button>
-              )}
-            </div>
-
-            {loading ? (
-              <p className="text-[#616161] dark:text-[#adadad] py-2">{t.quarantineRefreshingBtn}</p>
-            ) : sessions.length === 0 ? (
-              <p className="text-[#616161] dark:text-[#adadad] py-2">{t.sessionNoOtherActive}</p>
-            ) : (
-              <div className="divide-y divide-[#ededed] dark:divide-[#292929] border border-[#e0e0e0] dark:border-[#2e2e2e] rounded-md bg-white dark:bg-[#1f1f1f] px-3">
-                {sessions.map((s) => (
-                  <div key={s.id} className="py-2.5 flex items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span dir="ltr" className="font-mono font-semibold text-[#242424] dark:text-white truncate">
-                          {s.ipAddress}
-                        </span>
-                        {s.isCurrent && (
-                          <span className="px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 text-[10px] font-semibold">
-                            {t.sessionCurrentBadge}
-                          </span>
-                        )}
-                      </div>
-                      <p dir="ltr" className="text-[11px] text-[#616161] dark:text-[#adadad] truncate">
-                        {s.userAgent}
-                      </p>
-                      <p className="text-[10px] text-[#8a8886] tabular-nums">
-                        {formatUtcFullDateTime(s.createdAt, locale)}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void handleRevokeSession(s.id)}
-                      className="px-2.5 py-1 rounded border border-[#d1d1d1] dark:border-[#3d3d3d] hover:bg-rose-50 dark:hover:bg-rose-950/40 hover:text-rose-700 text-[11px] font-semibold inline-flex items-center gap-1 shrink-0"
-                    >
-                      <Trash2 className="w-3 h-3" />
-                      <span>{t.sessionRevokeBtn}</span>
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
+          <section className="rounded-lg border border-[#e0e0e0] dark:border-[#2e2e2e] bg-[#fafafa] dark:bg-[#141414] p-4">
+            <ActiveSessionManager
+              locale={locale}
+              organizationId={organizationId}
+              sessions={sessions}
+              loading={loading}
+              onSessionsChange={setSessions}
+              onAuthChanged={async () => {
+                await onRefreshAuth?.();
+                await onStatusUpdated?.();
+              }}
+            />
           </section>
         </div>
       </div>

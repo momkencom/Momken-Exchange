@@ -881,16 +881,31 @@ export function UserMailShell({
     content: string;
     color: NoteView['color'];
   }) => {
-    await fetch('/api/exchange/tasks', {
+    await fetch('/api/exchange/notes', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ ...payload, kind: 'NOTE' }),
+      body: JSON.stringify(payload),
+    });
+    await refreshWorkspace();
+  };
+
+  const handleUpdateNote = async (payload: {
+    organizationId: string;
+    noteId: string;
+    title?: string;
+    content?: string;
+    color?: NoteView['color'];
+  }) => {
+    await fetch('/api/exchange/notes', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
     });
     await refreshWorkspace();
   };
 
   const handleDeleteNote = async (noteId: string) => {
-    await fetch('/api/exchange/tasks', {
+    await fetch('/api/exchange/notes', {
       method: 'DELETE',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
@@ -1005,7 +1020,7 @@ export function UserMailShell({
     },
     {
       id: 'security',
-      label: t.securitySessionsTitle,
+      label: t.mfaSessionsTitle,
       icon: Shield,
       run: () => setSecurityModalOpen(true),
     },
@@ -1326,7 +1341,9 @@ export function UserMailShell({
                 locale={locale}
                 organizationId={activeOrgId}
                 notes={dataset.notes}
-                onRefreshWorkspace={() => refreshWorkspace(activeOrgId)}
+                onCreateNote={handleCreateNote}
+                onUpdateNote={handleUpdateNote}
+                onDeleteNote={handleDeleteNote}
                 onSendNoteAsEmail={(note) => {
                   setComposeState({
                     open: true,

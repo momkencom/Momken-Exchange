@@ -916,7 +916,7 @@ export async function getSystemSetupState(): Promise<SetupStateSummary> {
       id: 'chk_mcp',
       name: 'MCP Server & OAuth 2.0 PKCE',
       status: 'READY',
-      details: 'RFC 6749 / RFC 7636 discovery and Prisma-backed /api/mcp active',
+      details: 'RFC 6749 / RFC 7636 discovery and Prisma-backed /mcp active',
       required: false,
     },
   ];

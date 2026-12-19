@@ -21,6 +21,7 @@ import {
 } from '@/lib/exchange-store';
 import { recordMailDeliveryDb } from '@/lib/exchange-mutations';
 import { broadcastExchangeEvent } from '@/lib/exchange-events';
+import { authorizeRouteAccess } from '@/lib/auth-session';
 
 export const dynamic = 'force-dynamic';
 
@@ -51,6 +52,16 @@ export async function GET(req: NextRequest) {
 
     if (!organizationId) {
       return NextResponse.json({ error: 'Tenant organization not found' }, { status: 404 });
+    }
+
+    const rbac = await authorizeRouteAccess({
+      req,
+      organizationId,
+      allowedRoles: ['ORG_ADMIN', 'SECURITY_AUDITOR', 'HELPDESK'],
+      enforceCsrf: false,
+    });
+    if (!rbac.ok) {
+      return NextResponse.json({ error: rbac.error }, { status: rbac.status });
     }
 
     const dataset = await getTenantDataset(organizationId);
@@ -175,6 +186,15 @@ export async function POST(req: NextRequest) {
     const orgId = body.organizationId || (await getDefaultOrganizationId());
     if (!orgId) {
       return NextResponse.json({ error: 'Tenant organization not found' }, { status: 404 });
+    }
+    const rbac = await authorizeRouteAccess({
+      req,
+      organizationId: orgId,
+      allowedRoles: ['ORG_ADMIN', 'SECURITY_AUDITOR', 'HELPDESK'],
+      enforceCsrf: true,
+    });
+    if (!rbac.ok) {
+      return NextResponse.json({ error: rbac.error }, { status: rbac.status });
     }
     const dataset = await getTenantDataset(orgId);
     if (!dataset) {
@@ -383,6 +403,15 @@ export async function PATCH(req: NextRequest) {
     }
 
     const { organizationId, action, deliveryId } = parsed.data;
+    const rbac = await authorizeRouteAccess({
+      req,
+      organizationId,
+      allowedRoles: ['ORG_ADMIN', 'SECURITY_AUDITOR', 'HELPDESK'],
+      enforceCsrf: true,
+    });
+    if (!rbac.ok) {
+      return NextResponse.json({ error: rbac.error }, { status: rbac.status });
+    }
     const dataset = await getTenantDataset(organizationId);
     if (!dataset) {
       return NextResponse.json({ error: 'Tenant organization not found' }, { status: 404 });

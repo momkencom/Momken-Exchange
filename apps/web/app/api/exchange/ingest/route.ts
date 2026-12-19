@@ -11,6 +11,7 @@ import {
 } from '@/apps/mail-server/src/hmac-signer';
 import { buildTenantDomainDirectory, getTenantDataset } from '@/lib/exchange-store';
 import { ingestInboundEnvelopeDb } from '@/lib/exchange-mutations';
+import { authorizeRouteAccess } from '@/lib/auth-session';
 
 import type { IngestedEmailEnvelope } from '@/packages/types/src/index';
 
@@ -42,7 +43,13 @@ export async function POST(req: NextRequest) {
     const hmacHeader = req.headers.get('x-vanguard-signature')?.trim();
 
     if (hmacHeader) {
-      const secret = process.env.INGEST_SHARED_SECRET?.trim() ?? 'dev-ingest-hmac-secret';
+      const secret = process.env.INGEST_SHARED_SECRET?.trim();
+      if (!secret || secret.length < 16) {
+        return NextResponse.json(
+          { error: 'INGEST_SHARED_SECRET is not configured on the server' },
+          { status: 503 }
+        );
+      }
       const verified = verifyIngestionSignature(rawBodyText, hmacHeader, secret);
       if (!verified) {
         return NextResponse.json(
@@ -51,7 +58,12 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const envelope = JSON.parse(rawBodyText) as IngestedEmailEnvelope;
+      let envelope: IngestedEmailEnvelope;
+      try {
+        envelope = JSON.parse(rawBodyText) as IngestedEmailEnvelope;
+      } catch {
+        return NextResponse.json({ error: 'Invalid JSON envelope payload' }, { status: 400 });
+      }
       if (!envelope?.organizationId || !Array.isArray(envelope.targetMailboxIds)) {
         return NextResponse.json(
           { error: 'Invalid IngestedEmailEnvelope payload' },
@@ -91,6 +103,16 @@ export async function POST(req: NextRequest) {
     }
 
     const input = parsed.data;
+    const rbac = await authorizeRouteAccess({
+      req,
+      organizationId: input.organizationId,
+      allowedRoles: ['ORG_ADMIN', 'SECURITY_AUDITOR', 'HELPDESK'],
+      enforceCsrf: true,
+    });
+    if (!rbac.ok) {
+      return NextResponse.json({ error: rbac.error }, { status: rbac.status });
+    }
+
     const dataset = await getTenantDataset(input.organizationId);
     if (!dataset) {
       return NextResponse.json({ error: 'Active tenant organization not found' }, { status: 404 });
@@ -141,13 +163,16 @@ export async function POST(req: NextRequest) {
       requiredOrganizationId: input.organizationId,
     });
 
-    const secret = process.env.INGEST_SHARED_SECRET ?? 'dev-ingest-hmac-secret';
-    const serialized = JSON.stringify(envelope);
-    const hmacSignature = signIngestionPayload(serialized, secret);
-    const signatureVerified = verifyIngestionSignature(serialized, hmacSignature, secret);
-
-    if (!signatureVerified) {
-      return NextResponse.json({ error: 'HMAC verification failed' }, { status: 401 });
+    const configuredSecret = process.env.INGEST_SHARED_SECRET?.trim();
+    let signatureVerified = false;
+    let hmacSignature = '';
+    if (configuredSecret && configuredSecret.length >= 16) {
+      const serialized = JSON.stringify(envelope);
+      hmacSignature = signIngestionPayload(serialized, configuredSecret);
+      signatureVerified = verifyIngestionSignature(serialized, hmacSignature, configuredSecret);
+      if (!signatureVerified) {
+        return NextResponse.json({ error: 'HMAC verification failed' }, { status: 401 });
+      }
     }
 
     const durationMs = Date.now() - startedAt;

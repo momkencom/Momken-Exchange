@@ -91,7 +91,7 @@ async function proxyMcpToWebBackend(params: {
     }
   }
 
-  const upstreamRes = await fetch(`${params.webBaseUrl}/api/mcp${params.search}`, {
+  const upstreamRes = await fetch(`${params.webBaseUrl}/mcp${params.search}`, {
     method: params.method,
     headers: forwardHeaders,
     body: params.method === 'POST' ? params.rawBody : undefined,
@@ -123,6 +123,7 @@ export function createStandaloneMcpHttpServer(adapter?: McpExchangeAdapter) {
       sendJson(res, 200, {
         status: 'ok',
         service: 'vanguard-mcp-server',
+        endpoint: '/mcp',
         oauth2: 'enabled',
         pkce: 'S256',
         mode: adapter ? 'injected-adapter' : 'database-web-proxy',
@@ -318,8 +319,28 @@ export function createStandaloneMcpHttpServer(adapter?: McpExchangeAdapter) {
       return;
     }
 
-    if (pathname === '/api/mcp' || pathname === '/mcp') {
-      if (!adapter && (req.method === 'GET' || req.method === 'POST')) {
+    if (pathname === '/api/mcp') {
+      res.writeHead(308, {
+        location: `/mcp${url.search}`,
+        'cache-control': 'no-store',
+      });
+      res.end();
+      return;
+    }
+
+    if (pathname === '/mcp') {
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204, {
+          allow: 'GET, POST, DELETE, OPTIONS',
+          'access-control-allow-methods': 'GET, POST, DELETE, OPTIONS',
+          'access-control-allow-headers': 'Content-Type, Authorization, X-API-Key, X-Setup-Token, X-Vanguard-Token, Accept, Mcp-Session-Id',
+          'cache-control': 'no-store',
+        });
+        res.end();
+        return;
+      }
+
+      if (!adapter && (req.method === 'GET' || req.method === 'POST' || req.method === 'DELETE')) {
         try {
           const rawBody = req.method === 'POST' ? await readBody(req) : undefined;
           await proxyMcpToWebBackend({
@@ -359,9 +380,16 @@ export function createStandaloneMcpHttpServer(adapter?: McpExchangeAdapter) {
         return;
       }
 
+      if (req.method === 'DELETE') {
+        res.writeHead(204, { 'cache-control': 'no-store' });
+        res.end();
+        return;
+      }
+
       if (req.method === 'GET') {
         sendJson(res, 200, {
           name: 'vanguard-exchange-mcp',
+          endpoint: `${issuerBase}/mcp`,
           protocolVersion: '2025-03-26',
           authenticatedUser: auth.token.sub,
           organizationId: auth.token.org,

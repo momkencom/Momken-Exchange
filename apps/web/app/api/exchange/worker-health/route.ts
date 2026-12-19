@@ -3,6 +3,7 @@ import { prisma } from '@/packages/database/src/index';
 import { getWorkerMetrics } from '@/apps/worker/src/index';
 import { resolveOutboundRelayMode } from '@/apps/mail-server/src/outbound-relay.service';
 import { getDefaultOrganizationId, getTenantDataset } from '@/lib/exchange-store';
+import { authorizeRouteAccess } from '@/lib/auth-session';
 
 export const dynamic = 'force-dynamic';
 
@@ -12,6 +13,15 @@ export async function GET(req: NextRequest) {
     const organizationId = requestedOrgId || (await getDefaultOrganizationId());
     if (!organizationId) {
       return NextResponse.json({ error: 'Tenant organization not found' }, { status: 404 });
+    }
+    const rbac = await authorizeRouteAccess({
+      req,
+      organizationId,
+      allowedRoles: ['ORG_ADMIN', 'SECURITY_AUDITOR', 'HELPDESK'],
+      enforceCsrf: false,
+    });
+    if (!rbac.ok) {
+      return NextResponse.json({ error: rbac.error }, { status: rbac.status });
     }
     const dataset = await getTenantDataset(organizationId);
     if (!dataset) {

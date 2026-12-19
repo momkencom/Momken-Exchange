@@ -427,7 +427,7 @@ COOLIFY_API_TOKEN=<coolify-bearer-token>
     const basicCreds =
       typeof window !== 'undefined' ? btoa(`${adminEmail}:${sampleKey}`) : '<base64>';
     return `# 1) Tenant API Key (X-API-Key)
-curl -X POST ${baseOrigin}/api/mcp \\
+curl -X POST ${baseOrigin}/mcp \\
   -H "Content-Type: application/json" \\
   -H "X-API-Key: ${sampleKey}" \\
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_system_setup_status","arguments":{}}}'

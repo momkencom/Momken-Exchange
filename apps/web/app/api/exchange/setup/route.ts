@@ -2,9 +2,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import {
   bootstrapSystemTenant,
+  getDefaultOrganizationId,
   getSystemSetupState,
   getTenantDataset,
 } from '@/lib/exchange-store';
+import { authorizeRouteAccess, verifyCookieCsrfOrigin } from '@/lib/auth-session';
 import { authenticateAnyRequest, resolveMcpIssuerOrigin } from '@/lib/mcp-adapter';
 
 export const dynamic = 'force-dynamic';
@@ -51,7 +53,7 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({
     setupState,
     endpoints: {
-      mcp: `${origin}/api/mcp`,
+      mcp: `${origin}/mcp`,
       oauthProtectedResource: `${origin}/.well-known/oauth-protected-resource`,
       oauthAuthorizationServer: `${origin}/.well-known/oauth-authorization-server`,
       setupBootstrapApi: `${origin}/api/exchange/setup`,
@@ -90,18 +92,50 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  const csrf = verifyCookieCsrfOrigin({
+    method: req.method,
+    origin: req.headers.get('origin'),
+    host: req.headers.get('host'),
+    forwardedHost: req.headers.get('x-forwarded-host'),
+    requestedWith: req.headers.get('x-requested-with'),
+  });
+  if (!csrf.ok) {
+    return NextResponse.json({ error: csrf.error }, { status: 403 });
+  }
+
   const hasExplicitCred =
     req.headers.has('authorization') ||
     req.headers.has('x-api-key') ||
     req.headers.has('x-setup-token') ||
     req.headers.has('x-vanguard-token');
 
+  const setupState = await getSystemSetupState();
   if (hasExplicitCred) {
     const auth = await authenticateAnyRequest(req);
     if (!auth.ok) {
       return NextResponse.json(
         { error: 'unauthorized', error_description: auth.error },
         { status: 401 }
+      );
+    }
+  } else if (setupState.isSetupCompleted) {
+    const defaultOrgId = await getDefaultOrganizationId();
+    if (!defaultOrgId) {
+      return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
+    }
+    const rbac = await authorizeRouteAccess({
+      req,
+      organizationId: defaultOrgId,
+      allowedRoles: ['ORG_ADMIN'],
+      enforceCsrf: false,
+    });
+    if (!rbac.ok) {
+      return NextResponse.json(
+        {
+          error: 'unauthorized',
+          error_description: 'System is already initialized. Sign in as ORG_ADMIN or provide a valid setup token / API key.',
+        },
+        { status: rbac.status }
       );
     }
   }
@@ -135,7 +169,7 @@ export async function POST(req: NextRequest) {
         mcpServers: {
           'vanguard-exchange': {
             type: 'http',
-            url: `${origin}/api/mcp`,
+            url: `${origin}/mcp`,
             headers: result.masterApiKey
               ? { 'X-API-Key': result.masterApiKey }
               : { Authorization: 'Bearer <OAUTH2_ACCESS_TOKEN>' },

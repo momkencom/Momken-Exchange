@@ -71,11 +71,29 @@ const DEFAULT_TOOL_ARGS: Record<string, string> = {
   'tools/list': '{}',
   list_mail_messages: '{\n  "folder": "INBOX",\n  "limit": 5\n}',
   get_mail_message: '{\n  "messageId": "msg_m1"\n}',
+  list_mail_folders: '{}',
   send_mail_message:
     '{\n  "to": ["tariq.mansour@meridian-aero.com"],\n  "subject": "MCP OAuth2 Verification Notice",\n  "bodyText": "Verified via Streamable HTTP MCP + OAuth2 PKCE S256."\n}',
+  reply_mail_message: '{\n  "messageId": "msg_m1",\n  "bodyText": "Acknowledged — reviewing this now.",\n  "replyAll": false\n}',
+  save_mail_draft: '{\n  "to": [],\n  "subject": "Draft Advisory",\n  "bodyText": "Draft created via MCP."\n}',
+  update_mail_messages: '{\n  "messageIds": ["msg_m1"],\n  "action": "MARK_READ"\n}',
   list_calendar_events: '{\n  "limit": 5\n}',
+  check_calendar_availability: '{\n  "startAt": "2026-12-20T10:00:00.000Z",\n  "endAt": "2026-12-20T11:00:00.000Z",\n  "attendeeEmails": []\n}',
+  create_calendar_event: '{\n  "title": "Architecture Sync",\n  "location": "Online",\n  "startAt": "2026-12-21T14:00:00.000Z",\n  "endAt": "2026-12-21T14:30:00.000Z",\n  "attendeeEmails": []\n}',
+  respond_calendar_event: '{\n  "eventId": "evt_1",\n  "responseStatus": "ACCEPTED"\n}',
+  delete_calendar_event: '{\n  "eventId": "evt_1"\n}',
   search_directory_contacts: '{\n  "query": ""\n}',
+  create_contact: '{\n  "displayName": "Jordan Rivera",\n  "email": "jordan@partner.example",\n  "company": "Partner Corp"\n}',
+  update_contact: '{\n  "contactId": "cnt_1",\n  "jobTitle": "Principal Engineer"\n}',
+  delete_contact: '{\n  "contactId": "cnt_1"\n}',
   list_tasks: '{}',
+  create_task: '{\n  "title": "Review DMARC policy roll-out",\n  "priority": "HIGH",\n  "listName": "Security"\n}',
+  update_task: '{\n  "taskId": "tsk_1",\n  "status": "COMPLETED"\n}',
+  delete_task: '{\n  "taskId": "tsk_1"\n}',
+  list_notes: '{}',
+  create_note: '{\n  "title": "Incident Checklist",\n  "content": "1. Check MX/SPF/DKIM\\n2. Review quarantine",\n  "color": "BLUE"\n}',
+  update_note: '{\n  "noteId": "note_1",\n  "color": "GREEN"\n}',
+  delete_note: '{\n  "noteId": "note_1"\n}',
   get_tenant_security_summary: '{}',
   get_system_setup_status: '{}',
   bootstrap_system_tenant:
@@ -89,6 +107,17 @@ const DEFAULT_TOOL_ARGS: Record<string, string> = {
   update_tenant_policy: '{\n  "enforceMfa": true,\n  "retentionDays": 2555\n}',
   manage_transport_rules: '{\n  "action": "list"\n}',
   manage_api_keys: '{\n  "action": "list"\n}',
+  list_quarantine_messages: '{\n  "limit": 20\n}',
+  manage_quarantine_message: '{\n  "messageId": "msg_q1",\n  "action": "RELEASE",\n  "targetFolder": "INBOX"\n}',
+  list_dmarc_reports: '{}',
+  get_threat_intel_summary: '{}',
+  add_threat_intel_indicator: '{\n  "indicator": "phish.example.net",\n  "indicatorType": "DOMAIN",\n  "threatType": "PHISHING",\n  "severity": "HIGH"\n}',
+  list_organization_users: '{}',
+  list_active_sessions: '{}',
+  revoke_user_session: '{\n  "sessionId": "ses_1"\n}',
+  get_worker_health: '{}',
+  flush_outbound_queue: '{}',
+  list_audit_logs: '{\n  "limit": 25\n}',
 };
 
 export function McpOAuthConsole({
@@ -373,7 +402,7 @@ export function McpOAuthConsole({
         headers.authorization = `Bearer ${accessToken}`;
       }
 
-      const res = await fetch('/api/mcp', {
+      const res = await fetch('/mcp', {
         method: 'POST',
         headers,
         body: JSON.stringify(rpcPayload),
@@ -842,7 +871,7 @@ export function McpOAuthConsole({
             >
               {toolResponse
                 ? JSON.stringify(toolResponse.body, null, 2)
-                : '// Invoke POST /api/mcp (with or without Bearer token to inspect 401 RFC 9728 challenge)'}
+                : '// Invoke POST /mcp (with or without Bearer token to inspect 401 RFC 9728 challenge)'}
             </pre>
           </div>
         </div>

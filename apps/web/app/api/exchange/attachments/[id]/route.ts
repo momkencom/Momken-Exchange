@@ -5,6 +5,7 @@ import {
   readAttachmentBytes,
   sanitizeAttachmentFilename,
 } from '@/lib/attachment-storage';
+import { authorizeRouteAccess } from '@/lib/auth-session';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -31,6 +32,16 @@ export async function GET(
         { error: 'organizationId query parameter is required' },
         { status: 400 }
       );
+    }
+
+    const rbac = await authorizeRouteAccess({
+      req,
+      organizationId: parsed.data.organizationId,
+      allowedRoles: ['ORG_ADMIN', 'SECURITY_AUDITOR', 'HELPDESK', 'USER'],
+      enforceCsrf: false,
+    });
+    if (!rbac.ok) {
+      return NextResponse.json({ error: rbac.error }, { status: rbac.status });
     }
 
     const attachment = await prisma.emailAttachment.findFirst({

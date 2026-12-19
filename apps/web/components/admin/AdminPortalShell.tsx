@@ -730,6 +730,7 @@ export function AdminPortalShell({
 
       {securityModalOpen && (
         <SecuritySessionsModal
+          open={securityModalOpen}
           locale={locale}
           organizationId={activeOrgId}
           currentUserEmail={activeSession?.email ?? undefined}

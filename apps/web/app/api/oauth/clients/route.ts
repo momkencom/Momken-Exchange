@@ -16,7 +16,7 @@ export async function GET(req: NextRequest) {
   return NextResponse.json(
     {
       issuer: origin,
-      mcpEndpoint: `${origin}/api/mcp`,
+      mcpEndpoint: `${origin}/mcp`,
       protectedResourceMetadataUrl: `${origin}/.well-known/oauth-protected-resource`,
       authorizationServerMetadataUrl: `${origin}/.well-known/oauth-authorization-server`,
       clients: listPublicOAuthClients(),

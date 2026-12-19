@@ -23,9 +23,9 @@ import {
   X,
 } from 'lucide-react';
 import type {
-  CalendarAccessLevel,
   CalendarEventView,
   CalendarFeedInfo,
+  CalendarPermissionLevel,
   CalendarShareEntry,
   MailboxSummary,
   RecurrenceFrequency,
@@ -94,7 +94,7 @@ export function CalendarWorkspace({
   const [shares, setShares] = useState<CalendarShareEntry[]>([]);
   const [sharingLoading, setSharingLoading] = useState(false);
   const [shareTargetEmail, setShareTargetEmail] = useState('');
-  const [shareAccessLevel, setShareAccessLevel] = useState<CalendarAccessLevel>('READ_DETAILS');
+  const [shareAccessLevel, setShareAccessLevel] = useState<CalendarPermissionLevel>('READ_DETAILS');
   const [feedUrlCopied, setFeedUrlCopied] = useState(false);
   const [sharingError, setSharingError] = useState<string | null>(null);
 
@@ -873,40 +873,46 @@ export function CalendarWorkspace({
                     <Rss className="w-3.5 h-3.5" />
                     <span>{t.calendarFeedHeading}</span>
                   </h4>
-                  {feedInfo?.feedToken && (
+                  {feedInfo?.enabled && (
                     <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
-                      {t.feedActiveBadge}
+                      {t.domainVerified}
                     </span>
                   )}
                 </div>
                 <p className="text-[11px] text-[#616161] dark:text-[#adadad]">
-                  {t.calendarFeedDescription}
+                  {t.calendarFeedDisabledHint}
                 </p>
 
-                {feedInfo?.feedToken ? (
+                {feedInfo?.enabled ? (
                   <div className="flex flex-col gap-2.5">
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="text"
-                        readOnly
-                        dir="ltr"
-                        value={`${typeof window !== 'undefined' ? window.location.origin : ''}/api/exchange/calendar/feed?token=${feedInfo.feedToken}`}
-                        className="flex-1 min-h-[36px] px-3 py-1.5 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-white dark:bg-[#1f1f1f] text-xs font-mono select-all text-[#242424] dark:text-white"
-                      />
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          const fullUrl = `${window.location.origin}/api/exchange/calendar/feed?token=${feedInfo.feedToken}`;
-                          await navigator.clipboard.writeText(fullUrl);
-                          setFeedUrlCopied(true);
-                          window.setTimeout(() => setFeedUrlCopied(false), 2000);
-                        }}
-                        className="min-h-[36px] px-3 py-1.5 rounded-md bg-[#0f6cbd] hover:bg-[#115ea3] text-white font-semibold inline-flex items-center gap-1.5 shrink-0"
-                      >
-                        {feedUrlCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                        <span>{feedUrlCopied ? t.copiedLabel : t.copyFeedUrlBtn}</span>
-                      </button>
-                    </div>
+                    {feedInfo.feedPath ? (
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          readOnly
+                          dir="ltr"
+                          value={`${typeof window !== 'undefined' ? window.location.origin : ''}${feedInfo.feedPath}`}
+                          className="flex-1 min-h-[36px] px-3 py-1.5 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-white dark:bg-[#1f1f1f] text-xs font-mono select-all text-[#242424] dark:text-white"
+                        />
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const fullUrl = `${window.location.origin}${feedInfo.feedPath}`;
+                            await navigator.clipboard.writeText(fullUrl);
+                            setFeedUrlCopied(true);
+                            window.setTimeout(() => setFeedUrlCopied(false), 2000);
+                          }}
+                          className="min-h-[36px] px-3 py-1.5 rounded-md bg-[#0f6cbd] hover:bg-[#115ea3] text-white font-semibold inline-flex items-center gap-1.5 shrink-0"
+                        >
+                          {feedUrlCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                          <span>{feedUrlCopied ? t.copiedLabel : t.copyDnsBtn}</span>
+                        </button>
+                      </div>
+                    ) : (
+                      <p dir="ltr" className="text-[11px] font-mono text-[#616161] dark:text-[#adadad]">
+                        Token: {feedInfo.tokenPreview ?? 'Active'}
+                      </p>
+                    )}
 
                     <div className="flex items-center gap-2 pt-1">
                       <button
@@ -915,7 +921,7 @@ export function CalendarWorkspace({
                         className="px-2.5 py-1 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] text-xs font-medium hover:bg-white dark:hover:bg-[#242424] inline-flex items-center gap-1"
                       >
                         <KeyRound className="w-3 h-3 text-amber-500" />
-                        <span>{t.rotateFeedTokenBtn}</span>
+                        <span>{t.calendarFeedRotateBtn}</span>
                       </button>
                       <button
                         type="button"
@@ -923,7 +929,7 @@ export function CalendarWorkspace({
                         className="px-2.5 py-1 rounded-md border border-rose-200 dark:border-rose-900 text-[#c50f1f] dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-xs font-medium inline-flex items-center gap-1"
                       >
                         <Trash2 className="w-3 h-3" />
-                        <span>{t.revokeFeedBtn}</span>
+                        <span>{t.calendarFeedRevokeBtn}</span>
                       </button>
                     </div>
                   </div>
@@ -935,7 +941,7 @@ export function CalendarWorkspace({
                       className="min-h-[36px] px-4 py-1.5 rounded-md bg-[#0f6cbd] hover:bg-[#115ea3] text-white text-xs font-semibold inline-flex items-center gap-1.5"
                     >
                       <Rss className="w-3.5 h-3.5" />
-                      <span>{t.generateFeedLinkBtn}</span>
+                      <span>{t.calendarFeedEnableBtn}</span>
                     </button>
                   </div>
                 )}
@@ -945,11 +951,8 @@ export function CalendarWorkspace({
               <div className="p-4 rounded-lg border border-[#e0e0e0] dark:border-[#2e2e2e] bg-[#fafafa] dark:bg-[#141414] flex flex-col gap-3">
                 <h4 className="text-xs font-semibold uppercase tracking-wider text-[#0f6cbd] dark:text-[#479ef5] flex items-center gap-1.5">
                   <Users className="w-3.5 h-3.5" />
-                  <span>{t.calendarShareHeading}</span>
+                  <span>{t.calendarPermissionsHeading}</span>
                 </h4>
-                <p className="text-[11px] text-[#616161] dark:text-[#adadad]">
-                  {t.calendarShareDescription}
-                </p>
 
                 {sharingError && (
                   <p className="text-xs text-[#c50f1f] dark:text-rose-300">{sharingError}</p>
@@ -961,7 +964,7 @@ export function CalendarWorkspace({
                       <div key={share.id} className="py-2.5 flex items-center justify-between gap-2">
                         <div className="min-w-0">
                           <p dir="ltr" className="text-xs font-mono font-medium text-[#242424] dark:text-white truncate">
-                            {share.targetEmail}
+                            {share.userEmail}
                           </p>
                           <span className="text-[10px] uppercase font-semibold text-[#0f6cbd] dark:text-[#62abf5]">
                             {share.accessLevel}
@@ -970,7 +973,7 @@ export function CalendarWorkspace({
                         <button
                           type="button"
                           onClick={() => handleRevokeShare(share.id)}
-                          aria-label={`${t.revokeShareBtn} ${share.targetEmail}`}
+                          aria-label={`${t.deleteAction} ${share.userEmail}`}
                           className="p-1.5 rounded text-[#c50f1f] hover:bg-rose-50 dark:hover:bg-rose-950/40"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -987,25 +990,25 @@ export function CalendarWorkspace({
                     required
                     value={shareTargetEmail}
                     onChange={(e) => setShareTargetEmail(e.target.value)}
-                    placeholder={t.shareTargetEmailPlaceholder}
+                    placeholder={t.calendarShareUserPlaceholder}
                     className="flex-1 min-w-[180px] min-h-[36px] px-3 py-1.5 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-white dark:bg-[#1f1f1f] text-xs font-mono"
                   />
                   <select
                     value={shareAccessLevel}
-                    onChange={(e) => setShareAccessLevel(e.target.value as CalendarAccessLevel)}
+                    onChange={(e) => setShareAccessLevel(e.target.value as CalendarPermissionLevel)}
                     className="min-h-[36px] px-2.5 py-1.5 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-white dark:bg-[#1f1f1f] text-xs font-medium"
                   >
-                    <option value="READ_DETAILS">{t.shareLevelRead}</option>
-                    <option value="EDITOR">{t.shareLevelEditor}</option>
-                    <option value="DELEGATE">{t.shareLevelDelegate}</option>
-                    <option value="FREE_BUSY">{t.shareLevelFreeBusy}</option>
+                    <option value="READ_DETAILS">{t.calendarPermReadDetails}</option>
+                    <option value="EDITOR">{t.calendarPermEditor}</option>
+                    <option value="DELEGATE">{t.calendarPermDelegate}</option>
+                    <option value="FREE_BUSY">{t.calendarPermFreeBusy}</option>
                   </select>
                   <button
                     type="submit"
                     className="min-h-[36px] px-3.5 py-1.5 rounded-md bg-[#0f6cbd] hover:bg-[#115ea3] text-white text-xs font-semibold shrink-0 inline-flex items-center gap-1"
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    <span>{t.addShareBtn}</span>
+                    <span>{t.addBtn}</span>
                   </button>
                 </form>
               </div>
