@@ -1273,6 +1273,8 @@ export function UserMailShell({
                     open: true,
                     mode: preset?.mode ?? 'new',
                     sourceMessage: preset?.sourceMessage,
+                    presetSubject: preset?.presetSubject,
+                    presetBody: preset?.presetBody,
                   })
                 }
                 onOpenMailboxSettings={() => setMailboxSettingsOpen(true)}

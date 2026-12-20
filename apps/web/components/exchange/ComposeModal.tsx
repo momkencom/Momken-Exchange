@@ -14,6 +14,7 @@ import {
   RemoveFormatting,
   Save,
   Send,
+  Sparkles,
   Trash2,
   Underline,
   Upload,
@@ -248,6 +249,9 @@ export function ComposeModal({
   const [scheduledAt, setScheduledAt] = useState(getDefaultScheduleValue);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [aiTone, setAiTone] = useState<'PROFESSIONAL' | 'CONCISE' | 'FRIENDLY' | 'EXECUTIVE'>('PROFESSIONAL');
+  const [aiInstruction, setAiInstruction] = useState('');
+  const [aiDrafting, setAiDrafting] = useState(false);
   const editorRef = useRef<HTMLDivElement>(null);
   const inlineImageInputRef = useRef<HTMLInputElement>(null);
   const editorInitializedRef = useRef(false);
@@ -493,6 +497,57 @@ export function ComposeModal({
     setBodyHtml(nextHtml);
     if (editorRef.current) {
       editorRef.current.innerHTML = nextHtml;
+    }
+  };
+
+  const handleGenerateAiDraft = async () => {
+    setError(null);
+    setAiDrafting(true);
+    try {
+      const fromMailbox = sendableMailboxes.find((m) => m.id === fromMailboxId);
+      const res = await fetch('/api/exchange/ai/mail-assist', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          organizationId,
+          action: 'DRAFT_REPLY',
+          messageId: sourceMessage?.id,
+          locale,
+          tone: aiTone,
+          replyMode: mode === 'replyAll' ? 'REPLY_ALL' : mode === 'reply' ? 'REPLY' : 'NEW',
+          instruction: aiInstruction.trim() || undefined,
+          draftSubject: subject.trim() || undefined,
+          draftRecipients: toRaw.trim() || undefined,
+          senderName: fromMailbox?.displayName,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error ?? t.errSendFailed);
+        return;
+      }
+      const draftedBody = (data.draft?.bodyText ?? '').trim();
+      const draftedSubject = (data.draft?.subject ?? '').trim();
+      if (draftedSubject && !subject.trim()) {
+        setSubject(draftedSubject);
+      }
+      if (draftedBody) {
+        const quoted =
+          (mode === 'reply' || mode === 'replyAll' || mode === 'forward') && sourceMessage
+            ? `\n\n${t.originalMessageDivider}\n${t.originalFrom}: ${sourceMessage.fromName} <${sourceMessage.fromAddress}>\n${t.originalSubject}: ${sourceMessage.subject}\n\n${sourceMessage.bodyText}`
+            : '';
+        const combined = `${draftedBody}${quoted}`;
+        const nextHtml = plainTextToHtml(combined);
+        setBodyText(combined);
+        setBodyHtml(nextHtml);
+        if (editorRef.current) {
+          editorRef.current.innerHTML = nextHtml;
+        }
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t.errSendFailed);
+    } finally {
+      setAiDrafting(false);
     }
   };
 
@@ -833,6 +888,45 @@ export function ComposeModal({
               className="flex-1 min-h-[44px] sm:min-h-[36px] px-2 py-1.5 bg-transparent text-sm font-medium text-[#242424] dark:text-[#f5f5f5] placeholder:text-[#8a8886] focus:outline-none"
             />
           </label>
+
+          {/* Gemini Smart Drafting Bar */}
+          <div className="flex flex-wrap items-center gap-2 px-3 py-2 rounded-md border border-[#0f6cbd]/25 bg-[#ebf3fc]/55 dark:bg-[#132b45]/45 text-xs">
+            <span className="inline-flex items-center gap-1 font-semibold text-[#0f6cbd] dark:text-[#62abf5] shrink-0">
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>{t.aiComposeBarLabel}</span>
+            </span>
+            <input
+              type="text"
+              dir="auto"
+              value={aiInstruction}
+              onChange={(e) => setAiInstruction(e.target.value)}
+              placeholder={t.aiInstructionPlaceholder}
+              aria-label={t.aiInstructionPlaceholder}
+              className="flex-1 min-w-[160px] min-h-[30px] px-2.5 py-1 rounded border border-[#d1d1d1] dark:border-[#3d3d3d] bg-white dark:bg-[#1f1f1f] text-xs"
+            />
+            <select
+              aria-label={t.aiDraftReplyLabel}
+              value={aiTone}
+              onChange={(e) =>
+                setAiTone(e.target.value as 'PROFESSIONAL' | 'CONCISE' | 'FRIENDLY' | 'EXECUTIVE')
+              }
+              className="min-h-[30px] px-2 py-1 rounded border border-[#d1d1d1] dark:border-[#3d3d3d] bg-white dark:bg-[#1f1f1f] text-xs"
+            >
+              <option value="PROFESSIONAL">{t.aiToneProfessional}</option>
+              <option value="CONCISE">{t.aiToneConcise}</option>
+              <option value="FRIENDLY">{t.aiToneFriendly}</option>
+              <option value="EXECUTIVE">{t.aiToneExecutive}</option>
+            </select>
+            <button
+              type="button"
+              disabled={aiDrafting}
+              onClick={() => void handleGenerateAiDraft()}
+              className="min-h-[30px] px-3 py-1 rounded bg-[#0f6cbd] hover:bg-[#115ea3] text-white text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-60"
+            >
+              <Sparkles className={`w-3 h-3 ${aiDrafting ? 'animate-pulse' : ''}`} />
+              <span>{aiDrafting ? t.aiGeneratingDraftBtn : t.aiGenerateDraftBtn}</span>
+            </button>
+          </div>
 
           {/* Rich-Text Formatting Toolbar + Editor */}
           <div className="flex flex-col rounded-md border border-[#e0e0e0] dark:border-[#333333] bg-[#fafafa] dark:bg-[#141414] overflow-hidden focus-within:border-[#0f6cbd] dark:focus-within:border-[#479ef5]">

@@ -508,7 +508,27 @@ export const EDiscoverySearchSchema = z.object({
   endDate: z.string().trim().max(40).optional(),
   holdOnly: z.boolean().default(false),
   limit: z.coerce.number().int().min(1).max(500).default(100),
+  exportFormat: z.enum(['JSON', 'MBOX', 'EML', 'EML_ZIP']).default('JSON'),
+  messageIds: z.array(z.string().trim().min(1).max(128)).max(250).optional(),
 });
+
+export const MailAssistRequestSchema = z
+  .object({
+    organizationId: z.string().trim().min(1).max(128),
+    action: z.enum(['SUMMARIZE_THREAD', 'DRAFT_REPLY']),
+    messageId: z.string().trim().min(1).max(128).optional(),
+    locale: z.enum(['en', 'ar']).default('en'),
+    tone: z.enum(['PROFESSIONAL', 'CONCISE', 'FRIENDLY', 'EXECUTIVE']).default('PROFESSIONAL'),
+    replyMode: z.enum(['REPLY', 'REPLY_ALL', 'NEW']).default('REPLY'),
+    instruction: z.string().trim().max(600).optional(),
+    draftSubject: z.string().trim().max(300).optional(),
+    draftRecipients: z.string().trim().max(400).optional(),
+    senderName: z.string().trim().max(120).optional(),
+  })
+  .refine((data) => (data.action === 'SUMMARIZE_THREAD' ? Boolean(data.messageId) : true), {
+    message: 'messageId is required for SUMMARIZE_THREAD',
+    path: ['messageId'],
+  });
 
 export const TransportRuleSimulateSchema = z.object({
   organizationId: z.string().trim().min(1).max(128),

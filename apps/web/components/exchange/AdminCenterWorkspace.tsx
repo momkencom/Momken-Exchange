@@ -174,7 +174,38 @@ export function AdminCenterWorkspace({
     Record<string, { selector: string; host: string; publicKeyTxtRecord: string; keyProtection: string }>
   >({});
   const [copiedDkimDomainId, setCopiedDkimDomainId] = useState<string | null>(null);
+  const [copiedRecordKey, setCopiedRecordKey] = useState<string | null>(null);
+  const [checkingAllDns, setCheckingAllDns] = useState(false);
   const [isProbingSmtp, setIsProbingSmtp] = useState(false);
+  const [smtpProbeHost, setSmtpProbeHost] = useState('');
+  const [smtpProbePort, setSmtpProbePort] = useState('587');
+  const [smtpProbeTlsMode, setSmtpProbeTlsMode] = useState<'STARTTLS' | 'IMPLICIT_TLS' | 'PLAIN'>('STARTTLS');
+  const [smtpProbeTestRecipient, setSmtpProbeTestRecipient] = useState('');
+  const [smtpTestSendNotice, setSmtpTestSendNotice] = useState<string | null>(null);
+  const [relayConfigSummary, setRelayConfigSummary] = useState<{
+    mode: 'LIVE_SMTP' | 'STREAM_CAPTURE';
+    configuredHost: string | null;
+    configuredPort: number;
+    secure: boolean;
+    hasAuth: boolean;
+    tlsRejectUnauthorized: boolean;
+    dkimConfigured: boolean;
+  } | null>(null);
+  const [onboardingRecordsByDomain, setOnboardingRecordsByDomain] = useState<
+    Record<
+      string,
+      Array<{
+        id: string;
+        recordType: 'MX' | 'SPF' | 'DKIM' | 'DMARC';
+        host: string;
+        fqdn: string;
+        ttl: number;
+        value: string;
+        priority?: number;
+        purpose: string;
+      }>
+    >
+  >({});
   const [smtpProbe, setSmtpProbe] = useState<{
     mode: 'LIVE_SMTP' | 'STREAM_CAPTURE';
     host: string;
@@ -183,9 +214,13 @@ export function AdminCenterWorkspace({
     connected: boolean;
     tlsEstablished: boolean;
     startTlsAdvertised: boolean;
+    startTlsUpgraded?: boolean;
     tlsProtocol?: string;
     tlsCipher?: string;
+    tlsAuthorized?: boolean;
+    tlsCertificateSubject?: string;
     ehloBanner?: string;
+    capabilities?: string[];
     latencyMs: number;
     error?: string;
     checkedAtIso: string;
@@ -279,6 +314,8 @@ export function AdminCenterWorkspace({
   const [ediscoveryHoldOnly, setEdiscoveryHoldOnly] = useState(false);
   const [ediscoveryResults, setEdiscoveryResults] = useState<EDiscoveryResultItem[]>([]);
   const [ediscoverySearching, setEdiscoverySearching] = useState(false);
+  const [ediscoveryExporting, setEdiscoveryExporting] = useState<'MBOX' | 'EML_ZIP' | string | null>(null);
+  const [ediscoveryNotice, setEdiscoveryNotice] = useState<string | null>(null);
   const [ediscoveryError, setEdiscoveryError] = useState<string | null>(null);
 
   interface SafeApiKeyView {
@@ -1007,6 +1044,29 @@ export function AdminCenterWorkspace({
     }
   };
 
+  useEffect(() => {
+    if (tab !== 'DOMAINS') return;
+    let active = true;
+    const loadRelayMeta = async () => {
+      try {
+        const res = await fetch(
+          `/api/exchange/domains/diagnostics?organizationId=${encodeURIComponent(organization.id)}`,
+          { cache: 'no-store' }
+        );
+        if (!res.ok || !active) return;
+        const data = await res.json();
+        if (data.relayConfig) setRelayConfigSummary(data.relayConfig);
+        if (data.onboardingRecords) setOnboardingRecordsByDomain(data.onboardingRecords);
+      } catch {
+        // Ignore transient fetch failures
+      }
+    };
+    void loadRelayMeta();
+    return () => {
+      active = false;
+    };
+  }, [tab, organization.id, domains.length]);
+
   const handleCheckLiveDns = async (domainId: string) => {
     setCheckingDnsDomainId(domainId);
     setDomainError(null);
@@ -1033,6 +1093,34 @@ export function AdminCenterWorkspace({
       setDomainError(err instanceof Error ? err.message : 'DNS verification failed');
     } finally {
       setCheckingDnsDomainId(null);
+    }
+  };
+
+  const handleCheckAllDomainsDns = async () => {
+    setCheckingAllDns(true);
+    setDomainError(null);
+    try {
+      const res = await fetch('/api/exchange/domains/diagnostics', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          organizationId: organization.id,
+          action: 'CHECK_ALL_DNS',
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setDomainError(data.error ?? 'Bulk DNS verification failed');
+        return;
+      }
+      if (data.resultsByDomain) {
+        setDnsResultsByDomain(data.resultsByDomain);
+      }
+      await onRefreshWorkspace();
+    } catch (err) {
+      setDomainError(err instanceof Error ? err.message : 'Bulk DNS verification failed');
+    } finally {
+      setCheckingAllDns(false);
     }
   };
 
@@ -1065,21 +1153,38 @@ export function AdminCenterWorkspace({
     }
   };
 
-  const handleProbeSmtp = async () => {
+  const handleProbeSmtp = async (e?: React.FormEvent) => {
+    e?.preventDefault();
     setIsProbingSmtp(true);
     setDomainError(null);
+    setSmtpTestSendNotice(null);
     try {
+      const parsedPort = Number(smtpProbePort);
       const res = await fetch('/api/exchange/domains/diagnostics', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
           organizationId: organization.id,
           action: 'PROBE_SMTP',
+          probeHost: smtpProbeHost.trim() || undefined,
+          probePort: Number.isFinite(parsedPort) && parsedPort > 0 ? parsedPort : undefined,
+          probeSecure: smtpProbeTlsMode === 'IMPLICIT_TLS',
+          startTlsUpgrade: smtpProbeTlsMode === 'STARTTLS',
+          testRecipient: smtpProbeTestRecipient.trim() || undefined,
         }),
       });
       const data = await res.json();
       if (res.ok && data.smtpProbe) {
         setSmtpProbe(data.smtpProbe);
+        if (data.relayConfig) setRelayConfigSummary(data.relayConfig);
+        if (data.testTransmission) {
+          setSmtpTestSendNotice(
+            `${data.testTransmission.recipientAddress} · ${data.testTransmission.status} (${data.testTransmission.smtpStatusCode})`
+          );
+          await onRefreshWorkspace();
+        } else if (data.testSendError) {
+          setDomainError(data.testSendError);
+        }
       } else {
         setDomainError(data.error ?? t.smtpProbeFailed);
       }
@@ -1100,6 +1205,27 @@ export function AdminCenterWorkspace({
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
+  };
+
+  const triggerBlobDownload = (blob: Blob, filename: string) => {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleCopyRecordValue = async (key: string, value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedRecordKey(key);
+      window.setTimeout(() => setCopiedRecordKey(null), 1800);
+    } catch {
+      // Clipboard unavailable
+    }
   };
 
   const handleCopyDnsBundle = async (dom: DomainRecordSummary) => {
@@ -1260,6 +1386,7 @@ export function AdminCenterWorkspace({
   const handleRunEDiscovery = async (e: React.FormEvent) => {
     e.preventDefault();
     setEdiscoveryError(null);
+    setEdiscoveryNotice(null);
     setEdiscoverySearching(true);
     try {
       const res = await fetch('/api/exchange/ediscovery', {
@@ -1271,6 +1398,7 @@ export function AdminCenterWorkspace({
           mailboxId: ediscoveryMailboxId,
           holdOnly: ediscoveryHoldOnly,
           limit: 100,
+          exportFormat: 'JSON',
         }),
       });
       const data = await res.json();
@@ -1283,6 +1411,46 @@ export function AdminCenterWorkspace({
       setEdiscoveryError(err instanceof Error ? err.message : t.errSendFailed);
     } finally {
       setEdiscoverySearching(false);
+    }
+  };
+
+  const handleExportEDiscoveryArchive = async (
+    exportFormat: 'MBOX' | 'EML' | 'EML_ZIP',
+    singleMessageId?: string
+  ) => {
+    setEdiscoveryError(null);
+    setEdiscoveryNotice(null);
+    setEdiscoveryExporting(singleMessageId ?? exportFormat);
+    try {
+      const res = await fetch('/api/exchange/ediscovery', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          organizationId: organization.id,
+          query: ediscoveryQuery.trim(),
+          mailboxId: ediscoveryMailboxId,
+          holdOnly: ediscoveryHoldOnly,
+          limit: 250,
+          exportFormat,
+          messageIds: singleMessageId ? [singleMessageId] : ediscoveryResults.map((r) => r.id),
+        }),
+      });
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        setEdiscoveryError(errData.error ?? t.errSendFailed);
+        return;
+      }
+      const disposition = res.headers.get('content-disposition') ?? '';
+      const matchedName = disposition.match(/filename="([^"]+)"/i)?.[1];
+      const ext = exportFormat === 'MBOX' ? 'mbox' : exportFormat === 'EML_ZIP' ? 'zip' : 'eml';
+      const fallbackName = `${organization.id}-ediscovery.${ext}`;
+      const blob = await res.blob();
+      triggerBlobDownload(blob, matchedName || fallbackName);
+      setEdiscoveryNotice(t.ediscoveryExportDoneNotice);
+    } catch (err) {
+      setEdiscoveryError(err instanceof Error ? err.message : t.errSendFailed);
+    } finally {
+      setEdiscoveryExporting(null);
     }
   };
 
@@ -2949,25 +3117,124 @@ export function AdminCenterWorkspace({
 
       {tab === 'DOMAINS' && (
         <div className="flex flex-col gap-5">
-          {/* Outbound SMTP & TLS Handshake Probe */}
-          <div className="border border-[#e0e0e0] dark:border-[#2e2e2e] rounded-xl lg:rounded-lg bg-white dark:bg-[#1f1f1f] p-4 md:p-5 flex flex-col gap-3 shadow-2xs">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-sm font-semibold text-[#242424] dark:text-white flex items-center gap-2">
-                <Server className="w-4 h-4 text-[#0f6cbd] dark:text-[#479ef5]" />
-                <span>{t.smtpProbeHeading}</span>
-              </h3>
-              <button
-                type="button"
-                disabled={isProbingSmtp}
-                onClick={() => void handleProbeSmtp()}
-                className="min-h-[36px] px-3.5 py-1.5 rounded-md bg-[#0f6cbd] hover:bg-[#115ea3] dark:bg-[#479ef5] dark:text-[#0b141f] dark:hover:bg-[#62abf5] text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-60"
-              >
-                <Activity className={`w-3.5 h-3.5 ${isProbingSmtp ? 'animate-pulse' : ''}`} />
-                <span>{isProbingSmtp ? t.smtpProbingBtn : t.smtpProbeBtn}</span>
-              </button>
+          {/* Interactive Outbound SMTP Relay & TLS Connectivity Tester */}
+          <div className="border border-[#e0e0e0] dark:border-[#2e2e2e] rounded-xl lg:rounded-lg bg-white dark:bg-[#1f1f1f] p-4 md:p-5 flex flex-col gap-4 shadow-2xs">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold text-[#242424] dark:text-white flex items-center gap-2">
+                  <Server className="w-4 h-4 text-[#0f6cbd] dark:text-[#479ef5]" />
+                  <span>{t.smtpProbeHeading}</span>
+                </h3>
+                <p className="text-xs text-[#616161] dark:text-[#adadad] mt-0.5">
+                  {t.smtpProbeSubtitle}
+                </p>
+              </div>
+              {relayConfigSummary && (
+                <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
+                  <span
+                    className={`px-2 py-0.5 rounded font-semibold ${
+                      relayConfigSummary.mode === 'LIVE_SMTP'
+                        ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
+                        : 'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300'
+                    }`}
+                  >
+                    {relayConfigSummary.mode}
+                  </span>
+                  <span dir="ltr" className="text-[#616161] dark:text-[#adadad]">
+                    {relayConfigSummary.configuredHost
+                      ? `${relayConfigSummary.configuredHost}:${relayConfigSummary.configuredPort}`
+                      : 'stream-capture.local'}
+                  </span>
+                  <span className="text-[#424242] dark:text-[#d6d6d6]">
+                    · {relayConfigSummary.hasAuth ? t.smtpProbeAuthConfigured : t.smtpProbeAuthMissing}
+                  </span>
+                </div>
+              )}
             </div>
+
+            <form onSubmit={(e) => void handleProbeSmtp(e)} className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end">
+              <label className="md:col-span-4 flex flex-col gap-1 text-xs font-medium text-[#424242] dark:text-[#d6d6d6]">
+                <span>{t.smtpProbeHostLabel}</span>
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={smtpProbeHost}
+                  onChange={(e) => setSmtpProbeHost(e.target.value)}
+                  placeholder={t.smtpProbeHostPlaceholder}
+                  className="min-h-[38px] px-3 py-1.5 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-xs font-mono"
+                />
+              </label>
+
+              <label className="md:col-span-2 flex flex-col gap-1 text-xs font-medium text-[#424242] dark:text-[#d6d6d6]">
+                <span>{t.smtpProbePortLabel}</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={65535}
+                  dir="ltr"
+                  value={smtpProbePort}
+                  onChange={(e) => setSmtpProbePort(e.target.value)}
+                  className="min-h-[38px] px-2.5 py-1.5 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-xs font-mono"
+                />
+              </label>
+
+              <label className="md:col-span-3 flex flex-col gap-1 text-xs font-medium text-[#424242] dark:text-[#d6d6d6]">
+                <span>{t.smtpProbeTlsModeLabel}</span>
+                <select
+                  value={smtpProbeTlsMode}
+                  onChange={(e) => {
+                    const next = e.target.value as 'STARTTLS' | 'IMPLICIT_TLS' | 'PLAIN';
+                    setSmtpProbeTlsMode(next);
+                    if (next === 'IMPLICIT_TLS' && smtpProbePort === '587') setSmtpProbePort('465');
+                    if (next === 'STARTTLS' && smtpProbePort === '465') setSmtpProbePort('587');
+                  }}
+                  className="min-h-[38px] px-2.5 py-1.5 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-xs"
+                >
+                  <option value="STARTTLS">{t.smtpProbeTlsStartTls}</option>
+                  <option value="IMPLICIT_TLS">{t.smtpProbeTlsImplicit}</option>
+                  <option value="PLAIN">{t.smtpProbeTlsPlain}</option>
+                </select>
+              </label>
+
+              <label className="md:col-span-3 flex flex-col gap-1 text-xs font-medium text-[#424242] dark:text-[#d6d6d6]">
+                <span>{t.smtpProbeTestRecipientLabel}</span>
+                <input
+                  type="email"
+                  dir="ltr"
+                  value={smtpProbeTestRecipient}
+                  onChange={(e) => setSmtpProbeTestRecipient(e.target.value)}
+                  placeholder={t.smtpProbeTestRecipientPlaceholder}
+                  className="min-h-[38px] px-3 py-1.5 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-xs font-mono"
+                />
+              </label>
+
+              <div className="md:col-span-12 flex flex-wrap items-center justify-between gap-2 pt-1">
+                {smtpTestSendNotice ? (
+                  <span dir="ltr" className="text-xs font-mono text-emerald-700 dark:text-emerald-400">
+                    {smtpTestSendNotice}
+                  </span>
+                ) : (
+                  <span />
+                )}
+                <button
+                  type="submit"
+                  disabled={isProbingSmtp}
+                  className="min-h-[38px] px-4 py-1.5 rounded-md bg-[#0f6cbd] hover:bg-[#115ea3] dark:bg-[#479ef5] dark:text-[#0b141f] dark:hover:bg-[#62abf5] text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-60"
+                >
+                  <Activity className={`w-3.5 h-3.5 ${isProbingSmtp ? 'animate-pulse' : ''}`} />
+                  <span>
+                    {isProbingSmtp
+                      ? t.smtpProbingBtn
+                      : smtpProbeTestRecipient.trim()
+                        ? t.smtpProbeSendTestBtn
+                        : t.smtpProbeBtn}
+                  </span>
+                </button>
+              </div>
+            </form>
+
             {smtpProbe && (
-              <div className="p-3 rounded-lg bg-[#fafafa] dark:bg-[#141414] border border-[#e0e0e0] dark:border-[#2e2e2e] text-xs flex flex-col gap-1.5">
+              <div className="p-3.5 rounded-lg bg-[#fafafa] dark:bg-[#141414] border border-[#e0e0e0] dark:border-[#2e2e2e] text-xs flex flex-col gap-2">
                 <div className="flex flex-wrap items-center gap-2 font-semibold">
                   <span
                     className={
@@ -2992,9 +3259,14 @@ export function AdminCenterWorkspace({
                       {smtpProbe.tlsProtocol} {smtpProbe.tlsCipher ?? ''}
                     </span>
                   )}
-                  {smtpProbe.startTlsAdvertised && (
+                  {(smtpProbe.startTlsAdvertised || smtpProbe.startTlsUpgraded) && (
                     <span dir="ltr" className="font-mono text-[#0f6cbd] dark:text-[#62abf5]">
-                      STARTTLS
+                      {smtpProbe.startTlsUpgraded ? 'STARTTLS UPGRADED' : 'STARTTLS'}
+                    </span>
+                  )}
+                  {smtpProbe.tlsCertificateSubject && (
+                    <span dir="ltr" className="font-mono text-[#424242] dark:text-[#d6d6d6]">
+                      · {t.smtpProbeCertSubjectLabel}: {smtpProbe.tlsCertificateSubject}
                     </span>
                   )}
                 </div>
@@ -3002,6 +3274,20 @@ export function AdminCenterWorkspace({
                   <p dir="ltr" className="font-mono text-[11px] text-[#424242] dark:text-[#d6d6d6] text-start break-all">
                     {smtpProbe.ehloBanner}
                   </p>
+                )}
+                {smtpProbe.capabilities && smtpProbe.capabilities.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono text-[#616161] dark:text-[#adadad]">
+                    <span>{t.smtpProbeCapabilitiesLabel}:</span>
+                    {smtpProbe.capabilities.slice(0, 8).map((cap) => (
+                      <span
+                        key={cap}
+                        dir="ltr"
+                        className="px-1.5 py-0.5 rounded bg-white dark:bg-[#1f1f1f] border border-[#e0e0e0] dark:border-[#2e2e2e]"
+                      >
+                        {cap}
+                      </span>
+                    ))}
+                  </div>
                 )}
                 {smtpProbe.error && (
                   <p className="text-[11px] text-[#c50f1f] dark:text-rose-300">{smtpProbe.error}</p>
@@ -3038,14 +3324,66 @@ export function AdminCenterWorkspace({
           </div>
 
           <div className="border border-[#e0e0e0] dark:border-[#2e2e2e] rounded-xl lg:rounded-lg bg-white dark:bg-[#1f1f1f] p-4 md:p-5 flex flex-col gap-4 shadow-2xs">
-            <h3 className="text-sm font-semibold text-[#242424] dark:text-white flex items-center gap-2">
-              <Globe className="w-4 h-4 text-[#0f6cbd] dark:text-[#479ef5]" />
-              <span>{t.acceptedDomainsTitle}</span>
-            </h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-[#242424] dark:text-white flex items-center gap-2">
+                <Globe className="w-4 h-4 text-[#0f6cbd] dark:text-[#479ef5]" />
+                <span>{t.acceptedDomainsTitle}</span>
+              </h3>
+              <button
+                type="button"
+                disabled={checkingAllDns || domains.length === 0}
+                onClick={() => void handleCheckAllDomainsDns()}
+                className="min-h-[34px] px-3 py-1 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2a2a] text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-60"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 text-emerald-600 ${checkingAllDns ? 'animate-spin' : ''}`} />
+                <span>{checkingAllDns ? t.dnsCheckingAllBtn : t.dnsCheckAllBtn}</span>
+              </button>
+            </div>
             <div className="divide-y divide-[#ededed] dark:divide-[#292929]">
               {domains.map((dom) => {
                 const dnsReport = dnsResultsByDomain[dom.id];
                 const rotatedKey = rotatedKeyByDomain[dom.id];
+                const onboardingRows = onboardingRecordsByDomain[dom.id] ?? [
+                  {
+                    id: `${dom.id}-mx`,
+                    recordType: 'MX' as const,
+                    host: '@',
+                    fqdn: dom.domainName,
+                    ttl: 3600,
+                    priority: 10,
+                    value: dom.mxTarget,
+                    purpose: 'Inbound internet mail exchanger routing',
+                  },
+                  {
+                    id: `${dom.id}-spf`,
+                    recordType: 'SPF' as const,
+                    host: '@',
+                    fqdn: dom.domainName,
+                    ttl: 3600,
+                    value: dom.spfRecord,
+                    purpose: 'Authorizes outbound relay IPs and mail hosts',
+                  },
+                  {
+                    id: `${dom.id}-dkim`,
+                    recordType: 'DKIM' as const,
+                    host: `${dom.dkimSelector}._domainkey`,
+                    fqdn: `${dom.dkimSelector}._domainkey.${dom.domainName}`,
+                    ttl: 3600,
+                    value:
+                      rotatedKey?.publicKeyTxtRecord ||
+                      'v=DKIM1; k=rsa; p=<rotate-key-to-generate>',
+                    purpose: '2048-bit RSA cryptographic email signing verification',
+                  },
+                  {
+                    id: `${dom.id}-dmarc`,
+                    recordType: 'DMARC' as const,
+                    host: '_dmarc',
+                    fqdn: `_dmarc.${dom.domainName}`,
+                    ttl: 3600,
+                    value: dom.dmarcPolicy,
+                    purpose: 'Enforcement policy and aggregate RUA telemetry',
+                  },
+                ];
                 return (
                   <div key={dom.id} className="py-4 flex flex-col gap-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -3070,28 +3408,65 @@ export function AdminCenterWorkspace({
                       </span>
                     </div>
 
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs text-[#424242] dark:text-[#d6d6d6] bg-[#fafafa] dark:bg-[#141414] p-3 rounded-lg border border-[#e0e0e0] dark:border-[#2e2e2e] text-start">
-                      <div className="flex flex-wrap items-baseline gap-1.5">
-                        <span className="font-medium text-[#616161] dark:text-[#adadad]">
-                          MX ({t.mxPriorityLabel}):
-                        </span>
-                        <span dir="ltr" className="font-mono break-words">
-                          {dom.mxTarget}
-                        </span>
-                      </div>
-                      <div className="flex flex-wrap items-baseline gap-1.5">
-                        <span className="font-medium text-[#616161] dark:text-[#adadad]">
-                          {t.dkimSelectorLabel}:
-                        </span>
-                        <span dir="ltr" className="font-mono break-words">
-                          {dom.dkimSelector}._domainkey
+                    {/* Copy-Ready Guided DNS Onboarding Checklist */}
+                    <div className="rounded-lg border border-[#e0e0e0] dark:border-[#2e2e2e] bg-[#fafafa] dark:bg-[#141414] overflow-hidden">
+                      <div className="px-3 py-2 border-b border-[#e0e0e0] dark:border-[#2e2e2e] flex items-center justify-between text-[11px] font-semibold text-[#424242] dark:text-[#d6d6d6]">
+                        <span>{t.dnsOnboardingChecklistTitle}</span>
+                        <span dir="ltr" className="font-mono text-[#616161] dark:text-[#adadad]">
+                          {dom.domainName}
                         </span>
                       </div>
-                      <div dir="ltr" className="md:col-span-2 font-mono break-words text-start">
-                        SPF TXT: {dom.spfRecord}
-                      </div>
-                      <div dir="ltr" className="md:col-span-2 font-mono break-words text-start">
-                        DMARC TXT: {dom.dmarcPolicy}
+                      <div className="divide-y divide-[#ededed] dark:divide-[#262626]">
+                        {onboardingRows.map((rec) => {
+                          const liveCheck = dnsReport?.checks.find((c) => c.recordType === rec.recordType);
+                          const copyId = `${dom.id}-${rec.recordType}`;
+                          return (
+                            <div
+                              key={rec.id}
+                              className="p-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                            >
+                              <div className="min-w-0 flex-1 flex flex-col gap-0.5">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span dir="ltr" className="px-1.5 py-0.5 rounded bg-white dark:bg-[#1f1f1f] border border-[#d1d1d1] dark:border-[#3d3d3d] font-mono text-[10px] font-bold">
+                                    {rec.recordType}
+                                  </span>
+                                  <span dir="ltr" className="font-mono text-[11px] font-semibold text-[#242424] dark:text-white">
+                                    {rec.fqdn}
+                                  </span>
+                                  {liveCheck && (
+                                    <span
+                                      className={`font-mono text-[10px] font-bold ${
+                                        liveCheck.status === 'PASS'
+                                          ? 'text-emerald-700 dark:text-emerald-400'
+                                          : liveCheck.status === 'WARN'
+                                            ? 'text-amber-700 dark:text-amber-400'
+                                            : 'text-[#c50f1f] dark:text-rose-400'
+                                      }`}
+                                    >
+                                      [{liveCheck.status}]
+                                    </span>
+                                  )}
+                                </div>
+                                <p dir="ltr" className="font-mono text-[11px] text-[#424242] dark:text-[#d6d6d6] break-all text-start">
+                                  {rec.priority !== undefined ? `${rec.priority} ` : ''}
+                                  {rec.value}
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => void handleCopyRecordValue(copyId, rec.value)}
+                                className="min-h-[30px] px-2.5 py-1 rounded border border-[#d1d1d1] dark:border-[#3d3d3d] bg-white dark:bg-[#1f1f1f] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2a2a] text-[11px] font-medium inline-flex items-center gap-1 shrink-0 self-start sm:self-center"
+                              >
+                                {copiedRecordKey === copyId ? (
+                                  <Check className="w-3 h-3 text-[#107c10]" />
+                                ) : (
+                                  <Copy className="w-3 h-3 text-[#0f6cbd] dark:text-[#479ef5]" />
+                                )}
+                                <span>{copiedRecordKey === copyId ? t.copiedLabel : t.dnsCopyValueBtn}</span>
+                              </button>
+                            </div>
+                          );
+                        })}
                       </div>
                     </div>
 
@@ -3956,14 +4331,32 @@ export function AdminCenterWorkspace({
             </div>
           </div>
 
-          {/* Panel 3: eDiscovery Cross-Mailbox Search & Export */}
+          {/* Panel 3: eDiscovery Cross-Mailbox Search & Archive Export */}
           <div className="border border-[#e0e0e0] dark:border-[#2e2e2e] rounded-xl lg:rounded-lg bg-white dark:bg-[#1f1f1f] p-4 md:p-5 flex flex-col gap-3 shadow-2xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-[#242424] dark:text-white flex items-center gap-2">
                 <Search className="w-4 h-4 text-[#0f6cbd] dark:text-[#479ef5]" />
                 <span>{t.ediscoveryTitle}</span>
               </h3>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={ediscoveryResults.length === 0 || Boolean(ediscoveryExporting)}
+                  onClick={() => void handleExportEDiscoveryArchive('MBOX')}
+                  className="min-h-[32px] px-2.5 py-1 rounded-md border border-[#0f6cbd]/50 bg-[#ebf3fc] dark:bg-[#132b45] text-[#0f6cbd] dark:text-[#62abf5] text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-50"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{ediscoveryExporting === 'MBOX' ? t.ediscoveryExportingLabel : t.exportMboxBtn}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={ediscoveryResults.length === 0 || Boolean(ediscoveryExporting)}
+                  onClick={() => void handleExportEDiscoveryArchive('EML_ZIP')}
+                  className="min-h-[32px] px-2.5 py-1 rounded-md border border-[#0f6cbd]/50 bg-[#ebf3fc] dark:bg-[#132b45] text-[#0f6cbd] dark:text-[#62abf5] text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-50"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{ediscoveryExporting === 'EML_ZIP' ? t.ediscoveryExportingLabel : t.exportEmlZipBtn}</span>
+                </button>
                 <button
                   type="button"
                   disabled={ediscoveryResults.length === 0}
@@ -4023,6 +4416,7 @@ export function AdminCenterWorkspace({
             </form>
 
             {ediscoveryError && <p className="text-xs text-[#c50f1f] dark:text-rose-300">{ediscoveryError}</p>}
+            {ediscoveryNotice && <p className="text-xs text-emerald-700 dark:text-emerald-400">{ediscoveryNotice}</p>}
 
             {ediscoveryResults.length > 0 && (
               <div className="overflow-x-auto max-h-72 border border-[#e0e0e0] dark:border-[#2e2e2e] rounded-lg">
@@ -4033,6 +4427,7 @@ export function AdminCenterWorkspace({
                       <th className="py-2 px-3 text-start">{t.quarantineFromLabel}</th>
                       <th className="py-2 px-3 text-start">{t.quarantineTargetMailboxLabel}</th>
                       <th className="py-2 px-3 text-start">Hold</th>
+                      <th className="py-2 px-3 text-end">{t.exportRowEmlBtn}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#ededed] dark:divide-[#292929]">
@@ -4049,6 +4444,17 @@ export function AdminCenterWorkspace({
                           ) : (
                             <span>—</span>
                           )}
+                        </td>
+                        <td className="py-2 px-3 text-end">
+                          <button
+                            type="button"
+                            disabled={Boolean(ediscoveryExporting)}
+                            onClick={() => void handleExportEDiscoveryArchive('EML', row.id)}
+                            className="px-2 py-0.5 rounded border border-[#d1d1d1] dark:border-[#3d3d3d] hover:bg-[#f0f0f0] dark:hover:bg-[#2a2a2a] text-[11px] font-mono inline-flex items-center gap-1 disabled:opacity-50"
+                          >
+                            <Download className="w-3 h-3 text-[#0f6cbd]" />
+                            <span>{t.exportRowEmlBtn}</span>
+                          </button>
                         </td>
                       </tr>
                     ))}

@@ -33,6 +33,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
   Tag,
   Trash2,
   X,
@@ -68,6 +69,8 @@ interface MailWorkspaceProps {
   onOpenCompose: (preset?: {
     mode: 'new' | 'reply' | 'replyAll' | 'forward' | 'draft';
     sourceMessage?: EmailMessageView;
+    presetSubject?: string;
+    presetBody?: string;
   }) => void;
   onOpenMailboxSettings: () => void;
   onCreateCustomFolder: (name: string) => Promise<void>;
@@ -198,6 +201,23 @@ export function MailWorkspace({
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [saveFilterOpen, setSaveFilterOpen] = useState(false);
   const [savedFilterName, setSavedFilterName] = useState('');
+  const [aiBriefByThread, setAiBriefByThread] = useState<
+    Record<
+      string,
+      {
+        summary: string;
+        keyPoints: string[];
+        actionItems: Array<{ owner: string; task: string; dueHint?: string }>;
+        urgency: 'LOW' | 'NORMAL' | 'HIGH';
+        suggestedReplyIntent: string;
+        messageCount: number;
+      }
+    >
+  >({});
+  const [aiBriefOpen, setAiBriefOpen] = useState(false);
+  const [aiBriefLoading, setAiBriefLoading] = useState(false);
+  const [aiDraftingTone, setAiDraftingTone] = useState<'PROFESSIONAL' | 'CONCISE' | 'FRIENDLY' | 'EXECUTIVE' | null>(null);
+  const [aiError, setAiError] = useState<string | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   const buildSnoozeIso = (preset: 'LATER' | 'TOMORROW' | 'NEXT_WEEK') => {
@@ -515,6 +535,94 @@ export function MailWorkspace({
       setQuickReplyText('');
     } finally {
       setSendingQuickReply(false);
+    }
+  };
+
+  const activeThreadAiBrief = activeMessage ? aiBriefByThread[activeMessage.threadId] ?? null : null;
+
+  const handleSummarizeActiveThread = async () => {
+    if (!activeMessage) return;
+    setAiError(null);
+    setAiBriefOpen(true);
+    if (aiBriefByThread[activeMessage.threadId]) {
+      return;
+    }
+    setAiBriefLoading(true);
+    try {
+      const res = await fetch('/api/exchange/ai/mail-assist', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          organizationId: activeMessage.organizationId,
+          action: 'SUMMARIZE_THREAD',
+          messageId: activeMessage.id,
+          locale,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setAiError(data.error ?? 'Failed to summarize email thread');
+        return;
+      }
+      if (data.summary) {
+        setAiBriefByThread((prev) => ({
+          ...prev,
+          [activeMessage.threadId]: {
+            ...data.summary,
+            messageCount: data.messageCount ?? 1,
+          },
+        }));
+      }
+    } catch (err) {
+      setAiError(err instanceof Error ? err.message : 'Failed to summarize email thread');
+    } finally {
+      setAiBriefLoading(false);
+    }
+  };
+
+  const handleDraftReplyWithAi = async (
+    tone: 'PROFESSIONAL' | 'CONCISE' | 'FRIENDLY' | 'EXECUTIVE',
+    openInComposer = false
+  ) => {
+    if (!activeMessage) return;
+    setAiError(null);
+    setAiDraftingTone(tone);
+    try {
+      const ownMailbox = mailboxes.find((m) => m.id === activeMessage.mailboxId);
+      const res = await fetch('/api/exchange/ai/mail-assist', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          organizationId: activeMessage.organizationId,
+          action: 'DRAFT_REPLY',
+          messageId: activeMessage.id,
+          locale,
+          tone,
+          replyMode: quickReplyMode === 'REPLY_ALL' ? 'REPLY_ALL' : 'REPLY',
+          senderName: ownMailbox?.displayName,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setAiError(data.error ?? 'Failed to draft reply');
+        return;
+      }
+      const draftedBody = data.draft?.bodyText ?? '';
+      if (!draftedBody) return;
+      if (openInComposer) {
+        onOpenCompose({
+          mode: quickReplyMode === 'REPLY_ALL' ? 'replyAll' : 'reply',
+          sourceMessage: activeMessage,
+          presetSubject: data.draft?.subject,
+          presetBody: `${draftedBody}\n\n${t.originalMessageDivider}\n${t.originalFrom}: ${activeMessage.fromName} <${activeMessage.fromAddress}>\n${t.originalSubject}: ${activeMessage.subject}\n\n${activeMessage.bodyText}`,
+        });
+      } else {
+        setQuickReplyText(draftedBody);
+      }
+    } catch (err) {
+      setAiError(err instanceof Error ? err.message : 'Failed to draft reply');
+    } finally {
+      setAiDraftingTone(null);
     }
   };
 
@@ -1674,6 +1782,20 @@ export function MailWorkspace({
 
                       <button
                         type="button"
+                        onClick={() => void handleSummarizeActiveThread()}
+                        disabled={aiBriefLoading}
+                        className={`print-hidden px-2.5 py-1 rounded-md border text-xs font-medium inline-flex items-center gap-1 transition-colors disabled:opacity-60 ${
+                          aiBriefOpen && activeThreadAiBrief
+                            ? 'border-[#0f6cbd] bg-[#ebf3fc] dark:bg-[#132b45] text-[#0f6cbd] dark:text-[#62abf5]'
+                            : 'border-[#d1d1d1] dark:border-[#3d3d3d] text-[#424242] dark:text-[#d6d6d6] hover:bg-[#f0f0f0] dark:hover:bg-[#292929]'
+                        }`}
+                      >
+                        <Sparkles className={`w-3.5 h-3.5 text-[#0f6cbd] dark:text-[#479ef5] ${aiBriefLoading ? 'animate-pulse' : ''}`} />
+                        <span>{aiBriefLoading ? t.aiSummarizingBtn : t.aiSummarizeBtn}</span>
+                      </button>
+
+                      <button
+                        type="button"
                         onClick={() => onCreateTaskFromEmail(activeMessage)}
                         className="print-hidden px-2.5 py-1 rounded-md border border-[#d1d1d1] dark:border-[#3d3d3d] text-xs font-medium text-[#424242] dark:text-[#d6d6d6] hover:bg-[#f0f0f0] dark:hover:bg-[#292929] inline-flex items-center gap-1"
                       >
@@ -1838,6 +1960,143 @@ export function MailWorkspace({
 
               {/* Conversation Thread Cards Stack */}
               <div className="flex-1 overflow-y-auto p-3 lg:p-5 flex flex-col gap-3">
+                {(aiBriefOpen || aiError) && (
+                  <div className="print-hidden rounded-lg border border-[#0f6cbd]/35 dark:border-[#479ef5]/35 bg-[#ebf3fc]/60 dark:bg-[#132b45]/45 p-3.5 flex flex-col gap-2.5 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 font-semibold text-[#0f6cbd] dark:text-[#62abf5]">
+                        <Sparkles className="w-4 h-4 shrink-0" />
+                        <span>{t.aiBriefTitle}</span>
+                        {activeThreadAiBrief && (
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold ${
+                              activeThreadAiBrief.urgency === 'HIGH'
+                                ? 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300'
+                                : activeThreadAiBrief.urgency === 'LOW'
+                                  ? 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                                  : 'bg-white/80 text-[#0f6cbd] dark:bg-[#1f1f1f] dark:text-[#62abf5]'
+                            }`}
+                          >
+                            {activeThreadAiBrief.urgency}
+                          </span>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAiBriefOpen(false);
+                          setAiError(null);
+                        }}
+                        aria-label={t.aiCloseBriefLabel}
+                        className="p-1 rounded text-[#616161] dark:text-[#adadad] hover:bg-black/5 dark:hover:bg-white/10"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    {aiBriefLoading && (
+                      <p className="text-[#424242] dark:text-[#d6d6d6] animate-pulse">
+                        {t.aiSummarizingBtn}
+                      </p>
+                    )}
+
+                    {aiError && (
+                      <p className="text-[#c50f1f] dark:text-rose-300 font-medium">{aiError}</p>
+                    )}
+
+                    {activeThreadAiBrief && !aiBriefLoading && (
+                      <>
+                        <p dir="auto" className="text-[13px] leading-relaxed text-[#242424] dark:text-[#f5f5f5]">
+                          {activeThreadAiBrief.summary}
+                        </p>
+
+                        {activeThreadAiBrief.keyPoints.length > 0 && (
+                          <div className="flex flex-col gap-1">
+                            <span className="font-semibold text-[#424242] dark:text-[#d6d6d6]">
+                              {t.aiKeyPointsLabel}:
+                            </span>
+                            <ul className="list-disc ps-5 space-y-0.5 text-[#424242] dark:text-[#d6d6d6]">
+                              {activeThreadAiBrief.keyPoints.map((pt, i) => (
+                                <li key={i} dir="auto">
+                                  {pt}
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+
+                        {activeThreadAiBrief.actionItems.length > 0 && (
+                          <div className="flex flex-col gap-1.5">
+                            <span className="font-semibold text-[#424242] dark:text-[#d6d6d6]">
+                              {t.aiActionItemsLabel}:
+                            </span>
+                            <div className="flex flex-col gap-1">
+                              {activeThreadAiBrief.actionItems.map((item, i) => (
+                                <div
+                                  key={i}
+                                  className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-white/90 dark:bg-[#1f1f1f] border border-[#d1d1d1]/70 dark:border-[#2e2e2e]"
+                                >
+                                  <div className="min-w-0">
+                                    <span dir="auto" className="font-medium text-[#242424] dark:text-white">
+                                      {item.task}
+                                    </span>
+                                    <span className="text-[11px] text-[#616161] dark:text-[#adadad] ms-2">
+                                      ({item.owner}
+                                      {item.dueHint ? ` · ${item.dueHint}` : ''})
+                                    </span>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void onCreateTaskFromEmail({
+                                        ...activeMessage,
+                                        subject: item.task,
+                                      })
+                                    }
+                                    className="px-2 py-0.5 rounded border border-[#d1d1d1] dark:border-[#3d3d3d] text-[10.5px] font-semibold text-[#0f6cbd] dark:text-[#62abf5] hover:bg-[#ebf3fc] dark:hover:bg-[#132b45] shrink-0"
+                                  >
+                                    {t.aiAddTaskBtn}
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {activeThreadAiBrief.suggestedReplyIntent && (
+                          <p dir="auto" className="text-[11.5px] text-[#424242] dark:text-[#d6d6d6]">
+                            <span className="font-semibold">{t.aiSuggestedIntentLabel}: </span>
+                            {activeThreadAiBrief.suggestedReplyIntent}
+                          </p>
+                        )}
+
+                        <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[#0f6cbd]/20">
+                          <span className="text-[11px] font-semibold text-[#424242] dark:text-[#d6d6d6] me-1">
+                            {t.aiDraftReplyLabel}:
+                          </span>
+                          {(
+                            [
+                              { id: 'PROFESSIONAL', label: t.aiToneProfessional },
+                              { id: 'CONCISE', label: t.aiToneConcise },
+                              { id: 'FRIENDLY', label: t.aiToneFriendly },
+                              { id: 'EXECUTIVE', label: t.aiToneExecutive },
+                            ] as const
+                          ).map((tone) => (
+                            <button
+                              key={tone.id}
+                              type="button"
+                              disabled={Boolean(aiDraftingTone)}
+                              onClick={() => void handleDraftReplyWithAi(tone.id, false)}
+                              className="px-2.5 py-1 rounded-md border border-[#0f6cbd]/40 bg-white dark:bg-[#1f1f1f] hover:bg-[#0f6cbd] hover:text-white text-[11px] font-semibold text-[#0f6cbd] dark:text-[#62abf5] transition-colors disabled:opacity-50"
+                            >
+                              {aiDraftingTone === tone.id ? t.aiGeneratingDraftBtn : tone.label}
+                            </button>
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+
                 {activeThreadMessages.map((threadMsg, idx) => {
                   const isLast = idx === activeThreadMessages.length - 1;
                   const isExpanded = isLast || Boolean(expandedThreadIds[threadMsg.id]);
@@ -2107,6 +2366,17 @@ export function MailWorkspace({
                             &ldquo;{canned}&rdquo;
                           </button>
                         ))}
+                        <button
+                          type="button"
+                          disabled={Boolean(aiDraftingTone)}
+                          onClick={() => void handleDraftReplyWithAi('PROFESSIONAL', false)}
+                          className="px-2.5 py-0.5 rounded-md border border-[#0f6cbd]/40 bg-[#ebf3fc] dark:bg-[#132b45] hover:bg-[#d0e8fc] text-[#0f6cbd] dark:text-[#62abf5] shrink-0 cursor-pointer text-[10.5px] font-semibold inline-flex items-center gap-1 disabled:opacity-50"
+                        >
+                          <Sparkles className="w-3 h-3" />
+                          <span>
+                            {aiDraftingTone ? t.aiGeneratingDraftBtn : t.aiGenerateDraftBtn}
+                          </span>
+                        </button>
                       </div>
                     </div>
 

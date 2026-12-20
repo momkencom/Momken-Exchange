@@ -894,7 +894,7 @@ curl -X POST ${baseOrigin}/api/exchange/setup \\
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-sm font-semibold flex items-center gap-2">
                   <Mail className="w-4 h-4 text-[#0f6cbd] dark:text-[#479ef5]" />
-                  <span>DNS Zone Preview ({cleanDomain})</span>
+                  <span>{t.dnsOnboardingChecklistTitle} ({cleanDomain})</span>
                 </h3>
                 <button
                   type="button"
@@ -914,9 +914,70 @@ curl -X POST ${baseOrigin}/api/exchange/setup \\
                   <span>{copiedKey === 'dns_preview' ? t.copiedLabel : t.copyDnsBtn}</span>
                 </button>
               </div>
+
+              <div className="rounded-lg border border-[#e0e0e0] dark:border-[#2e2e2e] bg-[#fafafa] dark:bg-[#161616] divide-y divide-[#ededed] dark:divide-[#262626]">
+                {[
+                  {
+                    key: 'mx',
+                    type: 'MX',
+                    host: cleanDomain,
+                    val: `10 mx.${cleanDomain}`,
+                  },
+                  {
+                    key: 'spf',
+                    type: 'TXT (SPF)',
+                    host: cleanDomain,
+                    val: `v=spf1 mx include:_spf.${cleanDomain} ~all`,
+                  },
+                  {
+                    key: 'dkim',
+                    type: 'TXT (DKIM)',
+                    host: `${cleanSelector}._domainkey.${cleanDomain}`,
+                    val: 'v=DKIM1; k=rsa; p=<generated-on-provision>',
+                  },
+                  {
+                    key: 'dmarc',
+                    type: 'TXT (DMARC)',
+                    host: `_dmarc.${cleanDomain}`,
+                    val: `v=DMARC1; p=${dmarcPolicy}; rua=mailto:dmarc@${cleanDomain}; adkim=s; aspf=s`,
+                  },
+                ].map((rec) => (
+                  <div
+                    key={rec.key}
+                    className="px-3 py-2 flex items-center justify-between gap-2 text-[11px]"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span dir="ltr" className="font-mono font-bold text-[#0f6cbd] dark:text-[#62abf5]">
+                          {rec.type}
+                        </span>
+                        <span dir="ltr" className="font-mono text-[#616161] dark:text-[#adadad] truncate">
+                          {rec.host}
+                        </span>
+                      </div>
+                      <p dir="ltr" className="font-mono text-[#242424] dark:text-[#e5e7eb] truncate text-start">
+                        {rec.val}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleCopy(`wiz_${rec.key}`, rec.val)}
+                      className="px-2 py-1 rounded border border-[#d1d1d1] dark:border-[#3d3d3d] bg-white dark:bg-[#1f1f1f] text-[10.5px] inline-flex items-center gap-1 shrink-0"
+                    >
+                      {copiedKey === `wiz_${rec.key}` ? (
+                        <Check className="w-3 h-3 text-[#107c10]" />
+                      ) : (
+                        <Copy className="w-3 h-3" />
+                      )}
+                      <span>{copiedKey === `wiz_${rec.key}` ? t.copiedLabel : t.dnsCopyValueBtn}</span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+
               <pre
                 dir="ltr"
-                className="flex-1 rounded-lg border border-[#2e2e2e] bg-[#161616] text-[#e5e7eb] p-4 text-[11px] font-mono overflow-x-auto leading-relaxed"
+                className="flex-1 rounded-lg border border-[#2e2e2e] bg-[#161616] text-[#e5e7eb] p-3 text-[11px] font-mono overflow-x-auto leading-relaxed"
               >{`${cleanDomain}.            IN  MX   10 mx.${cleanDomain}.
 ${cleanDomain}.            IN  TXT  "v=spf1 mx include:_spf.${cleanDomain} ~all"
 ${cleanSelector}._domainkey.${cleanDomain}.  IN  TXT  "v=DKIM1; k=rsa; p=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8A..."

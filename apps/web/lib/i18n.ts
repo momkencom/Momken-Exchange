@@ -595,6 +595,12 @@ export interface UiDictionary {
   // Live DNS, DKIM Rotation, SMTP/TLS Probe & Worker Health
   dnsCheckLiveBtn: string;
   dnsCheckingBtn: string;
+  dnsCheckAllBtn: string;
+  dnsCheckingAllBtn: string;
+  dnsOnboardingChecklistTitle: string;
+  dnsHostLabel: string;
+  dnsValueLabel: string;
+  dnsCopyValueBtn: string;
   dnsRotateRsaBtn: string;
   dnsRotatingRsaBtn: string;
   dnsExportBindBtn: string;
@@ -604,11 +610,27 @@ export interface UiDictionary {
   dnsOverallPartial: string;
   dnsOverallUnverified: string;
   smtpProbeHeading: string;
+  smtpProbeSubtitle: string;
   smtpProbeBtn: string;
   smtpProbingBtn: string;
   smtpProbeConnected: string;
   smtpProbeCaptureMode: string;
   smtpProbeFailed: string;
+  smtpProbeHostLabel: string;
+  smtpProbeHostPlaceholder: string;
+  smtpProbePortLabel: string;
+  smtpProbeTlsModeLabel: string;
+  smtpProbeTlsStartTls: string;
+  smtpProbeTlsImplicit: string;
+  smtpProbeTlsPlain: string;
+  smtpProbeTestRecipientLabel: string;
+  smtpProbeTestRecipientPlaceholder: string;
+  smtpProbeSendTestBtn: string;
+  smtpProbeServerConfigLabel: string;
+  smtpProbeAuthConfigured: string;
+  smtpProbeAuthMissing: string;
+  smtpProbeCapabilitiesLabel: string;
+  smtpProbeCertSubjectLabel: string;
   workerHealthHeading: string;
   workerHealthTicksLabel: string;
   workerHealthOutboxLabel: string;
@@ -857,6 +879,28 @@ export interface UiDictionary {
   ediscoverySearchBtn: string;
   ediscoveryHoldOnly: string;
   exportJsonBtn: string;
+  exportMboxBtn: string;
+  exportEmlZipBtn: string;
+  exportRowEmlBtn: string;
+  ediscoveryExportingLabel: string;
+  ediscoveryExportDoneNotice: string;
+  aiSummarizeBtn: string;
+  aiSummarizingBtn: string;
+  aiBriefTitle: string;
+  aiKeyPointsLabel: string;
+  aiActionItemsLabel: string;
+  aiSuggestedIntentLabel: string;
+  aiAddTaskBtn: string;
+  aiDraftReplyLabel: string;
+  aiToneProfessional: string;
+  aiToneConcise: string;
+  aiToneFriendly: string;
+  aiToneExecutive: string;
+  aiComposeBarLabel: string;
+  aiInstructionPlaceholder: string;
+  aiGenerateDraftBtn: string;
+  aiGeneratingDraftBtn: string;
+  aiCloseBriefLabel: string;
   apiKeysTitle: string;
   apiKeyNamePlaceholder: string;
   createApiKeyBtn: string;
@@ -1596,6 +1640,12 @@ export const UI_COPY: Record<Locale, UiDictionary> = {
 
     dnsCheckLiveBtn: 'Check Live DNS',
     dnsCheckingBtn: 'Checking...',
+    dnsCheckAllBtn: 'Verify All Domains DNS',
+    dnsCheckingAllBtn: 'Verifying All...',
+    dnsOnboardingChecklistTitle: 'DNS Onboarding Records',
+    dnsHostLabel: 'Host / Name',
+    dnsValueLabel: 'Record Value',
+    dnsCopyValueBtn: 'Copy Value',
     dnsRotateRsaBtn: 'Generate RSA-2048 DKIM',
     dnsRotatingRsaBtn: 'Generating...',
     dnsExportBindBtn: 'BIND Zone',
@@ -1604,12 +1654,28 @@ export const UI_COPY: Record<Locale, UiDictionary> = {
     dnsOverallVerified: 'All Records Verified',
     dnsOverallPartial: 'Partially Verified',
     dnsOverallUnverified: 'Unverified',
-    smtpProbeHeading: 'Outbound SMTP & TLS Handshake Probe',
+    smtpProbeHeading: 'Outbound SMTP Relay & TLS Connectivity Tester',
+    smtpProbeSubtitle: 'Test TCP/STARTTLS negotiation against your configured relay or any external MX endpoint, and optionally dispatch a signed test email.',
     smtpProbeBtn: 'Test Connection',
-    smtpProbingBtn: 'Probing...',
+    smtpProbingBtn: 'Probing Relay...',
     smtpProbeConnected: 'Connected',
     smtpProbeCaptureMode: 'Stream Capture Mode (no live SMTP_RELAY_HOST configured)',
     smtpProbeFailed: 'Probe Failed',
+    smtpProbeHostLabel: 'Relay / MX Host (optional override)',
+    smtpProbeHostPlaceholder: 'Leave empty to use server SMTP_RELAY_HOST',
+    smtpProbePortLabel: 'Port',
+    smtpProbeTlsModeLabel: 'Transport Security',
+    smtpProbeTlsStartTls: 'STARTTLS (Port 587)',
+    smtpProbeTlsImplicit: 'Implicit TLS (Port 465)',
+    smtpProbeTlsPlain: 'Plaintext SMTP (Port 25)',
+    smtpProbeTestRecipientLabel: 'Test Recipient Email (optional send)',
+    smtpProbeTestRecipientPlaceholder: 'probe@external-domain.com',
+    smtpProbeSendTestBtn: 'Probe & Send Test Email',
+    smtpProbeServerConfigLabel: 'Server Relay Config',
+    smtpProbeAuthConfigured: 'SMTP Auth Ready',
+    smtpProbeAuthMissing: 'No Relay Auth',
+    smtpProbeCapabilitiesLabel: 'EHLO Capabilities',
+    smtpProbeCertSubjectLabel: 'TLS Cert CN',
     workerHealthHeading: 'Worker Health & Queue Metrics',
     workerHealthTicksLabel: 'Ticks Completed',
     workerHealthOutboxLabel: 'Scheduled Outbox',
@@ -1845,6 +1911,28 @@ export const UI_COPY: Record<Locale, UiDictionary> = {
     ediscoverySearchBtn: 'Run eDiscovery search',
     ediscoveryHoldOnly: 'Litigation Hold mailboxes only',
     exportJsonBtn: 'Export JSON',
+    exportMboxBtn: 'Export MBOX',
+    exportEmlZipBtn: 'Export EML (.zip)',
+    exportRowEmlBtn: '.EML',
+    ediscoveryExportingLabel: 'Packaging Archive...',
+    ediscoveryExportDoneNotice: 'eDiscovery archive downloaded and logged in audit trail.',
+    aiSummarizeBtn: 'AI Thread Brief',
+    aiSummarizingBtn: 'Summarizing...',
+    aiBriefTitle: 'Gemini Thread Summary',
+    aiKeyPointsLabel: 'Key Takeaways',
+    aiActionItemsLabel: 'Action Items',
+    aiSuggestedIntentLabel: 'Recommended Next Step',
+    aiAddTaskBtn: 'Save Task',
+    aiDraftReplyLabel: 'Draft Reply with AI',
+    aiToneProfessional: 'Professional',
+    aiToneConcise: 'Concise',
+    aiToneFriendly: 'Friendly',
+    aiToneExecutive: 'Executive',
+    aiComposeBarLabel: 'Gemini AI Draft',
+    aiInstructionPlaceholder: 'Optional goal (e.g. confirm Tuesday 10am and request updated SLA)...',
+    aiGenerateDraftBtn: 'Draft with AI',
+    aiGeneratingDraftBtn: 'Drafting...',
+    aiCloseBriefLabel: 'Close AI summary',
     apiKeysTitle: 'Tenant API Keys',
     apiKeyNamePlaceholder: 'Key label (e.g. SIEM Collector)',
     createApiKeyBtn: 'Generate API key',
@@ -2578,6 +2666,12 @@ export const UI_COPY: Record<Locale, UiDictionary> = {
 
     dnsCheckLiveBtn: 'فحص DNS المباشر',
     dnsCheckingBtn: 'جارٍ الفحص...',
+    dnsCheckAllBtn: 'التحقق من DNS لجميع النطاقات',
+    dnsCheckingAllBtn: 'جارٍ التحقق من الكل...',
+    dnsOnboardingChecklistTitle: 'سجلات إعداد النطاق (DNS)',
+    dnsHostLabel: 'المضيف / الاسم',
+    dnsValueLabel: 'قيمة السجل',
+    dnsCopyValueBtn: 'نسخ القيمة',
     dnsRotateRsaBtn: 'توليد مفتاح DKIM 2048-bit',
     dnsRotatingRsaBtn: 'جارٍ التوليد...',
     dnsExportBindBtn: 'ملف BIND',
@@ -2586,12 +2680,28 @@ export const UI_COPY: Record<Locale, UiDictionary> = {
     dnsOverallVerified: 'تم التحقق من جميع السجلات',
     dnsOverallPartial: 'تم التحقق جزئياً',
     dnsOverallUnverified: 'غير مُتحقّق منه',
-    smtpProbeHeading: 'فحص اتصال SMTP الصادر ومصافحة TLS',
+    smtpProbeHeading: 'اختبار مرحل SMTP الصادر واتصال TLS',
+    smtpProbeSubtitle: 'اختبر مصافحة TCP/STARTTLS مع خادم المرحل المهيأ أو أي خادم MX خارجي مع إمكانية إرسال رسالة اختبار موقعة.',
     smtpProbeBtn: 'اختبار الاتصال',
     smtpProbingBtn: 'جارٍ الفحص...',
     smtpProbeConnected: 'متصل',
     smtpProbeCaptureMode: 'وضع التقاط البث (لم يتم تعيين SMTP_RELAY_HOST مباشر)',
     smtpProbeFailed: 'فشل الفحص',
+    smtpProbeHostLabel: 'خادم المرحل / MX (اختياري)',
+    smtpProbeHostPlaceholder: 'اتركه فارغاً لاستخدام SMTP_RELAY_HOST الافتراضي',
+    smtpProbePortLabel: 'المنفذ',
+    smtpProbeTlsModeLabel: 'أمان النقل',
+    smtpProbeTlsStartTls: 'STARTTLS (منفذ 587)',
+    smtpProbeTlsImplicit: 'TLS مباشر (منفذ 465)',
+    smtpProbeTlsPlain: 'SMTP غير مشفر (منفذ 25)',
+    smtpProbeTestRecipientLabel: 'بريد مستلم الاختبار (إرسال تجريبي)',
+    smtpProbeTestRecipientPlaceholder: 'probe@external-domain.com',
+    smtpProbeSendTestBtn: 'فحص وإرسال بريد اختباري',
+    smtpProbeServerConfigLabel: 'إعدادات المرحل على الخادم',
+    smtpProbeAuthConfigured: 'مصادقة SMTP جاهزة',
+    smtpProbeAuthMissing: 'بدون مصادقة',
+    smtpProbeCapabilitiesLabel: 'قدرات EHLO',
+    smtpProbeCertSubjectLabel: 'شهادة TLS',
     workerHealthHeading: 'صحة المعالج الخلفي ومقاييس الطوابير',
     workerHealthTicksLabel: 'الدورات المكتملة',
     workerHealthOutboxLabel: 'المجدولة في الصادر',
@@ -2827,6 +2937,28 @@ export const UI_COPY: Record<Locale, UiDictionary> = {
     ediscoverySearchBtn: 'تشغيل بحث الاستكشاف',
     ediscoveryHoldOnly: 'الصناديق الخاضعة للحجز القانوني فقط',
     exportJsonBtn: 'تصدير JSON',
+    exportMboxBtn: 'تصدير MBOX',
+    exportEmlZipBtn: 'أرشيف EML (.zip)',
+    exportRowEmlBtn: '.EML',
+    ediscoveryExportingLabel: 'جارٍ تجهيز الأرشيف...',
+    ediscoveryExportDoneNotice: 'تم تنزيل أرشيف الاستكشاف الإلكتروني وتوثيقه في سجل التدقيق.',
+    aiSummarizeBtn: 'ملخص الذكاء الاصطناعي',
+    aiSummarizingBtn: 'جارٍ التلخيص...',
+    aiBriefTitle: 'ملخص المحادثة عبر Gemini',
+    aiKeyPointsLabel: 'النقاط الرئيسية',
+    aiActionItemsLabel: 'بنود العمل المطلوبة',
+    aiSuggestedIntentLabel: 'الخطوة المقترحة',
+    aiAddTaskBtn: 'حفظ كمهمة',
+    aiDraftReplyLabel: 'صياغة رد بالذكاء الاصطناعي',
+    aiToneProfessional: 'احترافي',
+    aiToneConcise: 'موجز',
+    aiToneFriendly: 'ودي',
+    aiToneExecutive: 'تنفيذي',
+    aiComposeBarLabel: 'صياغة عبر Gemini',
+    aiInstructionPlaceholder: 'توجيه اختياري (مثال: تأكيد موعد الثلاثاء وطلب اتفاقية SLA)...',
+    aiGenerateDraftBtn: 'إنشاء مسودة',
+    aiGeneratingDraftBtn: 'جارٍ الصياغة...',
+    aiCloseBriefLabel: 'إغلاق الملخص الذكي',
     apiKeysTitle: 'مفاتيح API للمؤسسة',
     apiKeyNamePlaceholder: 'اسم المفتاح (مثل جامع SIEM)',
     createApiKeyBtn: 'إنشاء مفتاح API',
