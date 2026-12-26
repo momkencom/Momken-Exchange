@@ -157,7 +157,7 @@ if (isDirectExecution) {
     tlsKeyPem: cfg.tlsKeyPem,
     tlsCertPem: cfg.tlsCertPem,
     enqueueSubmission: createHttpOutboundSubmissionDispatcher(
-      `${(process.env.WEB_INTERNAL_URL?.trim() || 'http://web:3000').replace(/\\/+$/, '')}/api/exchange/submission`,
+      `${(process.env.WEB_INTERNAL_URL?.trim() || 'http://web:3000').endsWith('/') ? (process.env.WEB_INTERNAL_URL?.trim() || 'http://web:3000').slice(0, -1) : (process.env.WEB_INTERNAL_URL?.trim() || 'http://web:3000')}/api/exchange/submission`,
       cfg.ingestSharedSecret
     ),
     verifyCredentials: (username, password) => {
