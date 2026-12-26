@@ -139,10 +139,7 @@ export async function processScheduledOutboxMessages(
   options: WorkerJobOptions = {}
 ): Promise<{ dispatched: number; retried: number; failed: number }> {
   const now = options.now ?? new Date();
-  const maxRetries = options.maxRetries ?? workerMetrics.maxRetries;
   const batchSize = options.batchSize ?? 25;
-  const relay = options.relayService ?? createOutboundRelayFromEnv();
-
   const dueMessages = await prisma.emailMessage.findMany({
     where: {
       ...(options.organizationId ? { organizationId: options.organizationId } : {}),
@@ -156,145 +153,65 @@ export async function processScheduledOutboxMessages(
   });
 
   let dispatched = 0;
-  let retried = 0;
   let failed = 0;
-
   for (const msg of dueMessages) {
-    const toAddrs = msg.recipients.filter((r) => r.type === 'TO').map((r) => r.address);
-    const ccAddrs = msg.recipients.filter((r) => r.type === 'CC').map((r) => r.address);
-    const bccAddrs = msg.recipients.filter((r) => r.type === 'BCC').map((r) => r.address);
-    const allRecipients = [...toAddrs, ...ccAddrs, ...bccAddrs];
-
-    if (allRecipients.length === 0) {
+    const recipients = msg.recipients.filter((recipient) =>
+      ['TO', 'CC', 'BCC'].includes(recipient.type)
+    );
+    if (recipients.length === 0) {
+      await prisma.emailMessage.update({
+        where: { id: msg.id },
+        data: { scheduledSendAt: null },
+      });
       failed += 1;
       continue;
     }
 
-    try {
-      const relayResult = await relay.sendMail({
-        organizationId: msg.organizationId,
-        from: msg.fromAddress,
-        fromName: msg.fromName ?? msg.fromAddress,
-        to: toAddrs.length > 0 ? toAddrs : [allRecipients[0]],
-        cc: ccAddrs.length > 0 ? ccAddrs : undefined,
-        bcc: bccAddrs.length > 0 ? bccAddrs : undefined,
-        subject: msg.subject,
-        text: msg.bodyText ?? '',
-        html: msg.bodyHtml || undefined,
-        inReplyTo: msg.inReplyTo ?? undefined,
-        importance: msg.importance as EmailImportance,
-      });
+    // MailDelivery is the persistent per-recipient outbox. Create only missing
+    // rows so the worker can resume after a process restart.
+    const existing = await prisma.mailDelivery.findMany({
+      where: { organizationId: msg.organizationId, messageId: msg.id },
+      select: { recipientAddress: true },
+    });
+    const existingRecipients = new Set(existing.map((row) => row.recipientAddress.toLowerCase()));
+    const stableMessageId =
+      msg.internetMessageId ||
+      `<${msg.id}@${process.env.SMTP_HOSTNAME || 'mail.momken.com'}>`;
 
-      const sentFolderId = await ensureSentFolderId(msg.organizationId, msg.mailboxId);
-      const prevCats = Array.isArray(msg.categoriesJson) ? (msg.categoriesJson as string[]) : [];
-
-      await prisma.emailMessage.update({
-        where: { id: msg.id },
+    for (const recipient of recipients) {
+      if (existingRecipients.has(recipient.address.toLowerCase())) continue;
+      await prisma.mailDelivery.create({
         data: {
-          folderId: sentFolderId,
-          scheduledSendAt: null,
-          categoriesJson: prevCats.filter((c) => c !== 'Scheduled'),
-          receivedAt: now,
-          sentAt: now,
-          internetMessageId: relayResult.messageId,
-          dkimResult: relayResult.dkimSigned ? 'pass' : 'none',
-        },
-      });
-
-      const existingQueued = await prisma.mailDelivery.findMany({
-        where: {
           organizationId: msg.organizationId,
+          mailboxId: msg.mailboxId,
           messageId: msg.id,
+          internetMessageId: stableMessageId,
+          direction: 'OUTBOUND',
+          senderAddress: msg.fromAddress,
+          recipientAddress: recipient.address,
+          subject: msg.subject,
           status: 'QUEUED',
+          smtpStatusCode: 0,
+          diagnosticText: 'Queued for direct-MX delivery.',
+          processedAt: now,
+          attemptCount: 0,
         },
       });
-
-      if (existingQueued.length > 0) {
-        await prisma.mailDelivery.updateMany({
-          where: {
-            organizationId: msg.organizationId,
-            messageId: msg.id,
-            status: 'QUEUED',
-          },
-          data: {
-            internetMessageId: relayResult.messageId,
-            status: 'DELIVERED',
-            smtpStatusCode: relayResult.smtpStatusCode,
-            diagnosticText: `${relayResult.smtpStatusCode} ${relayResult.responseText}`,
-            processedAt: now,
-            remoteMtaHost: relayResult.relayHost,
-            relayPort: relayResult.relayPort,
-            tlsVersion: relayResult.tlsEnabled ? 'TLSv1.3' : null,
-            dkimStatus: relayResult.dkimSigned ? 'SIGNED' : 'NONE',
-            dkimSignatureHeader: relayResult.dkimSignatureHeader ?? null,
-            latencyMs: relayResult.latencyMs,
-            smtpTranscriptJson: relayResult.transcript,
-            rawMimePreview: relayResult.rawMimePreview?.slice(0, 4000) ?? null,
-          },
-        });
-      } else {
-        for (const rcpt of allRecipients) {
-          await prisma.mailDelivery.create({
-            data: {
-              organizationId: msg.organizationId,
-              mailboxId: msg.mailboxId,
-              messageId: msg.id,
-              internetMessageId: relayResult.messageId,
-              direction: 'OUTBOUND',
-              senderAddress: msg.fromAddress,
-              recipientAddress: rcpt,
-              subject: msg.subject,
-              smtpStatusCode: relayResult.smtpStatusCode,
-              status: 'DELIVERED',
-              diagnosticText: `${relayResult.smtpStatusCode} ${relayResult.responseText}`,
-              processedAt: now,
-              remoteMtaHost: relayResult.relayHost,
-              relayPort: relayResult.relayPort,
-              tlsVersion: relayResult.tlsEnabled ? 'TLSv1.3' : null,
-              dkimStatus: relayResult.dkimSigned ? 'SIGNED' : 'NONE',
-              dkimSignatureHeader: relayResult.dkimSignatureHeader ?? null,
-              latencyMs: relayResult.latencyMs,
-              smtpTranscriptJson: relayResult.transcript,
-              rawMimePreview: relayResult.rawMimePreview?.slice(0, 4000) ?? null,
-            },
-          });
-        }
-      }
-
-      dispatched += 1;
-    } catch (err) {
-      const reason = err instanceof Error ? err.message : 'SMTP relay error';
-      const retryable = isRetryableSmtpError(err);
-      const deliveries = await prisma.mailDelivery.findMany({
-        where: { organizationId: msg.organizationId, messageId: msg.id, status: 'QUEUED' },
-      });
-      const prevAttempt = deliveries[0] ? parseRetryAttempt(deliveries[0].diagnosticText) : 0;
-      const nextAttempt = prevAttempt + 1;
-
-      if (retryable && nextAttempt <= maxRetries) {
-        const nextRetryAt = new Date(now.getTime() + computeRetryBackoffMs(nextAttempt)).toISOString();
-        const diag = `${formatRetryDiagnostic(nextAttempt, maxRetries, reason)} [nextRetryAt=${nextRetryAt}]`;
-        await prisma.mailDelivery.updateMany({
-          where: { organizationId: msg.organizationId, messageId: msg.id, status: 'QUEUED' },
-          data: { smtpStatusCode: 451, diagnosticText: diag, processedAt: now },
-        });
-        retried += 1;
-      } else {
-        await prisma.mailDelivery.updateMany({
-          where: { organizationId: msg.organizationId, messageId: msg.id, status: 'QUEUED' },
-          data: {
-            status: 'REJECTED',
-            smtpStatusCode: 554,
-            diagnosticText: `554 5.4.0 Permanent delivery failure after ${nextAttempt} attempt(s) — ${reason}`,
-            processedAt: now,
-          },
-        });
-        failed += 1;
-      }
     }
+
+    const categories = Array.isArray(msg.categoriesJson) ? (msg.categoriesJson as string[]) : [];
+    await prisma.emailMessage.update({
+      where: { id: msg.id },
+      data: {
+        scheduledSendAt: null,
+        categoriesJson: categories.filter((category) => category !== 'Scheduled'),
+        internetMessageId: stableMessageId,
+      },
+    });
+    dispatched += 1;
   }
 
-  return { dispatched, retried, failed };
+  return { dispatched, retried: 0, failed };
 }
 
 export async function processQueuedDeliveries(
