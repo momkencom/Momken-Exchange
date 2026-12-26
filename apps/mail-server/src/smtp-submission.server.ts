@@ -240,7 +240,7 @@ export class SmtpSubmissionServer {
             const parsedMessageId = parsed.messageId?.trim() ?? '';
             const stableMessageId = /^<[^<>\\r\\n\\s]+@[^<>\\r\\n\\s]+>$/.test(parsedMessageId)
               ? parsedMessageId
-              : `<smtp-${crypto.randomUUID()}@${fromAddr.split('@')[1] ?? 'mail.momken.com'}>`;
+              : `<smtp-${crypto.createHash('sha256').update(rawBuffer).digest('hex').slice(0, 32)}@${fromAddr.split('@')[1] ?? 'mail.momken.com'}>`;
             const queued = await this.options.enqueueSubmission({
               authenticatedUser,
               from: fromAddr,
