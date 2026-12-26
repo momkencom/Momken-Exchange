@@ -232,9 +232,10 @@ export class SmtpSubmissionServer {
               return;
             }
 
-            const stableMessageId =
-              parsed.messageId?.trim() ||
-              `<smtp-${crypto.randomUUID()}@${fromAddr.split('@')[1] ?? 'mail.momken.com'}>`;
+            const parsedMessageId = parsed.messageId?.trim() ?? '';
+            const stableMessageId = /^<[^<>\\r\\n\\s]+@[^<>\\r\\n\\s]+>$/.test(parsedMessageId)
+              ? parsedMessageId
+              : `<smtp-${crypto.randomUUID()}@${fromAddr.split('@')[1] ?? 'mail.momken.com'}>`;
             const queued = await this.options.enqueueSubmission({
               authenticatedUser,
               from: fromAddr,
@@ -258,10 +259,15 @@ export class SmtpSubmissionServer {
             });
             callback();
           } catch (error) {
+            const responseCode =
+              error && typeof error === 'object' && 'responseCode' in error &&
+              typeof error.responseCode === 'number'
+                ? error.responseCode
+                : 451;
             callback(
               Object.assign(
                 new Error(error instanceof Error ? error.message : '4.3.0 Outbound submission failed'),
-                { responseCode: 451 }
+                { responseCode }
               )
             );
           }
