@@ -1,4 +1,6 @@
 import http from 'node:http';
+import path from 'node:path';
+import { readFile } from 'node:fs/promises';
 import { prisma } from '../../../packages/database/src/index';
 import type { EmailImportance, IngestedEmailEnvelope } from '../../../packages/types/src/index';
 import { isRetryableSmtpError } from '../../mail-server/src/outbound-relay.service';
@@ -227,6 +229,55 @@ export async function processScheduledOutboxMessages(
   return { dispatched, retried: 0, failed };
 }
 
+async function readQueuedAttachment(attachment: {
+  filename: string;
+  contentType: string;
+  s3Bucket: string;
+  s3ObjectKey: string;
+  scanStatus: string;
+}): Promise<{ filename: string; contentType: string; content: Buffer }> {
+  if (attachment.scanStatus !== 'CLEAN') {
+    throw Object.assign(new Error(`Outbound attachment '${attachment.filename}' is blocked by scan policy.`), {
+      responseCode: 554,
+      code: 'EATTACHMENTPOLICY',
+    });
+  }
+  if (attachment.s3Bucket !== 'local-fs') {
+    throw Object.assign(new Error(`Unsupported outbound attachment storage bucket: ${attachment.s3Bucket}`), {
+      responseCode: 554,
+      code: 'EATTACHMENTSTORAGE',
+    });
+  }
+  const root = path.resolve(process.env.ATTACHMENTS_STORAGE_DIR?.trim() || path.resolve(process.cwd(), '.data', 'attachments'));
+  const key = attachment.s3ObjectKey.replace(/^\\/+/, '').replace(/\\\\/g, '/');
+  if (!key || key.includes('..') || key.includes('\\0')) {
+    throw Object.assign(new Error('Invalid attachment object key.'), {
+      responseCode: 554,
+      code: 'EATTACHMENTPATH',
+    });
+  }
+  const fullPath = path.resolve(root, key);
+  if (!fullPath.startsWith(root + path.sep)) {
+    throw Object.assign(new Error('Attachment path escapes the configured storage root.'), {
+      responseCode: 554,
+      code: 'EATTACHMENTPATH',
+    });
+  }
+  try {
+    const content = await readFile(fullPath);
+    return {
+      filename: attachment.filename,
+      contentType: attachment.contentType,
+      content,
+    };
+  } catch (error) {
+    throw Object.assign(
+      new Error(`Unable to read queued attachment '${attachment.filename}': ${error instanceof Error ? error.message : 'storage error'}`),
+      { code: 'EIO' }
+    );
+  }
+}
+
 export async function processQueuedDeliveries(
   options: WorkerJobOptions & { deliveryIds?: string[]; ignoreBackoff?: boolean } = {}
 ): Promise<{ delivered: number; retried: number; failed: number }> {
@@ -298,6 +349,13 @@ export async function processQueuedDeliveries(
       importance: string;
       scheduledSendAt: Date | null;
       fromName: string | null;
+      attachments: Array<{
+        filename: string;
+        contentType: string;
+        s3Bucket: string;
+        s3ObjectKey: string;
+        scanStatus: string;
+      }>;
     } | null = null;
 
     try {
@@ -313,6 +371,15 @@ export async function processQueuedDeliveries(
             importance: true,
             scheduledSendAt: true,
             fromName: true,
+            attachments: {
+              select: {
+                filename: true,
+                contentType: true,
+                s3Bucket: true,
+                s3ObjectKey: true,
+                scanStatus: true,
+              },
+            },
           },
         });
         if (
@@ -336,6 +403,9 @@ export async function processQueuedDeliveries(
         });
       }
 
+      const outboundAttachments = await Promise.all(
+        (linkedMessage?.attachments ?? []).map(readQueuedAttachment)
+      );
       const result = await directMx.sendToDomain(
         {
           organizationId: row.organizationId,
@@ -349,6 +419,7 @@ export async function processQueuedDeliveries(
           html: linkedMessage?.bodyHtml || undefined,
           inReplyTo: linkedMessage?.inReplyTo ?? undefined,
           importance: (linkedMessage?.importance as EmailImportance) ?? 'NORMAL',
+          attachments: outboundAttachments,
         },
         [row.recipientAddress],
         recipientDomain
