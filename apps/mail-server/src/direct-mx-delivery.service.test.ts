@@ -86,3 +86,77 @@ test('direct MX SMTP transaction reports accepted and rejected recipients separa
   assert.equal(result.mxHost, '127.0.0.1');
   assert.equal(result.responseCode, 250);
 });
+
+test('direct MX fails over only when an MX connection cannot be established', async () => {
+  const attempted: string[] = [];
+  const service = new DirectMxDeliveryService({
+    resolveMx: async () => [
+      { exchange: 'mx1.example.test', priority: 10 },
+      { exchange: 'mx2.example.test', priority: 20 },
+    ],
+    createTransport: (host) => ({
+      sendMail: async () => {
+        attempted.push(host);
+        if (host === 'mx1.example.test') {
+          throw Object.assign(new Error('Connection refused'), { code: 'ECONNREFUSED' });
+        }
+        return {
+          messageId: '<failover@example.org>',
+          accepted: ['user@example.test'],
+          rejected: [],
+          response: '250 2.0.0 queued',
+        };
+      },
+    }),
+  });
+  const result = await service.sendToDomain(
+    {
+      organizationId: 'org-test',
+      from: 'sender@example.org',
+      to: ['user@example.test'],
+      messageId: '<failover@example.org>',
+      subject: 'MX failover',
+      text: 'test',
+    },
+    ['user@example.test'],
+    'example.test'
+  );
+  assert.deepEqual(attempted, ['mx1.example.test', 'mx2.example.test']);
+  assert.equal(result.mxHost, 'mx2.example.test');
+  assert.equal(result.deliveryState, 'ACCEPTED_BY_MTA');
+});
+
+test('direct MX does not fail over after a definitive permanent SMTP rejection', async () => {
+  const attempted: string[] = [];
+  const service = new DirectMxDeliveryService({
+    resolveMx: async () => [
+      { exchange: 'mx1.example.test', priority: 10 },
+      { exchange: 'mx2.example.test', priority: 20 },
+    ],
+    createTransport: (host) => ({
+      sendMail: async () => {
+        attempted.push(host);
+        throw Object.assign(new Error('550 5.1.1 user unknown'), {
+          code: 'EENVELOPE',
+          responseCode: 550,
+        });
+      },
+    }),
+  });
+  await assert.rejects(
+    service.sendToDomain(
+      {
+        organizationId: 'org-test',
+        from: 'sender@example.org',
+        to: ['missing@example.test'],
+        messageId: '<permanent@example.org>',
+        subject: 'Permanent reject',
+        text: 'test',
+      },
+      ['missing@example.test'],
+      'example.test'
+    ),
+    /user unknown/
+  );
+  assert.deepEqual(attempted, ['mx1.example.test']);
+});
