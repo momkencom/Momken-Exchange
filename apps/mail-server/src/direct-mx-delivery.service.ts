@@ -88,7 +88,10 @@ export async function resolveDomainMxHosts(
 ): Promise<MxHost[]> {
   const normalized = domain.trim().toLowerCase().replace(/\.$/, '');
   if (!normalized || normalized.includes('/') || normalized.includes(':')) {
-    throw new Error('Invalid recipient domain for MX lookup.');
+    throw Object.assign(new Error('Invalid recipient domain for MX lookup.'), {
+      code: 'EINVAL',
+      responseCode: 550,
+    });
   }
 
   let records: MxHost[];
@@ -98,6 +101,12 @@ export async function resolveDomainMxHosts(
     const code = errorCode(error);
     // RFC 5321 implicit-MX fallback applies when no MX RRset exists, not when
     // the domain is missing or DNS is temporarily unavailable.
+    if (code === 'ENOTFOUND') {
+      throw Object.assign(
+        error instanceof Error ? error : new Error('Recipient domain does not exist.'),
+        { responseCode: 550 }
+      );
+    }
     if (code !== 'ENODATA') throw error;
     records = [];
   }
