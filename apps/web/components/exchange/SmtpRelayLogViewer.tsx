@@ -392,12 +392,14 @@ export function SmtpRelayLogViewer({
         setTransmissions((prev) => [data.transmission, ...prev]);
         setSelectedTransmission(data.transmission);
         setTestModalOpen(false);
-        setToastTone(data.acceptedByDestinationMta ? 'success' : 'error');
-        setToastMessage(data.acceptedByDestinationMta
-          ? 'Accepted by destination MX; final mailbox delivery is not confirmed.'
-          : data.deliveryState === 'QUEUED'
-            ? 'Queued for retry; no destination MX acceptance yet.'
-            : data.transmission.diagnosticText || t.relayQueueActionFailed);
+        setToastTone(data.deliveryMode === 'BOUNCE_SIM' || data.acceptedByDestinationMta ? 'success' : 'error');
+        setToastMessage(data.deliveryMode === 'BOUNCE_SIM'
+          ? 'Bounce simulation completed; no real SMTP delivery was attempted.'
+          : data.acceptedByDestinationMta
+            ? 'Accepted by destination MX; final mailbox delivery is not confirmed.'
+            : data.deliveryState === 'QUEUED'
+              ? 'Queued for retry; no destination MX acceptance yet.'
+              : data.transmission.diagnosticText || t.relayQueueActionFailed);
 
         // Notify parent workspace to refresh if needed
         if (onRefreshWorkspace) {
@@ -433,9 +435,9 @@ export function SmtpRelayLogViewer({
         setRelayMode(data.relayMode);
       }
       if (res.ok && data.success) {
-        const processed = (data.scheduledDispatched ?? 0) + (data.deliveriesDelivered ?? 0);
+        const processed = data.deliveriesAcceptedByMta ?? data.deliveriesDelivered ?? 0;
         setToastTone('success');
-        setToastMessage(`${t.relayFlushSuccessNotice} (${processed})`);
+        setToastMessage(`${t.relayFlushSuccessNotice} (${processed} accepted by destination MX; mailbox delivery unconfirmed)`);
         await fetchTransmissions(false);
         if (onRefreshWorkspace) {
           await onRefreshWorkspace();
