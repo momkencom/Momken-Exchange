@@ -11,6 +11,7 @@ export interface DirectMxResult {
   messageId: string;
   accepted: string[];
   rejected: string[];
+  rejectedErrors: Array<{ recipient?: string; responseCode?: number; response?: string }>;
   response: string;
   responseCode: number;
   mxHost: string;
@@ -180,6 +181,11 @@ export class DirectMxDeliveryService {
           messageId: info.messageId,
           accepted,
           rejected,
+          rejectedErrors: ((info as { rejectedErrors?: Array<{ recipient?: string; responseCode?: number; response?: string }> }).rejectedErrors ?? []).map((item) => ({
+            recipient: item.recipient,
+            responseCode: item.responseCode,
+            response: item.response,
+          })),
           response,
           responseCode: code,
           mxHost: mx.exchange,
