@@ -1251,57 +1251,35 @@ export async function composeOrSendEmailDb(input: {
     ])
   );
 
-  const relay = createOutboundRelayFromEnv();
   const tenantDomainsSet = new Set(dataset.domains.map((d) => d.domainName.toLowerCase()));
   const externalRecipients = allRecipients.filter((rcpt) => !tenantDomainsSet.has(extractDomain(rcpt)));
-
-  let relayResult: OutboundRelayResult;
-  let relayError: unknown = null;
-
-  try {
-    relayResult = await relay.sendMail({
-      organizationId: input.organizationId,
-      from: senderMailbox.primaryAddress,
-      fromName: effectiveFromName,
-      to: expandedTo.expandedAddresses,
-      cc: expandedCc.expandedAddresses,
-      bcc: expandedBcc.expandedAddresses,
-      subject: input.subject,
-      text: effectiveBodyText,
-      html: safeHtml,
-      inReplyTo: input.inReplyTo,
-      importance: input.importance,
-    });
-  } catch (err) {
-    // Only fail outright if we have no internal recipients; otherwise record failure/queue for external delivery
-    relayError = err;
-    const fallbackMessageId = `<${crypto.randomUUID()}@${dataset.organization.primaryDomain}>`;
-    const isRetryable = isRetryableSmtpError(err);
-    const reason = err instanceof Error ? err.message : 'SMTP relay unavailable';
-    const endpoint = relay.getEndpoint();
-    relayResult = {
-      messageId: fallbackMessageId,
-      accepted: [],
-      rejected: externalRecipients,
-      dkimSigned: false,
-      deliveryMode: relay.getMode(),
-      smtpStatusCode: isRetryable ? 451 : 554,
-      responseText: isRetryable
-        ? `4.4.1 Deferred [retry=1/3] — ${reason}`
-        : `5.4.0 Rejected — ${reason}`,
-      latencyMs: Math.max(1, Date.now() - startedAt),
-      relayHost: endpoint.host,
-      relayPort: endpoint.port,
-      tlsEnabled: endpoint.secure,
-      transcript: [
-        `< 220 ${endpoint.host}:${endpoint.port} ESMTP`,
-        `> MAIL FROM:<${senderMailbox.primaryAddress}>`,
-        `< ${isRetryable ? 451 : 554} ${reason}`,
-      ],
-    };
-  }
+  const fallbackMessageId = `<${crypto.randomUUID()}@${dataset.organization.primaryDomain}>`;
+  const relayError = externalRecipients.length
+    ? Object.assign(new Error('Queued for direct-MX delivery.'), { code: 'EAI_AGAIN' })
+    : null;
+  const relayResult: OutboundRelayResult = {
+    messageId: fallbackMessageId,
+    accepted: [],
+    rejected: externalRecipients,
+    dkimSigned: false,
+    deliveryMode: 'DIRECT_MX',
+    smtpStatusCode: externalRecipients.length ? 451 : 250,
+    responseText: externalRecipients.length
+      ? '4.4.1 Queued for direct-MX delivery; no remote MTA has accepted this message yet.'
+      : '2.0.0 Delivered internally within tenant boundary.',
+    latencyMs: Math.max(1, Date.now() - startedAt),
+    relayHost: externalRecipients.length ? 'pending MX resolution' : 'internal',
+    relayPort: externalRecipients.length ? 25 : 0,
+    tlsEnabled: false,
+    transcript: externalRecipients.length
+      ? ['Queued durably for direct-MX delivery; awaiting worker processing.']
+      : ['Delivered internally within tenant boundary.'],
+  };
 
   const sentFolderId = await ensureSystemFolder(input.organizationId, senderMailbox.id, 'SENT');
+  const outboxFolderId = externalRecipients.length
+    ? await ensureSystemFolder(input.organizationId, senderMailbox.id, 'OUTBOX')
+    : sentFolderId;
   const normSubj = computeThreadKey(input.subject, input.inReplyTo);
   const thread = await prisma.emailThread.create({
     data: {
@@ -1317,7 +1295,7 @@ export async function composeOrSendEmailDb(input: {
     data: {
       organizationId: input.organizationId,
       mailboxId: senderMailbox.id,
-      folderId: sentFolderId,
+      folderId: outboxFolderId,
       threadId: thread.id,
       internetMessageId: relayResult.messageId,
       inReplyTo: input.inReplyTo,
@@ -1336,7 +1314,7 @@ export async function composeOrSendEmailDb(input: {
       spfResult: 'pass',
       dkimResult: relayResult.dkimSigned ? 'pass' : 'none',
       dmarcResult: relayResult.dkimSigned ? 'pass' : 'none',
-      sentAt: new Date(),
+      sentAt: externalRecipients.length ? null : new Date(),
       recipients: {
         create: [
           ...input.to.map((address) => ({ type: 'TO' as const, address })),
@@ -1554,7 +1532,9 @@ export async function composeOrSendEmailDb(input: {
     organizationId: input.organizationId,
     mailboxId: input.fromMailboxId,
     messageId: createdSent.id,
-    summary: `Sent email: ${input.subject}`,
+    summary: externalRecipients.length
+      ? `Email queued for direct-MX delivery: ${input.subject}`
+      : `Sent email: ${input.subject}`,
   });
 
   for (const rcptId of deliveredMailboxIds) {
@@ -1568,6 +1548,8 @@ export async function composeOrSendEmailDb(input: {
   return {
     message,
     expandedRecipientsCount: allRecipients.length,
+    queuedForDelivery: externalRecipients.length > 0,
+    deliveryState: externalRecipients.length > 0 ? 'QUEUED' : 'DELIVERED',
     matchedGroups: [
       ...expandedTo.matchedGroups,
       ...expandedCc.matchedGroups,
