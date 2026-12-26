@@ -975,9 +975,10 @@ export async function enqueueOutboundSubmissionDb(input: {
     throw new Error('SMTP submission contains an invalid recipient address.');
   }
 
-  const to = input.to.map((address) => address.trim().toLowerCase()).filter(Boolean);
-  const cc = input.cc.map((address) => address.trim().toLowerCase()).filter(Boolean);
-  const bcc = input.bcc.map((address) => address.trim().toLowerCase()).filter(Boolean);
+  const envelopeSet = new Set(envelopeRecipients);
+  const to = input.to.map((address) => address.trim().toLowerCase()).filter((address) => envelopeSet.has(address));
+  const cc = input.cc.map((address) => address.trim().toLowerCase()).filter((address) => envelopeSet.has(address));
+  const bcc = input.bcc.map((address) => address.trim().toLowerCase()).filter((address) => envelopeSet.has(address));
   const visible = new Set([...to, ...cc, ...bcc]);
   for (const address of envelopeRecipients) {
     if (!visible.has(address)) bcc.push(address);
@@ -1024,9 +1025,24 @@ export async function enqueueOutboundSubmissionDb(input: {
   const subject = input.subject.trim() || '(No Subject)';
   const bodyText = input.text ?? '';
   const bodyHtml = input.html ? sanitizeHtmlContent(input.html) : undefined;
-  const internetMessageId = input.messageId.trim().startsWith('<')
-    ? input.messageId.trim()
-    : `<${input.messageId.trim()}>`;
+  const rawMessageId = input.messageId.trim();
+  const internetMessageId = /^<[^<>\\r\\n\\s]+@[^<>\\r\\n\\s]+>$/.test(rawMessageId)
+    ? rawMessageId
+    : `<smtp-${crypto.randomUUID()}@${mailbox.primaryAddress.split('@')[1]}>`;
+  const existingMessage = await prisma.emailMessage.findFirst({
+    where: {
+      organizationId: mailbox.organizationId,
+      mailboxId: mailbox.id,
+      internetMessageId,
+    },
+    select: { id: true },
+  });
+  if (existingMessage) {
+    const queuedRecipients = await prisma.mailDelivery.count({
+      where: { messageId: existingMessage.id, organizationId: mailbox.organizationId },
+    });
+    return { messageId: existingMessage.id, internetMessageId, queuedRecipients };
+  }
   const totalBytes = Buffer.byteLength(subject + bodyText + (bodyHtml ?? ''), 'utf8') +
     attachments.reduce((sum, attachment) => sum + attachment.sizeBytes, 0);
   await assertMailboxWithinQuota(mailbox.organizationId, mailbox.id, totalBytes);
