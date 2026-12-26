@@ -1651,95 +1651,32 @@ export async function updateEmailMessagesDb(body: {
   }
 
   if (body.action === 'DISPATCH_SCHEDULED') {
-    const dataset = await getTenantDataset(body.organizationId);
-    if (!dataset) throw new Error('Tenant organization not found');
-    const tenantDomains = new Set(dataset.domains.map((d) => d.domainName.toLowerCase()));
-    const relay = createOutboundRelayFromEnv();
-    let dispatched = 0;
-
     const scheduledRows = await prisma.emailMessage.findMany({
       where: {
         organizationId: body.organizationId,
         id: { in: messageIds },
         folder: { systemType: 'OUTBOX' },
       },
-      include: { recipients: true },
+      select: { id: true, scheduledSendAt: true, categoriesJson: true },
     });
-
+    let dispatched = 0;
     for (const msg of scheduledRows) {
-      const toAddrs = msg.recipients.filter((r) => r.type === 'TO').map((r) => r.address);
-      const ccAddrs = msg.recipients.filter((r) => r.type === 'CC').map((r) => r.address);
-      const bccAddrs = msg.recipients.filter((r) => r.type === 'BCC').map((r) => r.address);
-
-      const relayResult = await relay.sendMail({
-        organizationId: body.organizationId,
-        from: msg.fromAddress,
-        fromName: msg.fromName ?? msg.fromAddress,
-        to: toAddrs,
-        cc: ccAddrs,
-        bcc: bccAddrs,
-        subject: msg.subject,
-        text: msg.bodyText ?? '',
-        html: msg.bodyHtml ?? '',
-        inReplyTo: msg.inReplyTo ?? undefined,
-        importance: msg.importance as EmailImportance,
-      });
-
-      const sentFolderId = await ensureSystemFolder(body.organizationId, msg.mailboxId, 'SENT');
-      const prevCats = Array.isArray(msg.categoriesJson) ? (msg.categoriesJson as string[]) : [];
-      await prisma.emailMessage.update({
-        where: { id: msg.id },
+      const categories = Array.isArray(msg.categoriesJson)
+        ? (msg.categoriesJson as string[])
+        : [];
+      const updated = await prisma.emailMessage.updateMany({
+        where: {
+          id: msg.id,
+          organizationId: body.organizationId,
+          ...(msg.scheduledSendAt ? { scheduledSendAt: msg.scheduledSendAt } : {}),
+        },
         data: {
-          folderId: sentFolderId,
           scheduledSendAt: null,
-          categoriesJson: prevCats.filter((c) => c !== 'Scheduled'),
-          receivedAt: new Date(),
-          sentAt: new Date(),
-          internetMessageId: relayResult.messageId,
-          dkimResult: relayResult.dkimSigned ? 'pass' : 'none',
+          categoriesJson: categories.filter((category) => category !== 'Scheduled'),
         },
       });
-      await prisma.mailDelivery.updateMany({
-        where: { organizationId: body.organizationId, messageId: msg.id, status: 'QUEUED' },
-        data: {
-          internetMessageId: relayResult.messageId,
-          status: 'DELIVERED',
-          smtpStatusCode: relayResult.smtpStatusCode,
-          diagnosticText: `${relayResult.smtpStatusCode} ${relayResult.responseText}`,
-          processedAt: new Date(),
-          remoteMtaHost: relayResult.relayHost,
-          relayPort: relayResult.relayPort,
-          dkimStatus: relayResult.dkimSigned ? 'SIGNED' : 'NONE',
-          dkimSignatureHeader: relayResult.dkimSignatureHeader ?? null,
-          latencyMs: relayResult.latencyMs,
-          smtpTranscriptJson: relayResult.transcript,
-          rawMimePreview: relayResult.rawMimePreview?.slice(0, 4000) ?? null,
-        },
-      });
-      dispatched += 1;
-
-      for (const rcpt of [...toAddrs, ...ccAddrs, ...bccAddrs]) {
-        const isInternal = tenantDomains.has(extractDomain(rcpt));
-        if (isInternal) {
-          await recordMailDeliveryDb({
-            organizationId: body.organizationId,
-            mailboxId: msg.mailboxId,
-            messageId: msg.id,
-            internetMessageId: relayResult.messageId,
-            direction: 'INTERNAL',
-            senderAddress: msg.fromAddress,
-            recipientAddress: rcpt,
-            subject: msg.subject,
-            smtpStatusCode: 250,
-            status: 'DELIVERED',
-            diagnosticText: '250 2.0.0 OK — Scheduled message dispatched internally',
-            processedAt: new Date().toISOString(),
-            latencyMs: relayResult.latencyMs,
-          });
-        }
-      }
+      if (updated.count === 1) dispatched += 1;
     }
-
     return { updatedCount: dispatched };
   }
 
