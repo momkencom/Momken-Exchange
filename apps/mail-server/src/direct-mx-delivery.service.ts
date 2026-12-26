@@ -62,6 +62,20 @@ export function isMxConnectionFailure(error: unknown): boolean {
   return NETWORK_FAILURES.has(errorCode(error));
 }
 
+async function hasDnsAddressRecord(name: string): Promise<boolean> {
+  const results = await Promise.allSettled([dns.resolve4(name), dns.resolve6(name)]);
+  if (results.some((result) => result.status === 'fulfilled' && result.value.length > 0)) {
+    return true;
+  }
+  const transient = results.find((result) => {
+    if (result.status !== 'rejected') return false;
+    const code = errorCode(result.reason);
+    return code !== 'ENODATA' && code !== 'ENOTFOUND';
+  });
+  if (transient?.status === 'rejected') throw transient.reason;
+  return false;
+}
+
 export async function resolveDomainMxHosts(
   domain: string,
   resolver: {
@@ -69,10 +83,7 @@ export async function resolveDomainMxHosts(
     hasAddressRecord: (name: string) => Promise<boolean>;
   } = {
     resolveMx: async (name) => dns.resolveMx(name),
-    hasAddressRecord: async (name) => {
-      const results = await Promise.allSettled([dns.resolve4(name), dns.resolve6(name)]);
-      return results.some((result) => result.status === 'fulfilled' && result.value.length > 0);
-    },
+    hasAddressRecord: hasDnsAddressRecord,
   }
 ): Promise<MxHost[]> {
   const normalized = domain.trim().toLowerCase().replace(/\.$/, '');
@@ -122,10 +133,7 @@ export class DirectMxDeliveryService {
     this.port = options.port ?? 25;
     this.resolveMx = options.resolveMx ?? ((domain) => resolveDomainMxHosts(domain, {
       resolveMx: async (name) => dns.resolveMx(name),
-      hasAddressRecord: options.hasAddressRecord ?? (async (name) => {
-        const results = await Promise.allSettled([dns.resolve4(name), dns.resolve6(name)]);
-        return results.some((result) => result.status === 'fulfilled' && result.value.length > 0);
-      }),
+      hasAddressRecord: options.hasAddressRecord ?? hasDnsAddressRecord,
     }));
     this.createTransport = options.createTransport ?? ((host) => {
       const transporter = nodemailer.createTransport({
@@ -139,7 +147,11 @@ export class DirectMxDeliveryService {
         tls: { rejectUnauthorized: options.rejectUnauthorizedTls ?? true },
         dkim: options.dkim,
       });
-      return transporter;
+      return {
+        sendMail: (message) =>
+          transporter.sendMail(message as Parameters<typeof transporter.sendMail>[0]),
+        close: () => transporter.close(),
+      };
     });
   }
 
