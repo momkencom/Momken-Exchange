@@ -250,7 +250,7 @@ async function readQueuedAttachment(attachment: {
   }
   const root = path.resolve(process.env.ATTACHMENTS_STORAGE_DIR?.trim() || path.resolve(process.cwd(), '.data', 'attachments'));
   const key = attachment.s3ObjectKey.replace(/\\/g, '/');
-  if (!key || key.includes('..') || key.includes('\\0')) {
+  if (!key || key.startsWith('/') || key.split('/').includes('..') || key.includes(String.fromCharCode(0))) {
     throw Object.assign(new Error('Invalid attachment object key.'), {
       responseCode: 554,
       code: 'EATTACHMENTPATH',
