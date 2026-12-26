@@ -2,6 +2,8 @@ import nodemailer from 'nodemailer';
 import type { EmailImportance } from '../../../packages/types/src/index';
 
 export interface OutboundMailPayload {
+  /** Stable RFC 5322 Message-ID reused across delivery retries. */
+  messageId?: string;
   organizationId: string;
   from: string;
   fromName?: string;
