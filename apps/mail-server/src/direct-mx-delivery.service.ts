@@ -26,6 +26,7 @@ export interface DirectMxOptions {
   greetingTimeoutMs?: number;
   socketTimeoutMs?: number;
   rejectUnauthorizedTls?: boolean;
+  dkim?: { domainName: string; keySelector: string; privateKey: string };
   resolveMx?: (domain: string) => Promise<MxHost[]>;
   hasAddressRecord?: (domain: string) => Promise<boolean>;
   createTransport?: (host: string) => {
@@ -136,6 +137,7 @@ export class DirectMxDeliveryService {
         greetingTimeout: options.greetingTimeoutMs ?? 10_000,
         socketTimeout: options.socketTimeoutMs ?? 30_000,
         tls: { rejectUnauthorized: options.rejectUnauthorizedTls ?? true },
+        dkim: options.dkim,
       });
       return transporter;
     });
@@ -208,4 +210,21 @@ export class DirectMxDeliveryService {
       ? lastError
       : new Error(`Unable to connect to any MX host for ${normalizedDomain}.`);
   }
+}
+
+export function createDirectMxDeliveryServiceFromEnv(
+  env: NodeJS.ProcessEnv = process.env
+): DirectMxDeliveryService {
+  const rawKey = env.DKIM_PRIVATE_KEY?.trim() || '';
+  const privateKey = rawKey.replace(/\\\\n/g, '\\n');
+  const domainName = env.DKIM_DOMAIN?.trim() || '';
+  const keySelector = env.DKIM_SELECTOR?.trim() || 'vg2026';
+  return new DirectMxDeliveryService({
+    port: 25,
+    connectionTimeoutMs: 10_000,
+    greetingTimeoutMs: 10_000,
+    socketTimeoutMs: 30_000,
+    rejectUnauthorizedTls: env.SMTP_RELAY_TLS_REJECT_UNAUTHORIZED !== 'false',
+    dkim: domainName && privateKey ? { domainName, keySelector, privateKey } : undefined,
+  });
 }
