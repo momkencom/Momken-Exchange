@@ -360,6 +360,8 @@ export async function processQueuedDeliveries(
         s3Bucket: string;
         s3ObjectKey: string;
         scanStatus: string;
+        isInline: boolean;
+        contentId: string | null;
       }>;
     } | null = null;
 
