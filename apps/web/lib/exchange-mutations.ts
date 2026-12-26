@@ -991,6 +991,28 @@ export async function enqueueOutboundSubmissionDb(input: {
     all.findIndex((candidate) => candidate.address === entry.address) === index
   );
 
+  const subject = input.subject.trim() || '(No Subject)';
+  const bodyText = input.text ?? '';
+  const bodyHtml = input.html ? sanitizeHtmlContent(input.html) : undefined;
+  const rawMessageId = input.messageId.trim();
+  const internetMessageId = /^<[^<>\\r\\n\\s]+@[^<>\\r\\n\\s]+>$/.test(rawMessageId)
+    ? rawMessageId
+    : `<smtp-${crypto.randomUUID()}@${mailbox.primaryAddress.split('@')[1]}>`;
+  const existingMessage = await prisma.emailMessage.findFirst({
+    where: {
+      organizationId: mailbox.organizationId,
+      mailboxId: mailbox.id,
+      internetMessageId,
+    },
+    select: { id: true },
+  });
+  if (existingMessage) {
+    const queuedRecipients = await prisma.mailDelivery.count({
+      where: { messageId: existingMessage.id, organizationId: mailbox.organizationId },
+    });
+    return { messageId: existingMessage.id, internetMessageId, queuedRecipients };
+  }
+
   const attachments: Array<{
     organizationId: string;
     filename: string;
@@ -1022,27 +1044,6 @@ export async function enqueueOutboundSubmissionDb(input: {
     });
   }
 
-  const subject = input.subject.trim() || '(No Subject)';
-  const bodyText = input.text ?? '';
-  const bodyHtml = input.html ? sanitizeHtmlContent(input.html) : undefined;
-  const rawMessageId = input.messageId.trim();
-  const internetMessageId = /^<[^<>\\r\\n\\s]+@[^<>\\r\\n\\s]+>$/.test(rawMessageId)
-    ? rawMessageId
-    : `<smtp-${crypto.randomUUID()}@${mailbox.primaryAddress.split('@')[1]}>`;
-  const existingMessage = await prisma.emailMessage.findFirst({
-    where: {
-      organizationId: mailbox.organizationId,
-      mailboxId: mailbox.id,
-      internetMessageId,
-    },
-    select: { id: true },
-  });
-  if (existingMessage) {
-    const queuedRecipients = await prisma.mailDelivery.count({
-      where: { messageId: existingMessage.id, organizationId: mailbox.organizationId },
-    });
-    return { messageId: existingMessage.id, internetMessageId, queuedRecipients };
-  }
   const totalBytes = Buffer.byteLength(subject + bodyText + (bodyHtml ?? ''), 'utf8') +
     attachments.reduce((sum, attachment) => sum + attachment.sizeBytes, 0);
   await assertMailboxWithinQuota(mailbox.organizationId, mailbox.id, totalBytes);
