@@ -355,7 +355,7 @@ export async function processQueuedDeliveries(
             remoteMtaHost: result.mxHost,
             relayPort: 25,
             tlsVersion: null,
-            dkimStatus: 'SIGNED_OR_UNVERIFIED',
+            dkimStatus: process.env.DKIM_DOMAIN && process.env.DKIM_PRIVATE_KEY ? 'SIGNED' : 'NONE',
             latencyMs: result.latencyMs,
             smtpTranscriptJson: {
               mxHost: result.mxHost,
@@ -368,10 +368,32 @@ export async function processQueuedDeliveries(
           },
         });
         delivered += 1;
+        if (row.messageId) {
+          const pending = await prisma.mailDelivery.count({
+            where: {
+              organizationId: row.organizationId,
+              messageId: row.messageId,
+              status: { in: ['QUEUED', 'SENDING'] },
+            },
+          });
+          if (pending === 0) {
+            const mailboxId = await prisma.emailMessage.findUnique({
+              where: { id: row.messageId },
+              select: { mailboxId: true },
+            });
+            if (mailboxId) {
+              const sentFolderId = await ensureSentFolderId(row.organizationId, mailboxId.mailboxId);
+              await prisma.emailMessage.update({
+                where: { id: row.messageId },
+                data: { folderId: sentFolderId, sentAt: now },
+              });
+            }
+          }
+        }
       } else {
-        const code = rejection?.responseCode ?? result.responseCode;
+        const code = rejection?.responseCode ?? (result.responseCode >= 400 ? result.responseCode : 451);
         const retryable = code >= 400 && code < 500;
-        const nextAttempt = Math.max(1, row.attemptCount);
+        const nextAttempt = Math.max(1, row.attemptCount + 1);
         if (retryable && nextAttempt <= maxRetries) {
           const nextRetryAt = new Date(now.getTime() + computeRetryBackoffMs(nextAttempt)).toISOString();
           await prisma.mailDelivery.update({
