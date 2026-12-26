@@ -8,6 +8,8 @@ export interface OutboundMailPayload {
   to: string[];
   cc?: string[];
   bcc?: string[];
+  /** Explicit SMTP envelope; prevents RFC 5322 display headers from changing recipients. */
+  envelope?: { from: string; to: string[] };
   subject: string;
   text: string;
   html?: string;
@@ -297,6 +299,7 @@ export class OutboundRelayService {
       to: payload.to.join(', '),
       cc: payload.cc?.length ? payload.cc.join(', ') : undefined,
       bcc: payload.bcc?.length ? payload.bcc.join(', ') : undefined,
+      envelope: payload.envelope,
       subject: payload.subject,
       text: payload.text,
       html: payload.html,
