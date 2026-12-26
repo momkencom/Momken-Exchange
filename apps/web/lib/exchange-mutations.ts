@@ -9,7 +9,6 @@ import {
   extractDomain,
 } from '@/packages/mail-core/src/index';
 import {
-  createOutboundRelayFromEnv,
   isRetryableSmtpError,
   type OutboundRelayResult,
 } from '@/apps/mail-server/src/outbound-relay.service';
@@ -943,6 +942,8 @@ export async function enqueueOutboundSubmissionDb(input: {
   cc: string[];
   bcc: string[];
   messageId: string;
+  inReplyTo?: string;
+  importance?: EmailImportance;
   subject: string;
   text: string;
   html?: string;
@@ -1085,6 +1086,7 @@ export async function enqueueOutboundSubmissionDb(input: {
         folderId: outboxFolderId,
         threadId: thread.id,
         internetMessageId,
+        inReplyTo: input.inReplyTo,
         direction: 'OUTBOUND',
         fromAddress: mailbox.primaryAddress,
         fromName: mailbox.displayName,
@@ -1093,7 +1095,7 @@ export async function enqueueOutboundSubmissionDb(input: {
         bodyText,
         bodyHtml,
         sizeBytes: totalBytes,
-        importance: 'NORMAL',
+        importance: input.importance ?? 'NORMAL',
         isRead: true,
         isDraft: false,
         categoriesJson: ['Queued for delivery'],
@@ -2175,7 +2177,6 @@ export async function ingestInboundEnvelopeDb(params: {
         include: { aliases: true },
       });
 
-      const relay = createOutboundRelayFromEnv();
       const windowStart = new Date(Date.now() - 24 * 60 * 60 * 1000);
 
       for (const mbx of targetMailboxes) {
@@ -2207,53 +2208,32 @@ export async function ingestInboundEnvelopeDb(params: {
           `${mbx.displayName} is currently out of the office and will respond upon return.`;
 
         try {
-          const relayRes = await relay.sendMail({
-            organizationId: envelope.organizationId,
+          await enqueueOutboundSubmissionDb({
+            authenticatedUser: mbx.primaryAddress,
             from: mbx.primaryAddress,
-            fromName: mbx.displayName,
+            envelopeRecipients: [senderLower],
             to: [senderLower],
             cc: [],
             bcc: [],
-            subject: fullOofSubject,
-            text: oofBody,
-            html: `<p>${oofBody.replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br/>')}</p>`,
+            messageId: `<oof-${crypto.randomUUID().slice(0, 8)}@${domain}>`,
             inReplyTo: envelope.internetMessageId,
             importance: 'LOW',
-            headers: {
-              'Auto-Submitted': 'auto-replied',
-              'X-Auto-Response-Suppress': 'All',
-            },
-          });
-
-          await recordMailDeliveryDb({
-            organizationId: envelope.organizationId,
-            mailboxId: mbx.id,
-            internetMessageId: relayRes.messageId,
-            direction: 'OUTBOUND',
-            senderAddress: mbx.primaryAddress,
-            recipientAddress: senderLower,
             subject: fullOofSubject,
-            smtpStatusCode: relayRes.smtpStatusCode,
-            status: 'DELIVERED',
-            diagnosticText: `${relayRes.smtpStatusCode} Auto-OOF sent to ${senderLower}`,
-            processedAt: new Date().toISOString(),
-            relayHost: relayRes.relayHost,
-            relayPort: relayRes.relayPort,
-            dkimStatus: relayRes.dkimSigned ? 'SIGNED' : 'NONE',
-            latencyMs: relayRes.latencyMs,
-            smtpTranscript: relayRes.transcript,
+            text: oofBody,
+            html: `<p>${oofBody.replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\\n/g, '<br/>')}</p>`,
+            attachments: [],
           });
 
           await recordAuditLogDb({
             organizationId: envelope.organizationId,
             actorEmail: mbx.primaryAddress,
-            action: 'AUTO_OOF_REPLIED',
+            action: 'AUTO_OOF_QUEUED',
             targetType: 'Mailbox',
             targetId: mbx.id,
-            details: `Sent automatic OOF reply from ${mbx.primaryAddress} to ${senderLower}`,
+            details: `Queued automatic OOF reply from ${mbx.primaryAddress} to ${senderLower} for direct-MX delivery`,
           });
         } catch {
-          // Do not fail inbound delivery if external OOF relay fails
+          // Do not fail inbound delivery if durable OOF enqueue fails.
         }
       }
     }
