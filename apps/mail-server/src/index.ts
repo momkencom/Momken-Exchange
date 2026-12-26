@@ -4,6 +4,7 @@ export * from './mime-parser';
 export * from './smtp-ingestion.server';
 export * from './smtp-submission.server';
 export * from './outbound-relay.service';
+export * from './direct-mx-delivery.service';
 
 import http from 'node:http';
 import { loadMailServerConfig } from './config';
