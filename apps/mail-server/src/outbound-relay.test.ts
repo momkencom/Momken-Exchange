@@ -9,6 +9,7 @@ import {
   extractSmtpStatusCode,
   isRetryableSmtpError,
   resolveOutboundRelayMode,
+  resolveSmtpEnvelope,
 } from './outbound-relay.service';
 
 describe('outbound-relay helpers', () => {
@@ -46,6 +47,40 @@ describe('outbound-relay helpers', () => {
       'v=1; a=rsa-sha256; d=example.com; s=vg2026; c=relaxed/relaxed; b=abc123=='
     );
     assert.equal(extractDkimSignatureHeader('From: a@b.com\r\n\r\nBody'), undefined);
+  });
+
+  it('uses the explicit SMTP envelope rather than visible MIME recipients', () => {
+    assert.deepEqual(
+      resolveSmtpEnvelope({
+        from: 'header-sender@example.test',
+        to: ['visible@example.test'],
+        cc: ['copy@example.test'],
+        bcc: ['blind@example.test'],
+        envelope: {
+          from: 'authenticated@example.test',
+          to: ['visible@example.test', 'blind@example.test', 'envelope-only@example.test'],
+        },
+      }),
+      {
+        from: 'authenticated@example.test',
+        to: ['visible@example.test', 'blind@example.test', 'envelope-only@example.test'],
+      }
+    );
+  });
+
+  it('derives a complete envelope from visible recipients when none is supplied', () => {
+    assert.deepEqual(
+      resolveSmtpEnvelope({
+        from: 'sender@example.test',
+        to: ['to@example.test'],
+        cc: ['cc@example.test'],
+        bcc: ['bcc@example.test'],
+      }),
+      {
+        from: 'sender@example.test',
+        to: ['to@example.test', 'cc@example.test', 'bcc@example.test'],
+      }
+    );
   });
 
   it('resolves relay mode from environment safely', () => {

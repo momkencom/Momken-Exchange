@@ -30,6 +30,22 @@ export interface OutboundDkimOptions {
   privateKey: string;
 }
 
+/** Resolve the SMTP envelope independently from RFC 5322 display headers. */
+export function resolveSmtpEnvelope(
+  payload: Pick<OutboundMailPayload, 'from' | 'to' | 'cc' | 'bcc' | 'envelope'>
+): { from: string; to: string[] } {
+  if (payload.envelope) {
+    return {
+      from: payload.envelope.from,
+      to: [...payload.envelope.to],
+    };
+  }
+  return {
+    from: payload.from,
+    to: [...payload.to, ...(payload.cc ?? []), ...(payload.bcc ?? [])],
+  };
+}
+
 export interface OutboundRelayResult {
   messageId: string;
   accepted: string[];
@@ -293,13 +309,14 @@ export class OutboundRelayService {
     const startedAt = Date.now();
     const transporter = this.createTransporter();
     const fromHeader = payload.fromName ? `"${payload.fromName}" <${payload.from}>` : payload.from;
+    const envelope = resolveSmtpEnvelope(payload);
 
     const info = await transporter.sendMail({
       from: fromHeader,
       to: payload.to.join(', '),
       cc: payload.cc?.length ? payload.cc.join(', ') : undefined,
       bcc: payload.bcc?.length ? payload.bcc.join(', ') : undefined,
-      envelope: payload.envelope,
+      envelope,
       subject: payload.subject,
       text: payload.text,
       html: payload.html,
@@ -331,12 +348,12 @@ export class OutboundRelayService {
           ? '2.0.0 OK — Captured RFC 5322 MIME stream (SMTP_RELAY_CAPTURE_ONLY)'
           : '2.0.0 OK — Accepted by SMTP relay';
     const smtpStatusCode = extractSmtpStatusCode(responseText, 250);
-    const recipients = [...payload.to, ...(payload.cc ?? []), ...(payload.bcc ?? [])];
+    const recipients = envelope.to;
 
     const transcript = buildSmtpTranscript({
       relayHost: this.host,
       relayPort: this.port,
-      sender: payload.from,
+      sender: envelope.from,
       recipients,
       subject: payload.subject,
       messageId: info.messageId,
