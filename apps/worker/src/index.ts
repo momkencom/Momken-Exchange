@@ -492,7 +492,6 @@ export async function processQueuedDeliveries(
             dkimDomain: process.env.DKIM_DOMAIN && process.env.DKIM_PRIVATE_KEY
               ? process.env.DKIM_DOMAIN
               : null,
-            dkimKeyLengthBits: process.env.DKIM_DOMAIN && process.env.DKIM_PRIVATE_KEY ? 2048 : null,
             dkimAlgorithm: process.env.DKIM_DOMAIN && process.env.DKIM_PRIVATE_KEY ? 'rsa-sha256' : null,
             dkimCanonicalization: process.env.DKIM_DOMAIN && process.env.DKIM_PRIVATE_KEY
               ? 'relaxed/relaxed'
