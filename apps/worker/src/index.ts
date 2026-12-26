@@ -313,6 +313,10 @@ export async function processQueuedDeliveries(
       ...(options.deliveryIds?.length ? { id: { in: options.deliveryIds } } : {}),
       status: options.deliveryIds?.length ? { in: ['QUEUED', 'BOUNCED', 'REJECTED'] } : 'QUEUED',
       direction: 'OUTBOUND',
+      OR: [
+        { messageId: null },
+        { message: { is: { scheduledSendAt: null } } },
+      ],
     },
     orderBy: { processedAt: 'asc' },
     take: batchSize,
@@ -392,17 +396,7 @@ export async function processQueuedDeliveries(
             },
           },
         });
-        if (
-          !options.ignoreBackoff &&
-          linkedMessage?.scheduledSendAt &&
-          linkedMessage.scheduledSendAt.getTime() > now.getTime()
-        ) {
-          await prisma.mailDelivery.update({
-            where: { id: row.id },
-            data: { status: 'QUEUED', processedAt: now },
-          });
-          continue;
-        }
+
       }
 
       const recipientDomain = row.recipientAddress.trim().toLowerCase().split('@').pop();
