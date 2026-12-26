@@ -459,6 +459,12 @@ export async function processQueuedDeliveries(
           inReplyTo: linkedMessage?.inReplyTo ?? undefined,
           importance: (linkedMessage?.importance as EmailImportance) ?? 'NORMAL',
           attachments: outboundAttachments,
+          headers: linkedMessage?.subject.toLowerCase().startsWith('automatic reply:')
+            ? {
+                'Auto-Submitted': 'auto-replied',
+                'X-Auto-Response-Suppress': 'All',
+              }
+            : undefined,
         },
         [row.recipientAddress],
         recipientDomain
