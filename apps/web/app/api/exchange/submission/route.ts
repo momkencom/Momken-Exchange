@@ -67,6 +67,8 @@ export async function POST(req: NextRequest) {
         contentType: item.contentType,
         sizeBytes: item.sizeBytes,
         contentBase64: item.contentBase64,
+        contentId: isString(item.contentId) ? item.contentId : undefined,
+        isInline: item.isInline === true,
       };
     });
 
