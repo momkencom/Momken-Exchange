@@ -41,6 +41,7 @@ export async function POST(req: NextRequest) {
       !isStringArray(payload.cc) ||
       !isStringArray(payload.bcc) ||
       !isString(payload.messageId) ||
+      (payload.inReplyTo !== undefined && !isString(payload.inReplyTo)) ||
       !isString(payload.subject) ||
       !isString(payload.text) ||
       (payload.html !== undefined && !isString(payload.html)) ||
@@ -80,6 +81,7 @@ export async function POST(req: NextRequest) {
       cc: payload.cc,
       bcc: payload.bcc,
       messageId: payload.messageId,
+      inReplyTo: isString(payload.inReplyTo) ? payload.inReplyTo : undefined,
       subject: payload.subject,
       text: payload.text,
       html: isString(payload.html) ? payload.html : undefined,
