@@ -5,11 +5,7 @@ import {
   TransmissionsQuerySchema,
   TransmissionsTestSchema,
 } from '@/packages/validators/src/index';
-import {
-  createOutboundRelayFromEnv,
-  isRetryableSmtpError,
-  resolveOutboundRelayMode,
-} from '@/apps/mail-server/src/outbound-relay.service';
+
 import {
   processQueuedDeliveries,
   runWorkerTick,
@@ -129,7 +125,7 @@ export async function GET(req: NextRequest) {
     ).length;
     const tlsRatePercent = total > 0 ? Math.round((tlsCount / total) * 100) : 100;
     const dkimRatePercent = total > 0 ? Math.round((dkimSignedOrPassed / total) * 100) : 100;
-    const relayMode = resolveOutboundRelayMode();
+    const relayMode = 'DIRECT_MX';
 
     return NextResponse.json(
       {
@@ -276,107 +272,58 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    const relay = createOutboundRelayFromEnv();
-    const relayMode = relay.getMode();
-    const endpoint = relay.getEndpoint();
-
-    try {
-      const result = await relay.sendMail({
-        organizationId: orgId,
-        from: sender,
-        to: [recipient],
-        subject,
-        text: bodyText,
-      });
-
-      const dkimStatus = result.dkimSigned ? 'SIGNED' : isInternal ? 'PASS' : 'NONE';
-      const transmissionRecord = await recordMailDeliveryDb({
-        organizationId: orgId,
-        mailboxId: dataset.mailboxes[0]?.id,
-        internetMessageId: result.messageId,
-        direction: isInternal ? 'INTERNAL' : 'OUTBOUND',
-        senderAddress: sender,
-        recipientAddress: recipient,
-        subject,
-        smtpStatusCode: result.smtpStatusCode,
-        status: 'DELIVERED',
-        diagnosticText: `${result.smtpStatusCode} ${result.responseText}`,
-        processedAt: nowIso,
-        relayHost: result.relayHost,
-        relayPort: result.relayPort,
-        tlsVersion: result.tlsEnabled ? 'TLSv1.3' : undefined,
-        tlsCipher: result.tlsEnabled ? 'TLS_AES_256_GCM_SHA384' : undefined,
-        dkimStatus,
-        dkimSelector: result.dkimSigned ? effectiveSelector : undefined,
-        dkimDomain: result.dkimSigned ? dkimDomain : undefined,
-        dkimKeyLengthBits: result.dkimSigned ? 2048 : undefined,
-        dkimAlgorithm: result.dkimSigned ? 'rsa-sha256' : undefined,
-        dkimCanonicalization: result.dkimSigned ? 'relaxed/relaxed' : undefined,
-        dkimSignatureHeader: result.dkimSignatureHeader,
-        authResultsHeader: `${primaryDom?.mxTarget ?? 'mx1.vanguard-exchange.local'}; dkim=${result.dkimSigned ? 'pass' : 'none'}; spf=pass`,
-        latencyMs: result.latencyMs,
-        heloHost: `mail.${dataset.organization.primaryDomain}`,
-        clientIp: '127.0.0.1',
-        smtpTranscript: result.transcript,
-        rawMimePreview: result.rawMimePreview?.slice(0, 4000),
-      });
-
-      await recordAuditLogDb({
-        organizationId: orgId,
-        actorEmail: sender,
-        action: 'SMTP_RELAY_TRANSMISSION_TEST',
-        targetType: 'MailDelivery',
-        targetId: transmissionRecord.id,
-        ipAddress: '127.0.0.1',
-        details: `Dispatched ${relayMode} relay probe to ${recipient} (status=DELIVERED, dkim=${transmissionRecord.dkimStatus})`,
-      });
-
-      return NextResponse.json({
-        success: true,
-        deliveryMode: relayMode,
-        transmission: transmissionRecord,
-      });
-    } catch (err) {
-      const reason = err instanceof Error ? err.message : 'SMTP relay delivery failed';
-      const retryable = isRetryableSmtpError(err);
-      const failureId = `<relay-err-${crypto.randomUUID().slice(0, 10)}@${dkimDomain}>`;
-      const record = await recordMailDeliveryDb({
-        organizationId: orgId,
-        mailboxId: dataset.mailboxes[0]?.id,
-        internetMessageId: failureId,
-        direction: isInternal ? 'INTERNAL' : 'OUTBOUND',
-        senderAddress: sender,
-        recipientAddress: recipient,
-        subject,
-        smtpStatusCode: retryable ? 451 : 554,
-        status: retryable ? 'QUEUED' : 'REJECTED',
-        diagnosticText: retryable
-          ? `451 4.4.1 Deferred [retry=1/3] — ${reason}`
-          : `554 5.4.0 Rejected — ${reason}`,
-        processedAt: nowIso,
-        relayHost: endpoint.host,
-        relayPort: endpoint.port,
-        dkimStatus: 'NONE',
-        latencyMs: Math.max(1, Date.now() - startedAt),
-        heloHost: `mail.${dataset.organization.primaryDomain}`,
-        clientIp: '127.0.0.1',
-        smtpTranscript: [
-          `< 220 ${endpoint.host}:${endpoint.port} ESMTP`,
-          `> MAIL FROM:<${sender}>`,
-          `< ${retryable ? 451 : 554} ${reason}`,
-        ],
-      });
-
+    if (isInternal) {
       return NextResponse.json(
-        {
-          success: false,
-          deliveryMode: relayMode,
-          error: reason,
-          transmission: record,
-        },
-        { status: retryable ? 202 : 502 }
+        { success: false, error: 'Direct-MX test requires an external recipient; tenant mail is delivered internally.' },
+        { status: 400 }
       );
     }
+
+    const queued = await recordMailDeliveryDb({
+      organizationId: orgId,
+      mailboxId: dataset.mailboxes[0]?.id,
+      internetMessageId: `<direct-mx-probe-${crypto.randomUUID()}@${dkimDomain}>`,
+      direction: 'OUTBOUND',
+      senderAddress: sender,
+      recipientAddress: recipient,
+      subject,
+      smtpStatusCode: 0,
+      status: 'QUEUED',
+      diagnosticText: 'Queued for direct-MX probe; waiting for destination MX response.',
+      processedAt: nowIso,
+      heloHost: `mail.${dataset.organization.primaryDomain}`,
+    });
+
+    await processQueuedDeliveries({
+      organizationId: orgId,
+      deliveryIds: [queued.id],
+      ignoreBackoff: true,
+    });
+    const refreshed = await getTenantDataset(orgId);
+    const transmission = refreshed?.deliveries.find((delivery) => delivery.id === queued.id) ?? queued;
+    const acceptedByMta = transmission.status === 'ACCEPTED_BY_MTA';
+
+    await recordAuditLogDb({
+      organizationId: orgId,
+      actorEmail: sender,
+      action: 'SMTP_DIRECT_MX_TRANSMISSION_TEST',
+      targetType: 'MailDelivery',
+      targetId: queued.id,
+      ipAddress: '127.0.0.1',
+      details: `Direct-MX probe to ${recipient}: ${transmission.status}; destination MX acceptance is not final mailbox delivery.`,
+    });
+
+    return NextResponse.json(
+      {
+        success: acceptedByMta,
+        deliveryMode: 'DIRECT_MX',
+        deliveryState: transmission.status,
+        acceptedByDestinationMta: acceptedByMta,
+        finalMailboxDeliveryConfirmed: false,
+        transmission,
+      },
+      { status: acceptedByMta ? 200 : transmission.status === 'QUEUED' ? 202 : 502 }
+    );
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : 'Transmission test failed' },
@@ -438,7 +385,7 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({
         success: true,
         action: 'RETRY_DELIVERY',
-        relayMode: resolveOutboundRelayMode(),
+        relayMode: 'DIRECT_MX',
         ...res,
       });
     }
@@ -447,7 +394,7 @@ export async function PATCH(req: NextRequest) {
     broadcastExchangeEvent({
       type: 'DELIVERY_LOGGED',
       organizationId,
-      summary: `Flushed outbound queue (${tick.scheduledDispatched} scheduled, ${tick.deliveriesDelivered} delivered)`,
+      summary: `Flushed outbound queue (${tick.scheduledDispatched} scheduled, ${tick.deliveriesAcceptedByMta} accepted by destination MX)`,
       data: { ...tick },
     });
 
