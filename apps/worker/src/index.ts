@@ -530,6 +530,37 @@ export async function processQueuedDeliveries(
             },
           });
           failed += 1;
+          if (row.messageId) {
+            const [pending, acceptedCount] = await Promise.all([
+              prisma.mailDelivery.count({
+                where: {
+                  organizationId: row.organizationId,
+                  messageId: row.messageId,
+                  status: { in: ['QUEUED', 'SENDING'] },
+                },
+              }),
+              prisma.mailDelivery.count({
+                where: {
+                  organizationId: row.organizationId,
+                  messageId: row.messageId,
+                  status: 'ACCEPTED_BY_MTA',
+                },
+              }),
+            ]);
+            if (pending === 0 && acceptedCount > 0) {
+              const mailbox = await prisma.emailMessage.findUnique({
+                where: { id: row.messageId },
+                select: { mailboxId: true },
+              });
+              if (mailbox) {
+                const sentFolderId = await ensureSentFolderId(row.organizationId, mailbox.mailboxId);
+                await prisma.emailMessage.update({
+                  where: { id: row.messageId },
+                  data: { folderId: sentFolderId, sentAt: now },
+                });
+              }
+            }
+          }
         }
       }
     } catch (err) {
