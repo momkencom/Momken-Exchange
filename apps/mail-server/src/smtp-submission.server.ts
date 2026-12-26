@@ -35,6 +35,8 @@ export interface SmtpSubmissionServerOptions {
       contentType: string;
       sizeBytes: number;
       contentBase64: string;
+      contentId?: string;
+      isInline?: boolean;
     }>;
   }) => Promise<{ messageId: string }>;
   onSubmitted?: (info: {
@@ -218,6 +220,8 @@ export class SmtpSubmissionServer {
               contentType: att.contentType || 'application/octet-stream',
               sizeBytes: att.size,
               contentBase64: att.content.toString('base64'),
+              contentId: att.cid,
+              isInline: att.contentDisposition === 'inline',
             }));
             const totalQueueBytes = Buffer.byteLength(rawBuffer) +
               attachments.reduce((sum, attachment) => sum + attachment.contentBase64.length, 0);
