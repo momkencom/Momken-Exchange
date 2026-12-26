@@ -87,14 +87,21 @@ services:
       api:
         condition: service_healthy
     environment:
-      SMTP_HOSTNAME: ${SMTP_HOSTNAME:-mx.vanguard-exchange.local}
+      SMTP_HOSTNAME: ${SMTP_HOSTNAME:-mail.momken.com}
       SMTP_INBOUND_PORT: 2525
       SMTP_SUBMISSION_PORT: 2587
       MAIL_SERVER_HEALTH_PORT: 8085
       SMTP_RELAY_HOST: ${SMTP_RELAY_HOST:-localhost}
       SMTP_RELAY_PORT: ${SMTP_RELAY_PORT:-1025}
       SMTP_RELAY_CAPTURE_ONLY: ${SMTP_RELAY_CAPTURE_ONLY:-false}
+      SMTP_RELAY_SECURE: ${SMTP_RELAY_SECURE:-false}
+      SMTP_RELAY_USER: ${SMTP_RELAY_USER:-}
+      SMTP_RELAY_PASS: ${SMTP_RELAY_PASS:-}
+      SMTP_RELAY_TLS_REJECT_UNAUTHORIZED: ${SMTP_RELAY_TLS_REJECT_UNAUTHORIZED:-true}
       SMTP_RATE_LIMIT_PER_MIN: ${SMTP_RATE_LIMIT_PER_MIN:-60}
+      SMTP_SUBMISSION_USERS: ${SMTP_SUBMISSION_USERS:-}
+      SMTP_TLS_KEY: ${SMTP_TLS_KEY:-}
+      SMTP_TLS_CERT: ${SMTP_TLS_CERT:-}
       DKIM_DOMAIN: ${DKIM_DOMAIN:-}
       DKIM_SELECTOR: ${DKIM_SELECTOR:-vg2026}
       DKIM_PRIVATE_KEY: ${DKIM_PRIVATE_KEY:-}
@@ -103,8 +110,9 @@ services:
       INGEST_SHARED_SECRET: ${SERVICE_PASSWORD_64_INGEST:-${INGEST_SHARED_SECRET:?Set INGEST_SHARED_SECRET}}
       REDIS_URL: redis://redis:6379
     ports:
-      - "${SMTP_INBOUND_PORT:-2525}:2525"
-      - "${SMTP_SUBMISSION_PORT:-2587}:2587"
+      # Standard public SMTP ports mapped to the unprivileged container listeners.
+      - "${SMTP_PUBLIC_INBOUND_PORT:-25}:2525"
+      - "${SMTP_PUBLIC_SUBMISSION_PORT:-587}:2587"
     expose:
       - "8085"
     healthcheck:
