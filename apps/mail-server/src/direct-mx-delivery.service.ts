@@ -22,6 +22,8 @@ export interface DirectMxResult {
 
 export interface DirectMxOptions {
   port?: number;
+  name?: string;
+  dnsTimeoutMs?: number;
   connectionTimeoutMs?: number;
   greetingTimeoutMs?: number;
   socketTimeoutMs?: number;
@@ -148,6 +150,8 @@ export class DirectMxDeliveryService {
       const transporter = nodemailer.createTransport({
         host,
         port: this.port,
+        name: options.name,
+        dnsTimeout: options.dnsTimeoutMs ?? 10_000,
         secure: false,
         opportunisticTLS: true,
         connectionTimeout: options.connectionTimeoutMs ?? 10_000,
@@ -244,6 +248,8 @@ export function createDirectMxDeliveryServiceFromEnv(
   const keySelector = env.DKIM_SELECTOR?.trim() || 'vg2026';
   return new DirectMxDeliveryService({
     port: 25,
+    name: env.SMTP_HOSTNAME?.trim() || 'mail.momken.com',
+    dnsTimeoutMs: 10_000,
     connectionTimeoutMs: 10_000,
     greetingTimeoutMs: 10_000,
     socketTimeoutMs: 30_000,
