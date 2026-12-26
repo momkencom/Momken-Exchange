@@ -401,7 +401,7 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({
       success: true,
       action: 'FLUSH_QUEUE',
-      relayMode: resolveOutboundRelayMode(),
+      relayMode: 'DIRECT_MX',
       ...tick,
     });
   } catch (err) {
