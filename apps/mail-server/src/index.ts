@@ -49,6 +49,8 @@ export function createHttpOutboundSubmissionDispatcher(
       contentType: string;
       sizeBytes: number;
       contentBase64: string;
+      contentId?: string;
+      isInline?: boolean;
     }>;
   }): Promise<{ messageId: string }> => {
     const body = JSON.stringify(payload);
