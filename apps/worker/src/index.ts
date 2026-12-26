@@ -1,11 +1,8 @@
 import http from 'node:http';
 import { prisma } from '../../../packages/database/src/index';
 import type { EmailImportance, IngestedEmailEnvelope } from '../../../packages/types/src/index';
-import {
-  createOutboundRelayFromEnv,
-  isRetryableSmtpError,
-  type OutboundRelayService,
-} from '../../mail-server/src/outbound-relay.service';
+import { isRetryableSmtpError } from '../../mail-server/src/outbound-relay.service';
+import { createDirectMxDeliveryServiceFromEnv, type DirectMxDeliveryService } from '../../mail-server/src/direct-mx-delivery.service';
 import {
   runAutomatedRetentionSweeps,
   wakeAllDueSnoozedMessages,
@@ -29,7 +26,7 @@ export const redis = {
 
 export interface WorkerMetricsSnapshot {
   startedAtIso: string;
-  relayMode: 'LIVE_SMTP' | 'STREAM_CAPTURE';
+  relayMode: 'DIRECT_MX' | 'LIVE_SMTP' | 'STREAM_CAPTURE';
   pollIntervalMs: number;
   maxRetries: number;
   ticksCompleted: number;
@@ -59,7 +56,8 @@ export interface WorkerJobOptions {
   maxRetries?: number;
   batchSize?: number;
   forceRetention?: boolean;
-  relayService?: OutboundRelayService;
+  relayService?: never;
+  directMxService?: DirectMxDeliveryService;
 }
 
 const RETRY_MARKER_REGEX = /\[retry=(\d+)\/(\d+)\]/i;
@@ -74,9 +72,11 @@ export function formatRetryDiagnostic(attempt: number, maxRetries: number, reaso
   return `451 4.4.1 Deferred [retry=${attempt}/${maxRetries}] — ${reason}`;
 }
 
-export function computeRetryBackoffMs(attempt: number): number {
+export function computeRetryBackoffMs(attempt: number, random: () => number = Math.random): number {
   const safeAttempt = Math.max(1, Math.min(attempt, 8));
-  return Math.min(30 * 60_000, 15_000 * 2 ** (safeAttempt - 1));
+  const base = Math.min(30 * 60_000, 15_000 * 2 ** (safeAttempt - 1));
+  const jitter = 0.8 + Math.max(0, Math.min(1, random())) * 0.4;
+  return Math.min(30 * 60_000, Math.round(base * jitter));
 }
 
 function getNextRetryEpochMs(diagnosticText?: string | null): number {
@@ -108,7 +108,7 @@ async function ensureSentFolderId(organizationId: string, mailboxId: string): Pr
 
 const workerMetrics: WorkerMetricsSnapshot = {
   startedAtIso: new Date().toISOString(),
-  relayMode: 'STREAM_CAPTURE',
+  relayMode: 'DIRECT_MX',
   pollIntervalMs: Math.max(1000, Number(process.env.WORKER_POLL_INTERVAL_MS) || 5000),
   maxRetries: Math.max(1, Math.min(10, Number(process.env.WORKER_MAX_RETRIES) || 3)),
   ticksCompleted: 0,
@@ -303,13 +303,30 @@ export async function processQueuedDeliveries(
   const now = options.now ?? new Date();
   const maxRetries = options.maxRetries ?? workerMetrics.maxRetries;
   const batchSize = options.batchSize ?? 25;
-  const relay = options.relayService ?? createOutboundRelayFromEnv();
+  const directMx = options.directMxService ?? createDirectMxDeliveryServiceFromEnv();
+
+  // Recover expired worker leases after a crash. SMTP is at-least-once: the
+  // stable Message-ID is retained because a lost final 250 can be ambiguous.
+  const leaseExpiredAt = new Date(now.getTime() - 10 * 60_000);
+  await prisma.mailDelivery.updateMany({
+    where: {
+      direction: 'OUTBOUND',
+      status: 'SENDING',
+      processedAt: { lt: leaseExpiredAt },
+      ...(options.organizationId ? { organizationId: options.organizationId } : {}),
+    },
+    data: {
+      status: 'QUEUED',
+      diagnosticText: '451 4.4.2 Worker lease expired; retrying at-least-once with stable Message-ID.',
+      processedAt: now,
+    },
+  });
 
   const queuedRows = await prisma.mailDelivery.findMany({
     where: {
       ...(options.organizationId ? { organizationId: options.organizationId } : {}),
       ...(options.deliveryIds?.length ? { id: { in: options.deliveryIds } } : {}),
-      status: options.deliveryIds?.length ? { in: ['QUEUED', 'REJECTED'] } : 'QUEUED',
+      status: options.deliveryIds?.length ? { in: ['QUEUED', 'BOUNCED', 'REJECTED'] } : 'QUEUED',
       direction: 'OUTBOUND',
     },
     orderBy: { processedAt: 'asc' },
@@ -323,10 +340,24 @@ export async function processQueuedDeliveries(
   for (const row of queuedRows) {
     if (!options.ignoreBackoff) {
       const nextRetryAt = getNextRetryEpochMs(row.diagnosticText);
-      if (nextRetryAt > now.getTime()) {
-        continue;
-      }
+      if (nextRetryAt > now.getTime()) continue;
     }
+
+    // Compare-and-set claim prevents two worker processes from sending the
+    // same durable recipient row concurrently.
+    const claim = await prisma.mailDelivery.updateMany({
+      where: {
+        id: row.id,
+        status: row.status,
+        processedAt: row.processedAt,
+      },
+      data: {
+        status: 'SENDING',
+        processedAt: now,
+        attemptCount: { increment: 1 },
+      },
+    });
+    if (claim.count !== 1) continue;
 
     let linkedMessage: {
       id: string;
@@ -339,68 +370,125 @@ export async function processQueuedDeliveries(
       fromName: string | null;
     } | null = null;
 
-    if (row.messageId) {
-      linkedMessage = await prisma.emailMessage.findUnique({
-        where: { id: row.messageId },
-        select: {
-          id: true,
-          subject: true,
-          bodyText: true,
-          bodyHtml: true,
-          inReplyTo: true,
-          importance: true,
-          scheduledSendAt: true,
-          fromName: true,
-        },
-      });
-      // Skip deliveries linked to future scheduled messages unless explicitly retried
-      if (
-        !options.ignoreBackoff &&
-        linkedMessage?.scheduledSendAt &&
-        linkedMessage.scheduledSendAt.getTime() > now.getTime()
-      ) {
-        continue;
-      }
-    }
-
     try {
-      const result = await relay.sendMail({
-        organizationId: row.organizationId,
-        from: row.senderAddress,
-        fromName: linkedMessage?.fromName ?? undefined,
-        to: [row.recipientAddress],
-        subject: row.subject ?? linkedMessage?.subject ?? '(No Subject)',
-        text: linkedMessage?.bodyText ?? 'Vanguard Exchange queued relay message.',
-        html: linkedMessage?.bodyHtml || undefined,
-        inReplyTo: linkedMessage?.inReplyTo ?? undefined,
-        importance: (linkedMessage?.importance as EmailImportance) ?? 'NORMAL',
-      });
+      if (row.messageId) {
+        linkedMessage = await prisma.emailMessage.findUnique({
+          where: { id: row.messageId },
+          select: {
+            id: true,
+            subject: true,
+            bodyText: true,
+            bodyHtml: true,
+            inReplyTo: true,
+            importance: true,
+            scheduledSendAt: true,
+            fromName: true,
+          },
+        });
+        if (
+          !options.ignoreBackoff &&
+          linkedMessage?.scheduledSendAt &&
+          linkedMessage.scheduledSendAt.getTime() > now.getTime()
+        ) {
+          await prisma.mailDelivery.update({
+            where: { id: row.id },
+            data: { status: 'QUEUED', processedAt: now },
+          });
+          continue;
+        }
+      }
 
-      await prisma.mailDelivery.update({
-        where: { id: row.id },
-        data: {
-          internetMessageId: result.messageId,
-          status: 'DELIVERED',
-          smtpStatusCode: result.smtpStatusCode,
-          diagnosticText: `${result.smtpStatusCode} ${result.responseText}`,
-          processedAt: now,
-          remoteMtaHost: result.relayHost,
-          relayPort: result.relayPort,
-          tlsVersion: result.tlsEnabled ? 'TLSv1.3' : null,
-          dkimStatus: result.dkimSigned ? 'SIGNED' : 'NONE',
-          dkimSignatureHeader: result.dkimSignatureHeader ?? row.dkimSignatureHeader,
-          latencyMs: result.latencyMs,
-          smtpTranscriptJson: result.transcript,
-          rawMimePreview: result.rawMimePreview?.slice(0, 4000) ?? row.rawMimePreview,
+      const recipientDomain = row.recipientAddress.trim().toLowerCase().split('@').pop();
+      if (!recipientDomain || !row.recipientAddress.includes('@')) {
+        throw Object.assign(new Error('Invalid recipient address in outbound queue.'), {
+          responseCode: 550,
+          code: 'EENVELOPE',
+        });
+      }
+
+      const result = await directMx.sendToDomain(
+        {
+          organizationId: row.organizationId,
+          from: row.senderAddress,
+          fromName: linkedMessage?.fromName ?? undefined,
+          to: [row.recipientAddress],
+          envelope: { from: row.senderAddress, to: [row.recipientAddress] },
+          messageId: row.internetMessageId,
+          subject: row.subject ?? linkedMessage?.subject ?? '(No Subject)',
+          text: linkedMessage?.bodyText ?? 'Momken Exchange queued mail.',
+          html: linkedMessage?.bodyHtml || undefined,
+          inReplyTo: linkedMessage?.inReplyTo ?? undefined,
+          importance: (linkedMessage?.importance as EmailImportance) ?? 'NORMAL',
         },
-      });
+        [row.recipientAddress],
+        recipientDomain
+      );
 
-      delivered += 1;
+      const rejection = result.rejectedErrors.find(
+        (item) => item.recipient?.toLowerCase() === row.recipientAddress.toLowerCase()
+      ) ?? result.rejectedErrors[0];
+      if (result.accepted.some((address) => address.toLowerCase() === row.recipientAddress.toLowerCase())) {
+        await prisma.mailDelivery.update({
+          where: { id: row.id },
+          data: {
+            status: 'ACCEPTED_BY_MTA',
+            smtpStatusCode: result.responseCode || 250,
+            diagnosticText: `${result.responseCode || 250} ${result.response} — accepted by MX ${result.mxHost}; final mailbox delivery is not confirmed.`,
+            processedAt: now,
+            remoteMtaHost: result.mxHost,
+            relayPort: 25,
+            tlsVersion: null,
+            dkimStatus: 'SIGNED_OR_UNVERIFIED',
+            latencyMs: result.latencyMs,
+            smtpTranscriptJson: {
+              mxHost: result.mxHost,
+              accepted: result.accepted,
+              rejected: result.rejected,
+              rejectedErrors: result.rejectedErrors,
+              tlsMode: result.tlsMode,
+              response: result.response,
+            },
+          },
+        });
+        delivered += 1;
+      } else {
+        const code = rejection?.responseCode ?? result.responseCode;
+        const retryable = code >= 400 && code < 500;
+        const nextAttempt = Math.max(1, row.attemptCount);
+        if (retryable && nextAttempt <= maxRetries) {
+          const nextRetryAt = new Date(now.getTime() + computeRetryBackoffMs(nextAttempt)).toISOString();
+          await prisma.mailDelivery.update({
+            where: { id: row.id },
+            data: {
+              status: 'QUEUED',
+              smtpStatusCode: code || 451,
+              attemptCount: nextAttempt,
+              diagnosticText: `${formatRetryDiagnostic(nextAttempt, maxRetries, rejection?.response ?? result.response)} [nextRetryAt=${nextRetryAt}]`,
+              processedAt: now,
+              remoteMtaHost: result.mxHost,
+              relayPort: 25,
+            },
+          });
+          retried += 1;
+        } else {
+          await prisma.mailDelivery.update({
+            where: { id: row.id },
+            data: {
+              status: 'BOUNCED',
+              smtpStatusCode: code || 550,
+              diagnosticText: `${code || 550} Permanent recipient rejection by MX ${result.mxHost}: ${rejection?.response ?? result.response}`,
+              processedAt: now,
+              remoteMtaHost: result.mxHost,
+              relayPort: 25,
+            },
+          });
+          failed += 1;
+        }
+      }
     } catch (err) {
-      const reason = err instanceof Error ? err.message : 'SMTP relay error';
+      const reason = err instanceof Error ? err.message : 'Direct-MX delivery error';
       const retryable = isRetryableSmtpError(err);
-      const nextAttempt = options.deliveryIds?.length ? 1 : parseRetryAttempt(row.diagnosticText) + 1;
-
+      const nextAttempt = Math.max(1, row.attemptCount);
       if (retryable && nextAttempt <= maxRetries) {
         const nextRetryAt = new Date(now.getTime() + computeRetryBackoffMs(nextAttempt)).toISOString();
         await prisma.mailDelivery.update({
@@ -408,6 +496,7 @@ export async function processQueuedDeliveries(
           data: {
             status: 'QUEUED',
             smtpStatusCode: 451,
+            attemptCount: nextAttempt,
             diagnosticText: `${formatRetryDiagnostic(nextAttempt, maxRetries, reason)} [nextRetryAt=${nextRetryAt}]`,
             processedAt: now,
           },
@@ -417,9 +506,9 @@ export async function processQueuedDeliveries(
         await prisma.mailDelivery.update({
           where: { id: row.id },
           data: {
-            status: 'REJECTED',
-            smtpStatusCode: 554,
-            diagnosticText: `554 5.4.0 Permanent delivery failure after ${nextAttempt} attempt(s) — ${reason}`,
+            status: 'BOUNCED',
+            smtpStatusCode: 550,
+            diagnosticText: `550 Permanent direct-MX delivery failure after ${nextAttempt} attempt(s): ${reason}`,
             processedAt: now,
           },
         });
@@ -432,11 +521,9 @@ export async function processQueuedDeliveries(
 }
 
 export async function runWorkerTick(options: WorkerJobOptions = {}): Promise<WorkerTickResult> {
-  const relay = options.relayService ?? createOutboundRelayFromEnv();
-  workerMetrics.relayMode = relay.getMode();
-
-  const scheduled = await processScheduledOutboxMessages({ ...options, relayService: relay });
-  const queued = await processQueuedDeliveries({ ...options, relayService: relay });
+  const scheduled = await processScheduledOutboxMessages(options);
+  const queued = await processQueuedDeliveries(options);
+  workerMetrics.relayMode = 'DIRECT_MX';
   const snoozeSweep = await wakeAllDueSnoozedMessages({
     organizationId: options.organizationId,
     now: options.now,
