@@ -50,6 +50,29 @@ export function isSubmissionSenderAuthorized(authenticatedUser: string, sender: 
   return Boolean(principal && address && principal === address);
 }
 
+/** Normalize mailparser address fields, which may contain one or several address groups. */
+export function extractParsedEmailAddresses(field: unknown): string[] {
+  const groups: unknown[] = Array.isArray(field) ? field : field ? [field] : [];
+  const addresses: string[] = [];
+  for (const group of groups) {
+    if (typeof group !== 'object' || group === null || !('value' in group) || !Array.isArray(group.value)) {
+      continue;
+    }
+    for (const item of group.value) {
+      if (
+        typeof item === 'object' &&
+        item !== null &&
+        'address' in item &&
+        typeof item.address === 'string' &&
+        item.address.trim()
+      ) {
+        addresses.push(item.address.trim());
+      }
+    }
+  }
+  return addresses;
+}
+
 export class SmtpSubmissionServer {
   private readonly server: SMTPServer;
   private boundPort: number | null = null;
@@ -154,9 +177,7 @@ export class SmtpSubmissionServer {
                 ? session.envelope.mailFrom.address.toLowerCase()
                 : authenticatedUser.toLowerCase();
             const recipients = session.envelope.rcptTo.map((r) => r.address.toLowerCase());
-            const mimeFrom = (parsed.from?.value ?? [])
-              .map((entry) => entry.address?.trim().toLowerCase())
-              .filter((entry): entry is string => Boolean(entry));
+            const mimeFrom = extractParsedEmailAddresses(parsed.from).map((entry) => entry.toLowerCase());
             if (!mimeFrom.includes(fromAddr)) {
               callback(
                 Object.assign(new Error('5.7.1 RFC 5322 From must match the authorized SMTP envelope sender'), {
@@ -166,15 +187,9 @@ export class SmtpSubmissionServer {
               return;
             }
 
-            const to = (parsed.to?.value ?? [])
-              .map((entry) => entry.address?.trim())
-              .filter((entry): entry is string => Boolean(entry));
-            const cc = (parsed.cc?.value ?? [])
-              .map((entry) => entry.address?.trim())
-              .filter((entry): entry is string => Boolean(entry));
-            const bcc = (parsed.bcc?.value ?? [])
-              .map((entry) => entry.address?.trim())
-              .filter((entry): entry is string => Boolean(entry));
+            const to = extractParsedEmailAddresses(parsed.to);
+            const cc = extractParsedEmailAddresses(parsed.cc);
+            const bcc = extractParsedEmailAddresses(parsed.bcc);
             const visibleRecipients = new Set([...to, ...cc, ...bcc].map((entry) => entry.toLowerCase()));
             const envelopeOnlyRecipients = recipients.filter((entry) => !visibleRecipients.has(entry));
             bcc.push(...envelopeOnlyRecipients);
