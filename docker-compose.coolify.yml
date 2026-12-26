@@ -91,8 +91,9 @@ services:
       SMTP_INBOUND_PORT: 2525
       SMTP_SUBMISSION_PORT: 2587
       MAIL_SERVER_HEALTH_PORT: 8085
-      SMTP_RELAY_HOST: ${SMTP_RELAY_HOST:-localhost}
-      SMTP_RELAY_PORT: ${SMTP_RELAY_PORT:-1025}
+      # Empty by default: live delivery must provide an explicit relay host.
+      SMTP_RELAY_HOST: ${SMTP_RELAY_HOST:-}
+      SMTP_RELAY_PORT: ${SMTP_RELAY_PORT:-25}
       SMTP_RELAY_CAPTURE_ONLY: ${SMTP_RELAY_CAPTURE_ONLY:-false}
       SMTP_RELAY_SECURE: ${SMTP_RELAY_SECURE:-false}
       SMTP_RELAY_USER: ${SMTP_RELAY_USER:-}

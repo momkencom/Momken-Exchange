@@ -181,7 +181,11 @@ export function buildSmtpTranscript(params: {
 export function resolveOutboundRelayMode(env: NodeJS.ProcessEnv = process.env): 'LIVE_SMTP' | 'STREAM_CAPTURE' {
   if (env.SMTP_RELAY_CAPTURE_ONLY === 'true') return 'STREAM_CAPTURE';
   const host = env.SMTP_RELAY_HOST?.trim();
-  if (!host) return 'STREAM_CAPTURE';
+  if (!host) {
+    throw new Error(
+      'SMTP_RELAY_HOST is required when SMTP_RELAY_CAPTURE_ONLY is not true; refusing to silently capture or connect to localhost.'
+    );
+  }
   return 'LIVE_SMTP';
 }
 
@@ -196,8 +200,12 @@ export function createOutboundRelayFromEnv(
         : 'LIVE_SMTP'
       : resolveOutboundRelayMode(env);
 
-  const host = overrides.host ?? env.SMTP_RELAY_HOST?.trim() ?? '127.0.0.1';
-  const port = overrides.port ?? (Number(env.SMTP_RELAY_PORT) || 1025);
+  const configuredHost = overrides.host ?? env.SMTP_RELAY_HOST?.trim();
+  if (mode === 'LIVE_SMTP' && !configuredHost?.trim()) {
+    throw new Error('An explicit SMTP relay host is required for live delivery.');
+  }
+  const host = configuredHost?.trim() || 'stream-capture.local';
+  const port = overrides.port ?? (Number(env.SMTP_RELAY_PORT) || 25);
   const secure = overrides.secure ?? env.SMTP_RELAY_SECURE === 'true';
   const rejectUnauthorizedTls =
     overrides.rejectUnauthorizedTls ?? env.SMTP_RELAY_TLS_REJECT_UNAUTHORIZED !== 'false';
@@ -243,8 +251,12 @@ export class OutboundRelayService {
 
   constructor(private readonly options: OutboundRelayOptions = {}) {
     this.deliveryMode = options.captureStreamOnly ? 'STREAM_CAPTURE' : 'LIVE_SMTP';
-    this.host = options.host ?? '127.0.0.1';
-    this.port = options.port ?? 1025;
+    const configuredHost = options.host?.trim();
+    if (this.deliveryMode === 'LIVE_SMTP' && !configuredHost) {
+      throw new Error('SMTP relay host is required for live delivery; localhost defaults are disabled.');
+    }
+    this.host = configuredHost || 'stream-capture.local';
+    this.port = options.port ?? 25;
     this.secure = options.secure ?? false;
   }
 
