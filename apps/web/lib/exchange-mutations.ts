@@ -2230,7 +2230,7 @@ export async function ingestInboundEnvelopeDb(params: {
             importance: 'LOW',
             subject: fullOofSubject,
             text: oofBody,
-            html: `<p>${oofBody.replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\\n/g, '<br/>')}</p>`,
+            html: `<p>${oofBody.replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br/>')}</p>`,
             attachments: [],
           });
 
