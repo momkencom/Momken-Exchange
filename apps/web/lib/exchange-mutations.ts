@@ -934,6 +934,178 @@ export async function recordMailDeliveryDb(
   };
 }
 
+export async function enqueueOutboundSubmissionDb(input: {
+  authenticatedUser: string;
+  from: string;
+  envelopeRecipients: string[];
+  to: string[];
+  cc: string[];
+  bcc: string[];
+  messageId: string;
+  subject: string;
+  text: string;
+  html?: string;
+  attachments: Array<{
+    filename: string;
+    contentType: string;
+    sizeBytes: number;
+    contentBase64: string;
+  }>;
+}): Promise<{ messageId: string; internetMessageId: string; queuedRecipients: number }> {
+  const authenticatedUser = input.authenticatedUser.trim().toLowerCase();
+  const sender = input.from.trim().toLowerCase();
+  if (!authenticatedUser || authenticatedUser !== sender) {
+    throw new Error('Authenticated SMTP principal must match the envelope sender.');
+  }
+
+  const mailbox = await prisma.mailbox.findFirst({
+    where: {
+      primaryAddress: sender,
+      status: 'ACTIVE',
+      deletedAt: null,
+    },
+  });
+  if (!mailbox) throw new Error('Authenticated SMTP mailbox is not active on this server.');
+
+  const envelopeRecipients = Array.from(new Set(
+    input.envelopeRecipients.map((address) => address.trim().toLowerCase()).filter(Boolean)
+  ));
+  if (envelopeRecipients.length === 0) throw new Error('SMTP submission requires at least one recipient.');
+  if (envelopeRecipients.some((address) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address))) {
+    throw new Error('SMTP submission contains an invalid recipient address.');
+  }
+
+  const to = input.to.map((address) => address.trim().toLowerCase()).filter(Boolean);
+  const cc = input.cc.map((address) => address.trim().toLowerCase()).filter(Boolean);
+  const bcc = input.bcc.map((address) => address.trim().toLowerCase()).filter(Boolean);
+  const visible = new Set([...to, ...cc, ...bcc]);
+  for (const address of envelopeRecipients) {
+    if (!visible.has(address)) bcc.push(address);
+  }
+  const recipientRows = [
+    ...to.map((address) => ({ type: 'TO' as const, address })),
+    ...cc.map((address) => ({ type: 'CC' as const, address })),
+    ...Array.from(new Set(bcc)).map((address) => ({ type: 'BCC' as const, address })),
+  ].filter((entry, index, all) =>
+    all.findIndex((candidate) => candidate.address === entry.address) === index
+  );
+
+  const attachments: Array<{
+    organizationId: string;
+    filename: string;
+    contentType: string;
+    sizeBytes: number;
+    s3Bucket: string;
+    s3ObjectKey: string;
+    sha256: string;
+    scanStatus: 'CLEAN' | 'QUARANTINED';
+  }> = [];
+  for (const attachment of input.attachments) {
+    const saved = await saveAttachmentBytes({
+      organizationId: mailbox.organizationId,
+      filename: attachment.filename,
+      contentBase64: attachment.contentBase64,
+    });
+    if (saved.scanStatus === 'QUARANTINED') {
+      throw new Error(`Outbound attachment '${saved.safeFilename}' is blocked by attachment policy.`);
+    }
+    attachments.push({
+      organizationId: mailbox.organizationId,
+      filename: saved.safeFilename,
+      contentType: attachment.contentType || 'application/octet-stream',
+      sizeBytes: saved.sizeBytes,
+      s3Bucket: saved.s3Bucket,
+      s3ObjectKey: saved.s3ObjectKey,
+      sha256: saved.sha256,
+      scanStatus: saved.scanStatus,
+    });
+  }
+
+  const subject = input.subject.trim() || '(No Subject)';
+  const bodyText = input.text ?? '';
+  const bodyHtml = input.html ? sanitizeHtmlContent(input.html) : undefined;
+  const internetMessageId = input.messageId.trim().startsWith('<')
+    ? input.messageId.trim()
+    : `<${input.messageId.trim()}>`;
+  const totalBytes = Buffer.byteLength(subject + bodyText + (bodyHtml ?? ''), 'utf8') +
+    attachments.reduce((sum, attachment) => sum + attachment.sizeBytes, 0);
+  await assertMailboxWithinQuota(mailbox.organizationId, mailbox.id, totalBytes);
+
+  const outboxFolderId = await ensureSystemFolder(mailbox.organizationId, mailbox.id, 'OUTBOX');
+  const now = new Date();
+  const created = await prisma.$transaction(async (tx) => {
+    const thread = await tx.emailThread.create({
+      data: {
+        organizationId: mailbox.organizationId,
+        mailboxId: mailbox.id,
+        subject,
+        normalizedSubj: computeThreadKey(subject, undefined),
+        hasAttachments: attachments.length > 0,
+        messageCount: 1,
+      },
+    });
+    const message = await tx.emailMessage.create({
+      data: {
+        organizationId: mailbox.organizationId,
+        mailboxId: mailbox.id,
+        folderId: outboxFolderId,
+        threadId: thread.id,
+        internetMessageId,
+        direction: 'OUTBOUND',
+        fromAddress: mailbox.primaryAddress,
+        fromName: mailbox.displayName,
+        subject,
+        snippet: buildSnippet(bodyText),
+        bodyText,
+        bodyHtml,
+        sizeBytes: totalBytes,
+        importance: 'NORMAL',
+        isRead: true,
+        isDraft: false,
+        categoriesJson: ['Queued for delivery'],
+        hasAttachments: attachments.length > 0,
+        recipients: { create: recipientRows },
+        attachments: { create: attachments },
+      },
+    });
+
+    for (const recipient of envelopeRecipients) {
+      await tx.mailDelivery.create({
+        data: {
+          organizationId: mailbox.organizationId,
+          mailboxId: mailbox.id,
+          messageId: message.id,
+          internetMessageId,
+          direction: 'OUTBOUND',
+          senderAddress: mailbox.primaryAddress,
+          recipientAddress: recipient,
+          subject,
+          status: 'QUEUED',
+          smtpStatusCode: 0,
+          diagnosticText: 'Queued from authenticated SMTP submission; awaiting direct-MX delivery.',
+          processedAt: now,
+          attemptCount: 0,
+        },
+      });
+    }
+    return message;
+  });
+
+  await recalculateMailboxUsageBytes(mailbox.organizationId, mailbox.id);
+  broadcastExchangeEvent({
+    type: 'EMAIL_SENT',
+    organizationId: mailbox.organizationId,
+    mailboxId: mailbox.id,
+    messageId: created.id,
+    summary: `SMTP submission durably queued: ${subject}`,
+  });
+  return {
+    messageId: created.id,
+    internetMessageId,
+    queuedRecipients: envelopeRecipients.length,
+  };
+}
+
 export async function composeOrSendEmailDb(input: {
   organizationId: string;
   fromMailboxId: string;
