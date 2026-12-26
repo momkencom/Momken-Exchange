@@ -6,8 +6,9 @@ COPY package*.json ./
 COPY apps/worker ./apps/worker
 COPY packages/mail-core ./packages/mail-core
 COPY packages/types ./packages/types
+COPY packages/database ./packages/database
 
-RUN npm install --no-audit --no-fund && npm install --no-save tsx@4.19.3
+RUN npm install --no-audit --no-fund && npm run db:generate:postgresql --workspace=@vanguard/database && npm install --no-save tsx@4.19.3
 RUN chown -R node:node /app
 
 USER node
