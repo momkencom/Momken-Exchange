@@ -160,3 +160,42 @@ test('direct MX does not fail over after a definitive permanent SMTP rejection',
   );
   assert.deepEqual(attempted, ['mx1.example.test']);
 });
+
+test('direct MX preserves visible To/Cc headers while keeping Bcc separate from the envelope', async () => {
+  let sentOptions: Record<string, unknown> | undefined;
+  const service = new DirectMxDeliveryService({
+    resolveMx: async () => [{ exchange: 'mx.example.test', priority: 10 }],
+    createTransport: () => ({
+      sendMail: async (message) => {
+        sentOptions = message;
+        return {
+          messageId: '<bcc@example.org>',
+          accepted: ['hidden@example.test'],
+          rejected: [],
+          response: '250 2.0.0 queued',
+        };
+      },
+    }),
+  });
+  await service.sendToDomain(
+    {
+      organizationId: 'org-test',
+      from: 'sender@example.org',
+      to: ['visible@example.test'],
+      cc: ['copy@example.test'],
+      bcc: ['hidden@example.test'],
+      messageId: '<bcc@example.org>',
+      subject: 'Bcc privacy',
+      text: 'test',
+    },
+    ['hidden@example.test'],
+    'example.test'
+  );
+  assert.deepEqual(sentOptions?.to, ['visible@example.test']);
+  assert.deepEqual(sentOptions?.cc, ['copy@example.test']);
+  assert.deepEqual(sentOptions?.bcc, ['hidden@example.test']);
+  assert.deepEqual(
+    (sentOptions?.envelope as { to: string[] }).to,
+    ['hidden@example.test']
+  );
+});
