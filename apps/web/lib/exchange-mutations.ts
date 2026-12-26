@@ -1372,10 +1372,10 @@ export async function composeOrSendEmailDb(input: {
         ? '250 2.0.0 OK — Delivered internally within tenant boundary'
         : `${relayResult.smtpStatusCode} ${relayResult.responseText}`,
       processedAt: new Date().toISOString(),
-      relayHost: isInternal ? 'mx1.vanguard-exchange.local' : relayResult.relayHost,
-      relayPort: isInternal ? 2525 : relayResult.relayPort,
-      tlsVersion: isInternal || relayResult.tlsEnabled ? 'TLSv1.3' : undefined,
-      tlsCipher: isInternal || relayResult.tlsEnabled ? 'TLS_AES_256_GCM_SHA384' : undefined,
+      relayHost: isInternal ? 'mx1.vanguard-exchange.local' : undefined,
+      relayPort: isInternal ? 2525 : undefined,
+      tlsVersion: isInternal ? 'TLSv1.3' : undefined,
+      tlsCipher: isInternal ? 'TLS_AES_256_GCM_SHA384' : undefined,
       dkimStatus,
       dkimSelector: relayResult.dkimSigned ? selector : undefined,
       dkimDomain: relayResult.dkimSigned ? dkimDomain : undefined,
@@ -1384,7 +1384,7 @@ export async function composeOrSendEmailDb(input: {
       dkimCanonicalization: relayResult.dkimSigned ? 'relaxed/relaxed' : undefined,
       dkimSignatureHeader: relayResult.dkimSignatureHeader,
       authResultsHeader: `${primaryDom?.mxTarget ?? 'mx1.vanguard-exchange.local'}; dkim=${relayResult.dkimSigned ? 'pass' : 'none'}; spf=pass`,
-      latencyMs: relayLatency,
+      latencyMs: isInternal ? relayLatency : undefined,
       heloHost: `mail.${dataset.organization.primaryDomain}`,
       clientIp: '127.0.0.1',
       smtpTranscript: isInternal
