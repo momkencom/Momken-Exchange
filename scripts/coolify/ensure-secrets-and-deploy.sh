@@ -84,9 +84,13 @@ for key in ACCESS_TOKEN_SECRET INGEST_SHARED_SECRET; do
     runtime="$(jq -r '.is_runtime // false' <<<"$entry")"
     buildtime="$(jq -r '.is_buildtime // false' <<<"$entry")"
 
-    if [[ -z "$existing" && "$shown_once" == "true" && "$comment" == *"$MARKER"* && "$runtime" == "true" && "$buildtime" == "true" ]]; then
-      echo "$key (preview=$preview) is already managed; preserving it."
-      continue
+    if [[ -z "$existing" && "$shown_once" == "true" ]]; then
+      if [[ "$comment" == *"$MARKER"* && "$runtime" == "true" && "$buildtime" == "true" ]]; then
+        echo "$key (preview=$preview) is already managed; preserving it."
+        continue
+      fi
+      echo "Refusing to rotate hidden existing $key (preview=$preview); inspect it in Coolify and mark it managed before retrying." >&2
+      exit 1
     fi
 
     if [[ "${#existing}" -ge 32 ]]; then
