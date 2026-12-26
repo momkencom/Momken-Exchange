@@ -64,6 +64,7 @@ services:
       REDIS_URL: redis://redis:6379
       S3_ENDPOINT: http://minio:9000
       S3_BUCKET: ${S3_BUCKET:-exchange-attachments}
+      ATTACHMENTS_STORAGE_DIR: /data/attachments
       ACCESS_TOKEN_SECRET: ${SERVICE_PASSWORD_64_TOKEN:-${ACCESS_TOKEN_SECRET:?Set ACCESS_TOKEN_SECRET}}
       INGEST_SHARED_SECRET: ${SERVICE_PASSWORD_64_INGEST:-${INGEST_SHARED_SECRET:?Set INGEST_SHARED_SECRET}}
       WEB_ORIGIN: ${SERVICE_URL_WEB:-http://localhost:3000}
@@ -138,11 +139,14 @@ services:
       REDIS_URL: redis://redis:6379
       S3_ENDPOINT: http://minio:9000
       WORKER_HEALTH_PORT: 8086
+      ATTACHMENTS_STORAGE_DIR: /data/attachments
       SMTP_HOSTNAME: ${SMTP_HOSTNAME:-mail.momken.com}
       DKIM_DOMAIN: ${DKIM_DOMAIN:-}
       DKIM_SELECTOR: ${DKIM_SELECTOR:-vg2026}
       DKIM_PRIVATE_KEY: ${DKIM_PRIVATE_KEY:-}
       SMTP_RELAY_TLS_REJECT_UNAUTHORIZED: ${SMTP_RELAY_TLS_REJECT_UNAUTHORIZED:-true}
+    volumes:
+      - vanguard_attachments_data:/data/attachments
     expose:
       - "8086"
     healthcheck:
@@ -182,6 +186,8 @@ services:
       MCP_OAUTH_ISSUER: ${SERVICE_URL_WEB:-http://localhost:3000}
       MCP_OAUTH_CLIENT_ID: ${MCP_OAUTH_CLIENT_ID:-vanguard-mcp-public}
       NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-/api/v1}
+    volumes:
+      - vanguard_attachments_data:/data/attachments
     expose:
       - "3000"
     healthcheck:
@@ -216,3 +222,4 @@ volumes:
   vanguard_postgres_data:
   vanguard_redis_data:
   vanguard_minio_data:
+  vanguard_attachments_data:
