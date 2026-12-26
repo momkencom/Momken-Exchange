@@ -23,6 +23,8 @@ export interface OutboundMailPayload {
     filename: string;
     content: Buffer | string;
     contentType?: string;
+    cid?: string;
+    contentDisposition?: 'attachment' | 'inline';
   }>;
 }
 
@@ -88,6 +90,7 @@ const RETRYABLE_NETWORK_CODES = new Set([
   'EPIPE',
   'EAI_AGAIN',
   'ENOTFOUND',
+  'EIO',
 ]);
 
 export function extractSmtpStatusCode(response?: string, fallback = 250): number {
