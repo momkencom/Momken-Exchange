@@ -27,6 +27,7 @@ export interface SmtpSubmissionServerOptions {
     cc: string[];
     bcc: string[];
     messageId: string;
+    inReplyTo?: string;
     subject: string;
     text: string;
     html?: string;
@@ -248,6 +249,7 @@ export class SmtpSubmissionServer {
               cc,
               bcc,
               messageId: stableMessageId,
+              inReplyTo: parsed.inReplyTo,
               subject: parsed.subject ?? '(No Subject)',
               text: parsed.text ?? '',
               html: typeof parsed.html === 'string' ? parsed.html : undefined,
