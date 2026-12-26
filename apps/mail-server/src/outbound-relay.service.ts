@@ -89,7 +89,6 @@ const RETRYABLE_NETWORK_CODES = new Set([
   'ESOCKET',
   'EPIPE',
   'EAI_AGAIN',
-  'ENOTFOUND',
   'EIO',
 ]);
 
