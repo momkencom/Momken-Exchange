@@ -175,7 +175,9 @@ export class DirectMxDeliveryService {
       try {
         const info = await transport.sendMail({
           from: payload.fromName ? { name: payload.fromName, address: payload.from } : payload.from,
-          to: recipients,
+          to: payload.to,
+          cc: payload.cc,
+          bcc: payload.bcc,
           subject: payload.subject,
           text: payload.text,
           html: payload.html,
