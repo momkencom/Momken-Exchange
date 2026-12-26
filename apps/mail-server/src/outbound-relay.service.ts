@@ -54,7 +54,7 @@ export interface OutboundRelayResult {
   rejected: string[];
   dkimSigned: boolean;
   dkimSignatureHeader?: string;
-  deliveryMode: 'LIVE_SMTP' | 'STREAM_CAPTURE';
+  deliveryMode: 'DIRECT_MX' | 'LIVE_SMTP' | 'STREAM_CAPTURE';
   smtpStatusCode: number;
   responseText: string;
   latencyMs: number;
