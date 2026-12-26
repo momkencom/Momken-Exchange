@@ -8,7 +8,6 @@ import {
   type SMTPServerSession,
 } from 'smtp-server';
 import { simpleParser } from 'mailparser';
-import { OutboundRelayService } from './outbound-relay.service';
 
 export interface SmtpSubmissionServerOptions {
   port?: number;
@@ -20,7 +19,24 @@ export interface SmtpSubmissionServerOptions {
   verifyCredentials: (username: string, password: string) => Promise<boolean> | boolean;
   /** Optional server-side Send As authorization; defaults to exact mailbox ownership. */
   verifySender?: (username: string, sender: string) => Promise<boolean> | boolean;
-  relayService: OutboundRelayService;
+  enqueueSubmission: (payload: {
+    authenticatedUser: string;
+    from: string;
+    envelopeRecipients: string[];
+    to: string[];
+    cc: string[];
+    bcc: string[];
+    messageId: string;
+    subject: string;
+    text: string;
+    html?: string;
+    attachments: Array<{
+      filename: string;
+      contentType: string;
+      sizeBytes: number;
+      contentBase64: string;
+    }>;
+  }) => Promise<{ messageId: string }>;
   onSubmitted?: (info: {
     authenticatedUser: string;
     from: string;
@@ -197,23 +213,40 @@ export class SmtpSubmissionServer {
               to.push(...recipients);
             }
 
-            const relayResult = await this.options.relayService.sendMail({
-              // Do not trust a client-supplied organization header as tenant identity.
-              organizationId: `submission:${authenticatedUser}`,
+            const attachments = (parsed.attachments ?? []).map((att) => ({
+              filename: att.filename ?? 'attachment.bin',
+              contentType: att.contentType || 'application/octet-stream',
+              sizeBytes: att.size,
+              contentBase64: att.content.toString('base64'),
+            }));
+            const totalQueueBytes = Buffer.byteLength(rawBuffer) +
+              attachments.reduce((sum, attachment) => sum + attachment.contentBase64.length, 0);
+            // The internal JSON queue endpoint is intentionally capped below
+            // Next.js' default buffered request limit.
+            if (totalQueueBytes > 7 * 1024 * 1024) {
+              callback(
+                Object.assign(new Error('5.3.4 SMTP submission exceeds the 7 MB durable-queue payload limit'), {
+                  responseCode: 552,
+                })
+              );
+              return;
+            }
+
+            const stableMessageId =
+              parsed.messageId?.trim() ||
+              `<smtp-${crypto.randomUUID()}@${fromAddr.split('@')[1] ?? 'mail.momken.com'}>`;
+            const queued = await this.options.enqueueSubmission({
+              authenticatedUser,
               from: fromAddr,
+              envelopeRecipients: recipients,
               to,
               cc,
               bcc,
-              envelope: { from: fromAddr, to: recipients },
+              messageId: stableMessageId,
               subject: parsed.subject ?? '(No Subject)',
               text: parsed.text ?? '',
               html: typeof parsed.html === 'string' ? parsed.html : undefined,
-              inReplyTo: parsed.inReplyTo,
-              attachments: (parsed.attachments ?? []).map((att) => ({
-                filename: att.filename ?? 'attachment.bin',
-                content: att.content,
-                contentType: att.contentType,
-              })),
+              attachments,
             });
 
             this.submittedMessages += 1;
@@ -221,7 +254,7 @@ export class SmtpSubmissionServer {
               authenticatedUser,
               from: fromAddr,
               to: recipients,
-              messageId: relayResult.messageId,
+              messageId: queued.messageId,
             });
             callback();
           } catch (error) {
