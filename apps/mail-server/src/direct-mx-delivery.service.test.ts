@@ -1,0 +1,88 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { SMTPServer } from 'smtp-server';
+import type { AddressInfo } from 'node:net';
+import {
+  DirectMxDeliveryService,
+  resolveDomainMxHosts,
+} from './direct-mx-delivery.service';
+
+test('MX hosts are sorted by preference and implicit MX is used only for ENODATA', async () => {
+  const hosts = await resolveDomainMxHosts('Example.test.', {
+    resolveMx: async () => [
+      { exchange: 'mx2.example.test', priority: 20 },
+      { exchange: 'mx1.example.test', priority: 10 },
+    ],
+    hasAddressRecord: async () => false,
+  });
+  assert.deepEqual(hosts.map((host) => host.exchange), ['mx1.example.test', 'mx2.example.test']);
+
+  const fallback = await resolveDomainMxHosts('example.test', {
+    resolveMx: async () => { throw Object.assign(new Error('no MX'), { code: 'ENODATA' }); },
+    hasAddressRecord: async () => true,
+  });
+  assert.deepEqual(fallback, [{ exchange: 'example.test', priority: 0 }]);
+
+  await assert.rejects(
+    resolveDomainMxHosts('missing.test', {
+      resolveMx: async () => { throw Object.assign(new Error('not found'), { code: 'ENOTFOUND' }); },
+      hasAddressRecord: async () => true,
+    }),
+    /not found/
+  );
+});
+
+test('Null MX explicitly rejects domains that do not accept email', async () => {
+  await assert.rejects(
+    resolveDomainMxHosts('no-mail.test', {
+      resolveMx: async () => [{ exchange: '.', priority: 0 }],
+      hasAddressRecord: async () => true,
+    }),
+    (error: unknown) => Boolean(error && typeof error === 'object' && 'code' in error && error.code === 'ENOMAIL')
+  );
+});
+
+test('direct MX SMTP transaction reports accepted and rejected recipients separately', async (t) => {
+  const server = new SMTPServer({
+    name: 'mx.example.test',
+    authOptional: true,
+    disabledCommands: ['STARTTLS'],
+    onRcptTo(address, _session, callback) {
+      if (address.address === 'reject@example.test') {
+        callback(Object.assign(new Error('5.1.1 Recipient does not exist'), { responseCode: 550 }));
+        return;
+      }
+      callback();
+    },
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  t.after(async () => new Promise<void>((resolve) => server.close(() => resolve())));
+  const address = server.server.address() as AddressInfo;
+
+  const service = new DirectMxDeliveryService({
+    port: address.port,
+    resolveMx: async () => [{ exchange: '127.0.0.1', priority: 10 }],
+  });
+  const result = await service.sendToDomain(
+    {
+      organizationId: 'org-test',
+      from: 'sender@example.org',
+      to: ['accepted@example.test', 'reject@example.test'],
+      envelope: { from: 'sender@example.org', to: ['accepted@example.test', 'reject@example.test'] },
+      messageId: '<stable-id@example.org>',
+      subject: 'Direct MX integration test',
+      text: 'Test body',
+    },
+    ['accepted@example.test', 'reject@example.test'],
+    'example.test'
+  );
+
+  assert.deepEqual(result.accepted, ['accepted@example.test']);
+  assert.deepEqual(result.rejected, ['reject@example.test']);
+  assert.equal(result.deliveryState, 'ACCEPTED_BY_MTA');
+  assert.equal(result.mxHost, '127.0.0.1');
+  assert.equal(result.responseCode, 250);
+});
