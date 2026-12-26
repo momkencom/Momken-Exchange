@@ -81,6 +81,10 @@ export interface OutboundRelayOptions {
 }
 
 const RETRYABLE_NETWORK_CODES = new Set([
+  'ECONNECTION',
+  'EDNS',
+  'ECONNABORTED',
+  'EAI_FAIL',
   'ETIMEDOUT',
   'ECONNRESET',
   'ECONNREFUSED',
@@ -104,6 +108,9 @@ export function isRetryableSmtpError(err: unknown): boolean {
   if (typeof record.responseCode === 'number') {
     if (record.responseCode >= 400 && record.responseCode < 500) return true;
     if (record.responseCode >= 500) return false;
+  }
+  if (typeof record.code === 'string' && record.code.toUpperCase() === 'ENOTFOUND') {
+    return false;
   }
   if (typeof record.code === 'string' && RETRYABLE_NETWORK_CODES.has(record.code.toUpperCase())) {
     return true;
