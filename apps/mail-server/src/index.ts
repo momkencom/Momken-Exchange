@@ -40,6 +40,7 @@ export function createHttpOutboundSubmissionDispatcher(
     cc: string[];
     bcc: string[];
     messageId: string;
+    inReplyTo?: string;
     subject: string;
     text: string;
     html?: string;
