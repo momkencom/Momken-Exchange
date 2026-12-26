@@ -950,6 +950,8 @@ export async function enqueueOutboundSubmissionDb(input: {
     contentType: string;
     sizeBytes: number;
     contentBase64: string;
+    contentId?: string;
+    isInline?: boolean;
   }>;
 }): Promise<{ messageId: string; internetMessageId: string; queuedRecipients: number }> {
   const authenticatedUser = input.authenticatedUser.trim().toLowerCase();
@@ -1018,6 +1020,8 @@ export async function enqueueOutboundSubmissionDb(input: {
     filename: string;
     contentType: string;
     sizeBytes: number;
+    isInline: boolean;
+    contentId: string | null;
     s3Bucket: string;
     s3ObjectKey: string;
     sha256: string;
@@ -1037,6 +1041,8 @@ export async function enqueueOutboundSubmissionDb(input: {
       filename: saved.safeFilename,
       contentType: attachment.contentType || 'application/octet-stream',
       sizeBytes: saved.sizeBytes,
+      isInline: Boolean(attachment.isInline),
+      contentId: attachment.contentId ?? null,
       s3Bucket: saved.s3Bucket,
       s3ObjectKey: saved.s3ObjectKey,
       sha256: saved.sha256,
