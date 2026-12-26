@@ -23,6 +23,7 @@ import {
   sanitizeAttachmentFilename,
   sanitizeHtmlContent,
   saveAttachmentBytes,
+  deleteAttachmentBytes,
 } from './attachment-storage';
 import type {
   CalendarEventView,
@@ -1027,16 +1028,22 @@ export async function enqueueOutboundSubmissionDb(input: {
     sha256: string;
     scanStatus: 'CLEAN' | 'QUARANTINED';
   }> = [];
-  for (const attachment of input.attachments) {
-    const saved = await saveAttachmentBytes({
+  try {
+    for (const attachment of input.attachments) {
+      const safeFilename = sanitizeAttachmentFilename(attachment.filename);
+      if (isDangerousAttachmentFilename(safeFilename)) {
+        throw new Error(`Outbound attachment '${safeFilename}' is blocked by attachment policy.`);
+      }
+      const saved = await saveAttachmentBytes({
       organizationId: mailbox.organizationId,
       filename: attachment.filename,
       contentBase64: attachment.contentBase64,
     });
-    if (saved.scanStatus === 'QUARANTINED') {
-      throw new Error(`Outbound attachment '${saved.safeFilename}' is blocked by attachment policy.`);
-    }
-    attachments.push({
+      if (saved.scanStatus === 'QUARANTINED') {
+        await deleteAttachmentBytes(saved.s3ObjectKey);
+        throw new Error(`Outbound attachment '${saved.safeFilename}' is blocked by attachment policy.`);
+      }
+      attachments.push({
       organizationId: mailbox.organizationId,
       filename: saved.safeFilename,
       contentType: attachment.contentType || 'application/octet-stream',
@@ -1046,8 +1053,12 @@ export async function enqueueOutboundSubmissionDb(input: {
       s3Bucket: saved.s3Bucket,
       s3ObjectKey: saved.s3ObjectKey,
       sha256: saved.sha256,
-      scanStatus: saved.scanStatus,
-    });
+        scanStatus: saved.scanStatus,
+      });
+    }
+  } catch (error) {
+    await Promise.all(attachments.map((attachment) => deleteAttachmentBytes(attachment.s3ObjectKey)));
+    throw error;
   }
 
   const totalBytes = Buffer.byteLength(subject + bodyText + (bodyHtml ?? ''), 'utf8') +
