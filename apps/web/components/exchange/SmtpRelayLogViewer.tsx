@@ -469,12 +469,18 @@ export function SmtpRelayLogViewer({
         }),
       });
       const data = await res.json();
-      if (data.relayMode === 'LIVE_SMTP' || data.relayMode === 'STREAM_CAPTURE') {
+      if (data.relayMode === 'DIRECT_MX' || data.relayMode === 'LIVE_SMTP' || data.relayMode === 'STREAM_CAPTURE') {
         setRelayMode(data.relayMode);
       }
       if (res.ok && data.success) {
-        setToastTone('success');
-        setToastMessage(t.relayRetrySuccessNotice);
+        setToastTone(data.delivered > 0 ? 'success' : 'error');
+        setToastMessage(data.delivered > 0
+          ? 'Accepted by destination MX; final mailbox delivery is not confirmed.'
+          : data.retried > 0
+            ? 'Requeued for retry; no destination MX acceptance yet.'
+            : data.failed > 0
+              ? 'Destination MX rejected the recipient; delivery marked as bounced.'
+              : t.relayRetrySuccessNotice);
         await fetchTransmissions(false);
         if (onRefreshWorkspace) {
           await onRefreshWorkspace();
