@@ -370,6 +370,17 @@ export async function processQueuedDeliveries(
             relayPort: 25,
             tlsVersion: null,
             dkimStatus: process.env.DKIM_DOMAIN && process.env.DKIM_PRIVATE_KEY ? 'SIGNED' : 'NONE',
+            dkimSelector: process.env.DKIM_DOMAIN && process.env.DKIM_PRIVATE_KEY
+              ? process.env.DKIM_SELECTOR || 'vg2026'
+              : null,
+            dkimDomain: process.env.DKIM_DOMAIN && process.env.DKIM_PRIVATE_KEY
+              ? process.env.DKIM_DOMAIN
+              : null,
+            dkimKeyLengthBits: process.env.DKIM_DOMAIN && process.env.DKIM_PRIVATE_KEY ? 2048 : null,
+            dkimAlgorithm: process.env.DKIM_DOMAIN && process.env.DKIM_PRIVATE_KEY ? 'rsa-sha256' : null,
+            dkimCanonicalization: process.env.DKIM_DOMAIN && process.env.DKIM_PRIVATE_KEY
+              ? 'relaxed/relaxed'
+              : null,
             latencyMs: result.latencyMs,
             smtpTranscriptJson: {
               mxHost: result.mxHost,
