@@ -65,7 +65,7 @@ export function createHttpOutboundSubmissionDispatcher(
       const detail = await response.text().catch(() => '');
       throw Object.assign(
         new Error(`Durable SMTP submission queue rejected message (${response.status}): ${detail}`),
-        { responseCode: response.status === 413 ? 552 : response.status >= 500 ? 451 : 554 }
+        { responseCode: response.status === 413 ? 552 : response.status === 401 || response.status === 400 || response.status === 554 ? 554 : 451 }
       );
     }
     const result = (await response.json()) as { messageId?: string };
