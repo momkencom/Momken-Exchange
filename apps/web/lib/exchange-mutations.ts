@@ -1017,58 +1017,11 @@ export async function enqueueOutboundSubmissionDb(input: {
     return { messageId: existingMessage.id, internetMessageId, queuedRecipients };
   }
 
-  const attachments: Array<{
-    organizationId: string;
-    filename: string;
-    contentType: string;
-    sizeBytes: number;
-    isInline: boolean;
-    contentId: string | null;
-    s3Bucket: string;
-    s3ObjectKey: string;
-    sha256: string;
-    scanStatus: 'CLEAN' | 'QUARANTINED';
-  }> = [];
-  try {
-    for (const attachment of input.attachments) {
-      const safeFilename = sanitizeAttachmentFilename(attachment.filename);
-      if (isDangerousAttachmentFilename(safeFilename)) {
-        throw new Error(`Outbound attachment '${safeFilename}' is blocked by attachment policy.`);
-      }
-      const saved = await saveAttachmentBytes({
-      organizationId: mailbox.organizationId,
-      filename: attachment.filename,
-      contentBase64: attachment.contentBase64,
-    });
-      if (saved.scanStatus === 'QUARANTINED') {
-        await deleteAttachmentBytes(saved.s3ObjectKey);
-        throw new Error(`Outbound attachment '${saved.safeFilename}' is blocked by attachment policy.`);
-      }
-      attachments.push({
-      organizationId: mailbox.organizationId,
-      filename: saved.safeFilename,
-      contentType: attachment.contentType || 'application/octet-stream',
-      sizeBytes: saved.sizeBytes,
-      isInline: Boolean(attachment.isInline),
-      contentId: attachment.contentId ?? null,
-      s3Bucket: saved.s3Bucket,
-      s3ObjectKey: saved.s3ObjectKey,
-      sha256: saved.sha256,
-        scanStatus: saved.scanStatus,
-      });
-    }
-  } catch (error) {
-    await Promise.all(attachments.map((attachment) => deleteAttachmentBytes(attachment.s3ObjectKey)));
-    throw error;
-  }
-
-  const totalBytes = Buffer.byteLength(subject + bodyText + (bodyHtml ?? ''), 'utf8') +
-    attachments.reduce((sum, attachment) => sum + attachment.sizeBytes, 0);
-  await assertMailboxWithinQuota(mailbox.organizationId, mailbox.id, totalBytes);
-
   const outboxFolderId = await ensureSystemFolder(mailbox.organizationId, mailbox.id, 'OUTBOX');
   const now = new Date();
-  const created = await prisma.$transaction(async (tx) => {
+  let createdMessageId = '';
+  try {
+    const created = await prisma.$transaction(async (tx) => {
     const thread = await tx.emailThread.create({
       data: {
         organizationId: mailbox.organizationId,
@@ -1124,19 +1077,24 @@ export async function enqueueOutboundSubmissionDb(input: {
         },
       });
     }
-    return message;
-  });
+      return message;
+    });
+    createdMessageId = created.id;
+  } catch (error) {
+    await Promise.all(attachments.map((attachment) => deleteAttachmentBytes(attachment.s3ObjectKey)));
+    throw error;
+  }
 
   await recalculateMailboxUsageBytes(mailbox.organizationId, mailbox.id);
   broadcastExchangeEvent({
     type: 'EMAIL_SENT',
     organizationId: mailbox.organizationId,
     mailboxId: mailbox.id,
-    messageId: created.id,
+    messageId: createdMessageId,
     summary: `SMTP submission durably queued: ${subject}`,
   });
   return {
-    messageId: created.id,
+    messageId: createdMessageId,
     internetMessageId,
     queuedRecipients: envelopeRecipients.length,
   };
