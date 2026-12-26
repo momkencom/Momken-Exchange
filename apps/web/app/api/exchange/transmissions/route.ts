@@ -105,6 +105,7 @@ export async function GET(req: NextRequest) {
 
     const total = dataset.deliveries.length;
     const delivered = dataset.deliveries.filter((d) => d.status === 'DELIVERED').length;
+    const acceptedByMta = dataset.deliveries.filter((d) => d.status === 'ACCEPTED_BY_MTA').length;
     const queued = dataset.deliveries.filter((d) => d.status === 'QUEUED').length;
     const quarantined = dataset.deliveries.filter((d) => d.status === 'QUARANTINED').length;
     const rejected = dataset.deliveries.filter((d) => d.status === 'REJECTED').length;
@@ -135,6 +136,7 @@ export async function GET(req: NextRequest) {
           total,
           filteredCount: items.length,
           delivered,
+          acceptedByMta,
           queued,
           quarantined,
           rejected,
