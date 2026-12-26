@@ -822,7 +822,7 @@ model MailDelivery {
   remoteMtaHost        String?
   relayPort            Int?
   smtpStatusCode       Int               @default(250)
-  status               String            @default("DELIVERED") // QUEUED | DELIVERED | DEFERRED | BOUNCED | REJECTED
+  status               String            @default("DELIVERED") // QUEUED | SENDING | ACCEPTED_BY_MTA | DELIVERED (internal/confirmed only) | DEFERRED | BOUNCED | REJECTED
   diagnosticText       String?
   tlsVersion           String?
   tlsCipher            String?
