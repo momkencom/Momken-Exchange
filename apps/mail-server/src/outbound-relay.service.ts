@@ -299,6 +299,8 @@ export class OutboundRelayService {
       port: this.port,
       secure: this.secure,
       auth: this.options.auth,
+      // Never permit relay credentials to be sent over a plaintext SMTP session.
+      requireTLS: Boolean(this.options.auth),
       dkim: dkimConfig,
       connectionTimeout: this.options.connectionTimeoutMs ?? 10_000,
       greetingTimeout: this.options.greetingTimeoutMs ?? 10_000,
