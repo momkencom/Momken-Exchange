@@ -216,7 +216,7 @@ export function createDirectMxDeliveryServiceFromEnv(
   env: NodeJS.ProcessEnv = process.env
 ): DirectMxDeliveryService {
   const rawKey = env.DKIM_PRIVATE_KEY?.trim() || '';
-  const privateKey = rawKey.replace(/\\\\n/g, '\\n');
+  const privateKey = rawKey.replace(/\\n/g, '\n');
   const domainName = env.DKIM_DOMAIN?.trim() || '';
   const keySelector = env.DKIM_SELECTOR?.trim() || 'vg2026';
   return new DirectMxDeliveryService({
