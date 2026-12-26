@@ -316,7 +316,7 @@ export interface MailDeliveryView {
   senderAddress: string;
   recipientAddress: string;
   smtpStatusCode: number;
-  status: 'DELIVERED' | 'QUARANTINED' | 'REJECTED' | 'QUEUED';
+  status: 'DELIVERED' | 'ACCEPTED_BY_MTA' | 'SENDING' | 'QUARANTINED' | 'REJECTED' | 'BOUNCED' | 'QUEUED';
   diagnosticText: string;
   processedAt: string;
   subject?: string;
