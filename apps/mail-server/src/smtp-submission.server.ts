@@ -18,6 +18,8 @@ export interface SmtpSubmissionServerOptions {
   tlsKeyPem?: string | Buffer;
   tlsCertPem?: string | Buffer;
   verifyCredentials: (username: string, password: string) => Promise<boolean> | boolean;
+  /** Optional server-side Send As authorization; defaults to exact mailbox ownership. */
+  verifySender?: (username: string, sender: string) => Promise<boolean> | boolean;
   relayService: OutboundRelayService;
   onSubmitted?: (info: {
     authenticatedUser: string;
@@ -41,6 +43,13 @@ export function timingSafeCredentialEqual(a: string, b: string): boolean {
   return crypto.timingSafeEqual(hashA, hashB);
 }
 
+/** Default SMTP sender policy: an authenticated mailbox may send only as itself. */
+export function isSubmissionSenderAuthorized(authenticatedUser: string, sender: string): boolean {
+  const principal = authenticatedUser.trim().toLowerCase();
+  const address = sender.trim().toLowerCase();
+  return Boolean(principal && address && principal === address);
+}
+
 export class SmtpSubmissionServer {
   private readonly server: SMTPServer;
   private boundPort: number | null = null;
@@ -58,7 +67,8 @@ export class SmtpSubmissionServer {
       banner: `${options.bannerName ?? 'mx1.vanguard-exchange.local'} ESMTP Vanguard Submission Service`,
       size: maxSize,
       authOptional: false,
-      allowInsecureAuth: !this.tlsEnabled,
+      // Never accept SMTP AUTH credentials over a clear-text connection.
+      allowInsecureAuth: false,
       disabledCommands: this.tlsEnabled ? [] : ['STARTTLS'],
       key: this.tlsEnabled ? options.tlsKeyPem : undefined,
       cert: this.tlsEnabled ? options.tlsCertPem : undefined,
@@ -87,7 +97,7 @@ export class SmtpSubmissionServer {
           callback(err instanceof Error ? err : new Error('4.7.0 Authentication check failed'));
         }
       },
-      onMailFrom: (address, session, callback) => {
+      onMailFrom: async (address, session, callback) => {
         const authenticatedUser = typeof session.user === 'string' ? session.user.toLowerCase() : '';
         const sender = (address.address ?? '').trim().toLowerCase();
 
@@ -96,20 +106,23 @@ export class SmtpSubmissionServer {
           return;
         }
 
-        // Enforce sender alignment: authenticated mailbox must match sender or belong to the same domain
-        const authDomain = authenticatedUser.split('@')[1];
-        const senderDomain = sender.split('@')[1];
-        if (authenticatedUser && sender !== authenticatedUser && authDomain !== senderDomain) {
-          this.senderMismatches += 1;
-          callback(
-            Object.assign(new Error('5.7.1 Sender address rejected: not owned by authenticated user'), {
-              responseCode: 553,
-            })
-          );
-          return;
+        try {
+          const allowed = this.options.verifySender
+            ? await this.options.verifySender(authenticatedUser, sender)
+            : isSubmissionSenderAuthorized(authenticatedUser, sender);
+          if (!allowed) {
+            this.senderMismatches += 1;
+            callback(
+              Object.assign(new Error('5.7.1 Sender address rejected: not authorized for authenticated mailbox'), {
+                responseCode: 553,
+              })
+            );
+            return;
+          }
+          callback();
+        } catch {
+          callback(Object.assign(new Error('4.7.0 Sender authorization unavailable'), { responseCode: 451 }));
         }
-
-        callback();
       },
       onData: (stream: SMTPServerDataStream, session: SMTPServerSession, callback) => {
         const chunks: Buffer[] = [];
@@ -138,17 +151,44 @@ export class SmtpSubmissionServer {
             const authenticatedUser = typeof session.user === 'string' ? session.user : 'unknown';
             const fromAddr =
               typeof session.envelope.mailFrom === 'object' && session.envelope.mailFrom
-                ? session.envelope.mailFrom.address
-                : authenticatedUser;
-            const recipients = session.envelope.rcptTo.map((r) => r.address);
+                ? session.envelope.mailFrom.address.toLowerCase()
+                : authenticatedUser.toLowerCase();
+            const recipients = session.envelope.rcptTo.map((r) => r.address.toLowerCase());
+            const mimeFrom = (parsed.from?.value ?? [])
+              .map((entry) => entry.address?.trim().toLowerCase())
+              .filter((entry): entry is string => Boolean(entry));
+            if (!mimeFrom.includes(fromAddr)) {
+              callback(
+                Object.assign(new Error('5.7.1 RFC 5322 From must match the authorized SMTP envelope sender'), {
+                  responseCode: 553,
+                })
+              );
+              return;
+            }
 
-            const orgHeader = parsed.headers.get('x-vanguard-organization-id');
-            const organizationId = typeof orgHeader === 'string' ? orgHeader : 'submission-client';
+            const to = (parsed.to?.value ?? [])
+              .map((entry) => entry.address?.trim())
+              .filter((entry): entry is string => Boolean(entry));
+            const cc = (parsed.cc?.value ?? [])
+              .map((entry) => entry.address?.trim())
+              .filter((entry): entry is string => Boolean(entry));
+            const bcc = (parsed.bcc?.value ?? [])
+              .map((entry) => entry.address?.trim())
+              .filter((entry): entry is string => Boolean(entry));
+            const visibleRecipients = new Set([...to, ...cc, ...bcc].map((entry) => entry.toLowerCase()));
+            const envelopeOnlyRecipients = recipients.filter((entry) => !visibleRecipients.has(entry));
+            bcc.push(...envelopeOnlyRecipients);
+            if (to.length === 0 && cc.length === 0 && bcc.length === 0) {
+              to.push(...recipients);
+            }
 
             const relayResult = await this.options.relayService.sendMail({
-              organizationId,
+              // Do not trust a client-supplied organization header as tenant identity.
+              organizationId: `submission:${authenticatedUser}`,
               from: fromAddr,
-              to: recipients,
+              to,
+              cc,
+              bcc,
               subject: parsed.subject ?? '(No Subject)',
               text: parsed.text ?? '',
               html: typeof parsed.html === 'string' ? parsed.html : undefined,
