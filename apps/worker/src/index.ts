@@ -43,7 +43,9 @@ export interface WorkerMetricsSnapshot {
 
 export interface WorkerTickResult {
   scheduledDispatched: number;
+  /** Accepted by the destination MX; not proof of final mailbox delivery. */
   deliveriesDelivered: number;
+  deliveriesAcceptedByMta: number;
   deliveriesRetried: number;
   deliveriesFailed: number;
   snoozesWoken: number;
@@ -56,7 +58,6 @@ export interface WorkerJobOptions {
   maxRetries?: number;
   batchSize?: number;
   forceRetention?: boolean;
-  relayService?: never;
   directMxService?: DirectMxDeliveryService;
 }
 
@@ -167,48 +168,60 @@ export async function processScheduledOutboxMessages(
       continue;
     }
 
-    // MailDelivery is the persistent per-recipient outbox. Create only missing
-    // rows so the worker can resume after a process restart.
-    const existing = await prisma.mailDelivery.findMany({
-      where: { organizationId: msg.organizationId, messageId: msg.id },
-      select: { recipientAddress: true },
-    });
-    const existingRecipients = new Set(existing.map((row) => row.recipientAddress.toLowerCase()));
-    const stableMessageId =
-      msg.internetMessageId ||
-      `<${msg.id}@${process.env.SMTP_HOSTNAME || 'mail.momken.com'}>`;
-
-    for (const recipient of recipients) {
-      if (existingRecipients.has(recipient.address.toLowerCase())) continue;
-      await prisma.mailDelivery.create({
-        data: {
+    // Claim and enqueue atomically: a crash cannot clear the schedule without
+    // persisting every recipient, and concurrent workers cannot enqueue twice.
+    const queued = await prisma.$transaction(async (tx) => {
+      const claim = await tx.emailMessage.updateMany({
+        where: {
+          id: msg.id,
           organizationId: msg.organizationId,
-          mailboxId: msg.mailboxId,
-          messageId: msg.id,
+          scheduledSendAt: msg.scheduledSendAt,
+        },
+        data: { scheduledSendAt: null },
+      });
+      if (claim.count !== 1) return false;
+
+      const existing = await tx.mailDelivery.findMany({
+        where: { organizationId: msg.organizationId, messageId: msg.id },
+        select: { recipientAddress: true },
+      });
+      const existingRecipients = new Set(existing.map((row) => row.recipientAddress.toLowerCase()));
+      const stableMessageId =
+        msg.internetMessageId ||
+        `<${msg.id}@${process.env.SMTP_HOSTNAME || 'mail.momken.com'}>`;
+
+      for (const recipient of recipients) {
+        if (existingRecipients.has(recipient.address.toLowerCase())) continue;
+        await tx.mailDelivery.create({
+          data: {
+            organizationId: msg.organizationId,
+            mailboxId: msg.mailboxId,
+            messageId: msg.id,
+            internetMessageId: stableMessageId,
+            direction: 'OUTBOUND',
+            senderAddress: msg.fromAddress,
+            recipientAddress: recipient.address,
+            subject: msg.subject,
+            status: 'QUEUED',
+            smtpStatusCode: 0,
+            diagnosticText: 'Queued for direct-MX delivery.',
+            processedAt: now,
+            attemptCount: 0,
+          },
+        });
+      }
+
+      const categories = Array.isArray(msg.categoriesJson) ? (msg.categoriesJson as string[]) : [];
+      await tx.emailMessage.update({
+        where: { id: msg.id },
+        data: {
+          categoriesJson: categories.filter((category) => category !== 'Scheduled'),
           internetMessageId: stableMessageId,
-          direction: 'OUTBOUND',
-          senderAddress: msg.fromAddress,
-          recipientAddress: recipient.address,
-          subject: msg.subject,
-          status: 'QUEUED',
-          smtpStatusCode: 0,
-          diagnosticText: 'Queued for direct-MX delivery.',
-          processedAt: now,
-          attemptCount: 0,
         },
       });
-    }
-
-    const categories = Array.isArray(msg.categoriesJson) ? (msg.categoriesJson as string[]) : [];
-    await prisma.emailMessage.update({
-      where: { id: msg.id },
-      data: {
-        scheduledSendAt: null,
-        categoriesJson: categories.filter((category) => category !== 'Scheduled'),
-        internetMessageId: stableMessageId,
-      },
+      return true;
     });
-    dispatched += 1;
+    if (queued) dispatched += 1;
   }
 
   return { dispatched, retried: 0, failed };
@@ -349,6 +362,7 @@ export async function processQueuedDeliveries(
           where: { id: row.id },
           data: {
             status: 'ACCEPTED_BY_MTA',
+            attemptCount: Math.max(1, row.attemptCount, parseRetryAttempt(row.diagnosticText) + 1),
             smtpStatusCode: result.responseCode || 250,
             diagnosticText: `${result.responseCode || 250} ${result.response} — accepted by MX ${result.mxHost}; final mailbox delivery is not confirmed.`,
             processedAt: now,
@@ -393,7 +407,7 @@ export async function processQueuedDeliveries(
       } else {
         const code = rejection?.responseCode ?? (result.responseCode >= 400 ? result.responseCode : 451);
         const retryable = code >= 400 && code < 500;
-        const nextAttempt = Math.max(1, row.attemptCount + 1);
+        const nextAttempt = Math.max(1, row.attemptCount, parseRetryAttempt(row.diagnosticText) + 1);
         if (retryable && nextAttempt <= maxRetries) {
           const nextRetryAt = new Date(now.getTime() + computeRetryBackoffMs(nextAttempt)).toISOString();
           await prisma.mailDelivery.update({
@@ -475,7 +489,7 @@ export async function runWorkerTick(options: WorkerJobOptions = {}): Promise<Wor
 
   workerMetrics.ticksCompleted += 1;
   workerMetrics.scheduledDispatched += scheduled.dispatched;
-  workerMetrics.deliveriesProcessed += scheduled.dispatched + queued.delivered;
+  workerMetrics.deliveriesProcessed += queued.delivered;
   workerMetrics.deliveriesRetried += scheduled.retried + queued.retried;
   workerMetrics.deliveriesFailed += scheduled.failed + queued.failed;
   workerMetrics.snoozesWoken += snoozeSweep.wokenCount;
@@ -486,6 +500,7 @@ export async function runWorkerTick(options: WorkerJobOptions = {}): Promise<Wor
   return {
     scheduledDispatched: scheduled.dispatched,
     deliveriesDelivered: queued.delivered,
+    deliveriesAcceptedByMta: queued.delivered,
     deliveriesRetried: scheduled.retried + queued.retried,
     deliveriesFailed: scheduled.failed + queued.failed,
     snoozesWoken: snoozeSweep.wokenCount,
