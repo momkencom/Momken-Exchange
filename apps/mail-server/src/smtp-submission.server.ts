@@ -189,6 +189,7 @@ export class SmtpSubmissionServer {
               to,
               cc,
               bcc,
+              envelope: { from: fromAddr, to: recipients },
               subject: parsed.subject ?? '(No Subject)',
               text: parsed.text ?? '',
               html: typeof parsed.html === 'string' ? parsed.html : undefined,
