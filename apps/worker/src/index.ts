@@ -235,7 +235,9 @@ async function readQueuedAttachment(attachment: {
   s3Bucket: string;
   s3ObjectKey: string;
   scanStatus: string;
-}): Promise<{ filename: string; contentType: string; content: Buffer }> {
+  isInline: boolean;
+  contentId: string | null;
+}): Promise<{ filename: string; contentType: string; content: Buffer; cid?: string; contentDisposition: 'attachment' | 'inline' }> {
   if (attachment.scanStatus !== 'CLEAN') {
     throw Object.assign(new Error(`Outbound attachment '${attachment.filename}' is blocked by scan policy.`), {
       responseCode: 554,
@@ -269,6 +271,8 @@ async function readQueuedAttachment(attachment: {
       filename: attachment.filename,
       contentType: attachment.contentType,
       content,
+      cid: attachment.contentId ?? undefined,
+      contentDisposition: attachment.isInline ? 'inline' : 'attachment',
     };
   } catch (error) {
     throw Object.assign(
@@ -380,6 +384,8 @@ export async function processQueuedDeliveries(
                 s3Bucket: true,
                 s3ObjectKey: true,
                 scanStatus: true,
+                isInline: true,
+                contentId: true,
               },
             },
           },
