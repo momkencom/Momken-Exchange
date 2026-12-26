@@ -282,6 +282,33 @@ async function readQueuedAttachment(attachment: {
   }
 }
 
+async function finalizeAcceptedMessageIfDrained(
+  organizationId: string,
+  messageId: string | null,
+  now: Date
+): Promise<void> {
+  if (!messageId) return;
+  const [pending, acceptedCount] = await Promise.all([
+    prisma.mailDelivery.count({
+      where: { organizationId, messageId, status: { in: ['QUEUED', 'SENDING'] } },
+    }),
+    prisma.mailDelivery.count({
+      where: { organizationId, messageId, status: 'ACCEPTED_BY_MTA' },
+    }),
+  ]);
+  if (pending !== 0 || acceptedCount === 0) return;
+  const mailbox = await prisma.emailMessage.findUnique({
+    where: { id: messageId },
+    select: { mailboxId: true },
+  });
+  if (!mailbox) return;
+  const sentFolderId = await ensureSentFolderId(organizationId, mailbox.mailboxId);
+  await prisma.emailMessage.update({
+    where: { id: messageId },
+    data: { folderId: sentFolderId, sentAt: now },
+  });
+}
+
 export async function processQueuedDeliveries(
   options: WorkerJobOptions & { deliveryIds?: string[]; ignoreBackoff?: boolean } = {}
 ): Promise<{ delivered: number; retried: number; failed: number }> {
@@ -476,28 +503,7 @@ export async function processQueuedDeliveries(
           },
         });
         delivered += 1;
-        if (row.messageId) {
-          const pending = await prisma.mailDelivery.count({
-            where: {
-              organizationId: row.organizationId,
-              messageId: row.messageId,
-              status: { in: ['QUEUED', 'SENDING'] },
-            },
-          });
-          if (pending === 0) {
-            const mailboxId = await prisma.emailMessage.findUnique({
-              where: { id: row.messageId },
-              select: { mailboxId: true },
-            });
-            if (mailboxId) {
-              const sentFolderId = await ensureSentFolderId(row.organizationId, mailboxId.mailboxId);
-              await prisma.emailMessage.update({
-                where: { id: row.messageId },
-                data: { folderId: sentFolderId, sentAt: now },
-              });
-            }
-          }
-        }
+        await finalizeAcceptedMessageIfDrained(row.organizationId, row.messageId, now);
       } else {
         const code = rejection?.responseCode ?? (result.responseCode >= 400 ? result.responseCode : 451);
         const retryable = code >= 400 && code < 500;
@@ -530,43 +536,13 @@ export async function processQueuedDeliveries(
             },
           });
           failed += 1;
-          if (row.messageId) {
-            const [pending, acceptedCount] = await Promise.all([
-              prisma.mailDelivery.count({
-                where: {
-                  organizationId: row.organizationId,
-                  messageId: row.messageId,
-                  status: { in: ['QUEUED', 'SENDING'] },
-                },
-              }),
-              prisma.mailDelivery.count({
-                where: {
-                  organizationId: row.organizationId,
-                  messageId: row.messageId,
-                  status: 'ACCEPTED_BY_MTA',
-                },
-              }),
-            ]);
-            if (pending === 0 && acceptedCount > 0) {
-              const mailbox = await prisma.emailMessage.findUnique({
-                where: { id: row.messageId },
-                select: { mailboxId: true },
-              });
-              if (mailbox) {
-                const sentFolderId = await ensureSentFolderId(row.organizationId, mailbox.mailboxId);
-                await prisma.emailMessage.update({
-                  where: { id: row.messageId },
-                  data: { folderId: sentFolderId, sentAt: now },
-                });
-              }
-            }
-          }
+          await finalizeAcceptedMessageIfDrained(row.organizationId, row.messageId, now);
         }
       }
     } catch (err) {
       const reason = err instanceof Error ? err.message : 'Direct-MX delivery error';
       const retryable = isRetryableSmtpError(err);
-      const nextAttempt = Math.max(1, row.attemptCount);
+      const nextAttempt = Math.max(1, row.attemptCount, parseRetryAttempt(row.diagnosticText) + 1);
       if (retryable && nextAttempt <= maxRetries) {
         const nextRetryAt = new Date(now.getTime() + computeRetryBackoffMs(nextAttempt)).toISOString();
         await prisma.mailDelivery.update({
@@ -591,6 +567,7 @@ export async function processQueuedDeliveries(
           },
         });
         failed += 1;
+        await finalizeAcceptedMessageIfDrained(row.organizationId, row.messageId, now);
       }
     }
   }
