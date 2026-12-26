@@ -121,9 +121,16 @@ export async function resolveDomainMxHosts(
   }
 
   if (records.length > 0) {
-    return [...records]
+    const ordered = [...records]
       .filter((record) => record.exchange && record.exchange !== '.')
       .sort((a, b) => a.priority - b.priority || a.exchange.localeCompare(b.exchange));
+    if (ordered.length === 0) {
+      throw Object.assign(new Error(`No usable MX exchangers found for ${normalized}.`), {
+        code: 'ENOMX',
+        responseCode: 550,
+      });
+    }
+    return ordered;
   }
 
   if (!(await resolver.hasAddressRecord(normalized))) {
@@ -180,6 +187,12 @@ export class DirectMxDeliveryService {
     }
 
     const hosts = await this.resolveMx(normalizedDomain);
+    if (hosts.length === 0) {
+      throw Object.assign(new Error(`No usable MX exchangers found for ${normalizedDomain}.`), {
+        code: 'ENOMX',
+        responseCode: 550,
+      });
+    }
     const startedAt = Date.now();
     let lastError: unknown;
 
