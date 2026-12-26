@@ -23,12 +23,14 @@ describe('worker retry helpers', () => {
   });
 
   it('computes bounded exponential retry backoff', () => {
-    assert.equal(computeRetryBackoffMs(0), 15_000);
-    assert.equal(computeRetryBackoffMs(1), 15_000);
-    assert.equal(computeRetryBackoffMs(2), 30_000);
-    assert.equal(computeRetryBackoffMs(3), 60_000);
-    assert.equal(computeRetryBackoffMs(4), 120_000);
-    assert.equal(computeRetryBackoffMs(20), 30 * 60_000);
+    assert.equal(computeRetryBackoffMs(0, () => 0.5), 15_000);
+    assert.equal(computeRetryBackoffMs(1, () => 0.5), 15_000);
+    assert.equal(computeRetryBackoffMs(2, () => 0.5), 30_000);
+    assert.equal(computeRetryBackoffMs(3, () => 0.5), 60_000);
+    assert.equal(computeRetryBackoffMs(4, () => 0.5), 120_000);
+    assert.equal(computeRetryBackoffMs(20, () => 0.5), 30 * 60_000);
+    assert.ok(computeRetryBackoffMs(2, () => 0) >= 24_000);
+    assert.ok(computeRetryBackoffMs(2, () => 1) <= 36_000);
   });
 });
 
