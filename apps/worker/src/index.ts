@@ -448,9 +448,11 @@ export async function processQueuedDeliveries(
           organizationId: row.organizationId,
           from: row.senderAddress,
           fromName: linkedMessage?.fromName ?? undefined,
-          to: (linkedMessage?.recipients ?? [])
-            .filter((recipient) => recipient.type === 'TO')
-            .map((recipient) => recipient.address),
+          to: linkedMessage
+            ? linkedMessage.recipients
+                .filter((recipient) => recipient.type === 'TO')
+                .map((recipient) => recipient.address)
+            : [row.recipientAddress],
           cc: (linkedMessage?.recipients ?? [])
             .filter((recipient) => recipient.type === 'CC')
             .map((recipient) => recipient.address),
