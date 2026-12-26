@@ -43,12 +43,19 @@ export interface SmtpServerMetricsSnapshot {
   activeConnections: number;
 }
 
+export function requireIngestionSecret(secret: string | undefined): string {
+  if (!secret || secret.length < 32) {
+    throw new Error('SMTP ingestion requires INGEST_SHARED_SECRET with at least 32 characters.');
+  }
+  return secret;
+}
+
 export interface SmtpIngestionServerOptions {
   port?: number;
   host?: string;
   bannerName?: string;
   maxSizeBytes?: number;
-  ingestSharedSecret?: string;
+  ingestSharedSecret: string;
   rateLimitMaxPerMinute?: number;
   tlsKeyPem?: string | Buffer;
   tlsCertPem?: string | Buffer;
@@ -74,6 +81,7 @@ export class SmtpIngestionServer {
   private readonly startedAtIso = new Date().toISOString();
   private readonly rateLimitMaxPerMinute: number;
   private readonly tlsEnabled: boolean;
+  private readonly ingestSharedSecret: string;
 
   private acceptedMessages = 0;
   private quarantinedMessages = 0;
@@ -85,6 +93,7 @@ export class SmtpIngestionServer {
     const maxSize = options.maxSizeBytes ?? 25 * 1024 * 1024;
     this.rateLimitMaxPerMinute = Math.max(1, options.rateLimitMaxPerMinute ?? 120);
     this.tlsEnabled = Boolean(options.tlsKeyPem && options.tlsCertPem);
+    this.ingestSharedSecret = requireIngestionSecret(options.ingestSharedSecret);
 
     this.server = new SMTPServer({
       name: options.bannerName ?? 'mx1.vanguard-exchange.local',
@@ -257,8 +266,7 @@ export class SmtpIngestionServer {
               requiredOrganizationId: lockedOrgId,
             });
 
-            const secret = this.options.ingestSharedSecret ?? 'dev-ingest-hmac-secret';
-            const hmac = signIngestionPayload(JSON.stringify(prepared), secret);
+            const hmac = signIngestionPayload(JSON.stringify(prepared), this.ingestSharedSecret);
 
             await this.options.onEnvelopeIngested(prepared, hmac);
 
