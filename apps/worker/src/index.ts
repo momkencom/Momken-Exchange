@@ -288,25 +288,31 @@ async function finalizeAcceptedMessageIfDrained(
   now: Date
 ): Promise<void> {
   if (!messageId) return;
-  const [pending, acceptedCount] = await Promise.all([
-    prisma.mailDelivery.count({
-      where: { organizationId, messageId, status: { in: ['QUEUED', 'SENDING'] } },
-    }),
-    prisma.mailDelivery.count({
-      where: { organizationId, messageId, status: 'ACCEPTED_BY_MTA' },
-    }),
-  ]);
-  if (pending !== 0 || acceptedCount === 0) return;
-  const mailbox = await prisma.emailMessage.findUnique({
-    where: { id: messageId },
-    select: { mailboxId: true },
-  });
-  if (!mailbox) return;
-  const sentFolderId = await ensureSentFolderId(organizationId, mailbox.mailboxId);
-  await prisma.emailMessage.update({
-    where: { id: messageId },
-    data: { folderId: sentFolderId, sentAt: now },
-  });
+  try {
+    const [pending, acceptedCount] = await Promise.all([
+      prisma.mailDelivery.count({
+        where: { organizationId, messageId, status: { in: ['QUEUED', 'SENDING'] } },
+      }),
+      prisma.mailDelivery.count({
+        where: { organizationId, messageId, status: 'ACCEPTED_BY_MTA' },
+      }),
+    ]);
+    if (pending !== 0 || acceptedCount === 0) return;
+    const mailbox = await prisma.emailMessage.findUnique({
+      where: { id: messageId },
+      select: { mailboxId: true },
+    });
+    if (!mailbox) return;
+    const sentFolderId = await ensureSentFolderId(organizationId, mailbox.mailboxId);
+    await prisma.emailMessage.update({
+      where: { id: messageId },
+      data: { folderId: sentFolderId, sentAt: now },
+    });
+  } catch (error) {
+    // Do not turn a successfully accepted SMTP transaction back into a retry
+    // because a secondary Sent Items bookkeeping update failed.
+    console.error('[worker] Could not finalize Sent Items state:', error);
+  }
 }
 
 export async function processQueuedDeliveries(
