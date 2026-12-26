@@ -349,6 +349,7 @@ export async function processQueuedDeliveries(
       importance: string;
       scheduledSendAt: Date | null;
       fromName: string | null;
+      recipients: Array<{ type: string; address: string }>;
       attachments: Array<{
         filename: string;
         contentType: string;
@@ -371,6 +372,7 @@ export async function processQueuedDeliveries(
             importance: true,
             scheduledSendAt: true,
             fromName: true,
+            recipients: { select: { type: true, address: true } },
             attachments: {
               select: {
                 filename: true,
@@ -411,7 +413,15 @@ export async function processQueuedDeliveries(
           organizationId: row.organizationId,
           from: row.senderAddress,
           fromName: linkedMessage?.fromName ?? undefined,
-          to: [row.recipientAddress],
+          to: (linkedMessage?.recipients ?? [])
+            .filter((recipient) => recipient.type === 'TO')
+            .map((recipient) => recipient.address),
+          cc: (linkedMessage?.recipients ?? [])
+            .filter((recipient) => recipient.type === 'CC')
+            .map((recipient) => recipient.address),
+          bcc: (linkedMessage?.recipients ?? [])
+            .filter((recipient) => recipient.type === 'BCC')
+            .map((recipient) => recipient.address),
           envelope: { from: row.senderAddress, to: [row.recipientAddress] },
           messageId: row.internetMessageId,
           subject: row.subject ?? linkedMessage?.subject ?? '(No Subject)',
