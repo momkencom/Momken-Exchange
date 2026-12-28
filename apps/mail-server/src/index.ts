@@ -1,6 +1,7 @@
 export * from './config';
 export * from './hmac-signer';
 export * from './mime-parser';
+export * from './dsn-parser';
 export * from './smtp-ingestion.server';
 export * from './smtp-submission.server';
 export * from './outbound-relay.service';
