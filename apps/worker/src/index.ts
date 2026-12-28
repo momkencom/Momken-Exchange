@@ -460,6 +460,12 @@ export async function processQueuedDeliveries(
             .filter((recipient) => recipient.type === 'BCC')
             .map((recipient) => recipient.address),
           envelope: { from: row.senderAddress, to: [row.recipientAddress] },
+          dsn: {
+            id: row.id,
+            return: 'headers',
+            notify: ['failure', 'delay'],
+            recipient: `rfc822;${row.recipientAddress.trim().toLowerCase()}`,
+          },
           messageId: row.internetMessageId,
           subject: row.subject ?? linkedMessage?.subject ?? '(No Subject)',
           text: linkedMessage?.bodyText ?? 'Momken Exchange queued mail.',
