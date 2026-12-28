@@ -2225,7 +2225,7 @@ export async function ingestInboundEnvelopeDb(params: {
             to: [senderLower],
             cc: [],
             bcc: [],
-            messageId: `<oof-${crypto.randomUUID().slice(0, 8)}@${domain}>`,
+            messageId: `<oof-${crypto.randomUUID().slice(0, 8)}@${mbx.primaryAddress.slice(mbx.primaryAddress.lastIndexOf('@') + 1).toLowerCase()}>`,
             inReplyTo: envelope.internetMessageId,
             importance: 'LOW',
             subject: fullOofSubject,
