@@ -31,6 +31,9 @@ jobs:
       - name: Install workspace dependencies
         run: npm install --no-audit --no-fund
 
+      - name: Generate PostgreSQL Prisma Client
+        run: npm run db:generate:postgresql --workspace=@vanguard/database
+
       - name: Lint web workspace
         run: npm run lint
 
