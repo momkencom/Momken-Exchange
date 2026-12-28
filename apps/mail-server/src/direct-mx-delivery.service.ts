@@ -214,6 +214,7 @@ export class DirectMxDeliveryService {
           headers: payload.headers,
           attachments: payload.attachments,
           envelope: { from: payload.envelope?.from ?? payload.from, to: recipients },
+          ...(payload.dsn ? { dsn: payload.dsn } : {}),
         });
         const accepted = (info.accepted ?? []).map(String);
         const rejected = (info.rejected ?? []).map(String);
