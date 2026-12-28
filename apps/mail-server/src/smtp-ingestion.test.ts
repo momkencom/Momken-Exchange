@@ -39,7 +39,7 @@ const directory: TenantDomainLookupEntry[] = [
 test('SmtpIngestionServer receives real SMTP MIME via Nodemailer, verifies HMAC, and enforces tenant isolation', async () => {
   const ingested: Array<{ envelope: IngestedEmailEnvelope; signature: string }> = [];
   const rejected: Array<{ reason: string; envelopeTo?: string[] }> = [];
-  const secret = 'test-hmac-secret-2026';
+  const secret = 'test-hmac-secret-2026-with-at-least-32-characters';
 
   const smtp = new SmtpIngestionServer({
     port: 0,
@@ -180,12 +180,10 @@ test('SmtpIngestionServer enforces per-IP sliding window rate limits', async () 
 
 test('SmtpSubmissionServer authenticates users and relays aligned outbound messages', async () => {
   const submitted: Array<{ authenticatedUser: string; from: string; to: string[] }> = [];
-  const relay = new OutboundRelayService({ captureStreamOnly: true });
-
   const submission = new SmtpSubmissionServer({
     port: 0,
     host: '127.0.0.1',
-    relayService: relay,
+    enqueueSubmission: async (payload) => ({ messageId: payload.messageId }),
     verifyCredentials: (user, pass) =>
       user === 'nadia.khoury@meridian-aero.com' &&
       timingSafeCredentialEqual(pass, 'correct-submission-pass'),
