@@ -9,7 +9,6 @@ import {
   extractDomain,
 } from '@/packages/mail-core/src/index';
 import {
-  createOutboundRelayFromEnv,
   isRetryableSmtpError,
   type OutboundRelayResult,
 } from '@/apps/mail-server/src/outbound-relay.service';
@@ -23,6 +22,7 @@ import {
   sanitizeAttachmentFilename,
   sanitizeHtmlContent,
   saveAttachmentBytes,
+  deleteAttachmentBytes,
 } from './attachment-storage';
 import type {
   CalendarEventView,
@@ -934,6 +934,224 @@ export async function recordMailDeliveryDb(
   };
 }
 
+export async function enqueueOutboundSubmissionDb(input: {
+  authenticatedUser: string;
+  from: string;
+  envelopeRecipients: string[];
+  to: string[];
+  cc: string[];
+  bcc: string[];
+  messageId: string;
+  inReplyTo?: string;
+  importance?: EmailImportance;
+  subject: string;
+  text: string;
+  html?: string;
+  attachments: Array<{
+    filename: string;
+    contentType: string;
+    sizeBytes: number;
+    contentBase64: string;
+    contentId?: string;
+    isInline?: boolean;
+  }>;
+}): Promise<{ messageId: string; internetMessageId: string; queuedRecipients: number }> {
+  const authenticatedUser = input.authenticatedUser.trim().toLowerCase();
+  const sender = input.from.trim().toLowerCase();
+  if (!authenticatedUser || authenticatedUser !== sender) {
+    throw new Error('Authenticated SMTP principal must match the envelope sender.');
+  }
+
+  const mailbox = await prisma.mailbox.findFirst({
+    where: { primaryAddress: sender, status: 'ACTIVE', deletedAt: null },
+  });
+  if (!mailbox) throw new Error('Authenticated SMTP mailbox is not active on this server.');
+
+  const envelopeRecipients = Array.from(new Set(
+    input.envelopeRecipients.map((address) => address.trim().toLowerCase()).filter(Boolean)
+  ));
+  if (envelopeRecipients.length === 0) throw new Error('SMTP submission requires at least one recipient.');
+  if (envelopeRecipients.some((address) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address))) {
+    throw new Error('SMTP submission contains an invalid recipient address.');
+  }
+
+  const envelopeSet = new Set(envelopeRecipients);
+  const to = input.to.map((address) => address.trim().toLowerCase()).filter((address) => envelopeSet.has(address));
+  const cc = input.cc.map((address) => address.trim().toLowerCase()).filter((address) => envelopeSet.has(address));
+  const bcc = input.bcc.map((address) => address.trim().toLowerCase()).filter((address) => envelopeSet.has(address));
+  const visible = new Set([...to, ...cc, ...bcc]);
+  for (const address of envelopeRecipients) {
+    if (!visible.has(address)) bcc.push(address);
+  }
+  const recipientRows = [
+    ...to.map((address) => ({ type: 'TO' as const, address })),
+    ...cc.map((address) => ({ type: 'CC' as const, address })),
+    ...Array.from(new Set(bcc)).map((address) => ({ type: 'BCC' as const, address })),
+  ].filter((entry, index, all) =>
+    all.findIndex((candidate) => candidate.address === entry.address) === index
+  );
+
+  const subject = input.subject.trim() || '(No Subject)';
+  const bodyText = input.text ?? '';
+  const bodyHtml = input.html ? sanitizeHtmlContent(input.html) : undefined;
+  const rawMessageId = input.messageId.trim();
+  const internetMessageId = /^<[^<>\r\n\s]+@[^<>\r\n\s]+>$/.test(rawMessageId)
+    ? rawMessageId
+    : `<smtp-${crypto.randomUUID()}@${mailbox.primaryAddress.split('@')[1]}>`;
+
+  const existingMessage = await prisma.emailMessage.findFirst({
+    where: {
+      organizationId: mailbox.organizationId,
+      mailboxId: mailbox.id,
+      internetMessageId,
+    },
+    select: { id: true },
+  });
+  if (existingMessage) {
+    const queuedRecipients = await prisma.mailDelivery.count({
+      where: { messageId: existingMessage.id, organizationId: mailbox.organizationId },
+    });
+    return { messageId: existingMessage.id, internetMessageId, queuedRecipients };
+  }
+
+  const totalBytes = Buffer.byteLength(subject + bodyText + (bodyHtml ?? ''), 'utf8') +
+    input.attachments.reduce((sum, attachment) => {
+      const raw = attachment.contentBase64.includes(',')
+        ? attachment.contentBase64.split(',').pop() ?? ''
+        : attachment.contentBase64;
+      return sum + Buffer.from(raw, 'base64').length;
+    }, 0);
+  await assertMailboxWithinQuota(mailbox.organizationId, mailbox.id, totalBytes);
+  const outboxFolderId = await ensureSystemFolder(mailbox.organizationId, mailbox.id, 'OUTBOX');
+
+  const attachments: Array<{
+    organizationId: string;
+    filename: string;
+    contentType: string;
+    sizeBytes: number;
+    isInline: boolean;
+    contentId: string | null;
+    s3Bucket: string;
+    s3ObjectKey: string;
+    sha256: string;
+    scanStatus: 'CLEAN' | 'QUARANTINED';
+  }> = [];
+
+  try {
+    for (const attachment of input.attachments) {
+      const safeFilename = sanitizeAttachmentFilename(attachment.filename);
+      if (isDangerousAttachmentFilename(safeFilename)) {
+        throw new Error(`Outbound attachment '${safeFilename}' is blocked by attachment policy.`);
+      }
+      const saved = await saveAttachmentBytes({
+        organizationId: mailbox.organizationId,
+        filename: attachment.filename,
+        contentBase64: attachment.contentBase64,
+      });
+      if (saved.scanStatus === 'QUARANTINED') {
+        await deleteAttachmentBytes(saved.s3ObjectKey);
+        throw new Error(`Outbound attachment '${saved.safeFilename}' is blocked by attachment policy.`);
+      }
+      attachments.push({
+        organizationId: mailbox.organizationId,
+        filename: saved.safeFilename,
+        contentType: attachment.contentType || 'application/octet-stream',
+        sizeBytes: saved.sizeBytes,
+        isInline: Boolean(attachment.isInline),
+        contentId: attachment.contentId ?? null,
+        s3Bucket: saved.s3Bucket,
+        s3ObjectKey: saved.s3ObjectKey,
+        sha256: saved.sha256,
+        scanStatus: saved.scanStatus,
+      });
+    }
+  } catch (error) {
+    await Promise.all(attachments.map((attachment) => deleteAttachmentBytes(attachment.s3ObjectKey)));
+    throw error;
+  }
+
+  const now = new Date();
+  let createdMessageId = '';
+  try {
+    const created = await prisma.$transaction(async (tx) => {
+      const thread = await tx.emailThread.create({
+        data: {
+          organizationId: mailbox.organizationId,
+          mailboxId: mailbox.id,
+          subject,
+          normalizedSubj: computeThreadKey(subject, undefined),
+          hasAttachments: attachments.length > 0,
+          messageCount: 1,
+        },
+      });
+      const message = await tx.emailMessage.create({
+        data: {
+          organizationId: mailbox.organizationId,
+          mailboxId: mailbox.id,
+          folderId: outboxFolderId,
+          threadId: thread.id,
+          internetMessageId,
+          inReplyTo: input.inReplyTo,
+          direction: 'OUTBOUND',
+          fromAddress: mailbox.primaryAddress,
+          fromName: mailbox.displayName,
+          subject,
+          snippet: buildSnippet(bodyText),
+          bodyText,
+          bodyHtml,
+          sizeBytes: totalBytes,
+          importance: input.importance ?? 'NORMAL',
+          isRead: true,
+          isDraft: false,
+          categoriesJson: ['Queued for delivery'],
+          hasAttachments: attachments.length > 0,
+          recipients: { create: recipientRows },
+          attachments: { create: attachments },
+        },
+      });
+
+      for (const recipient of envelopeRecipients) {
+        await tx.mailDelivery.create({
+          data: {
+            organizationId: mailbox.organizationId,
+            mailboxId: mailbox.id,
+            messageId: message.id,
+            internetMessageId,
+            direction: 'OUTBOUND',
+            senderAddress: mailbox.primaryAddress,
+            recipientAddress: recipient,
+            subject,
+            status: 'QUEUED',
+            smtpStatusCode: 0,
+            diagnosticText: 'Queued from authenticated SMTP submission; awaiting direct-MX delivery.',
+            processedAt: now,
+            attemptCount: 0,
+          },
+        });
+      }
+      return message;
+    });
+    createdMessageId = created.id;
+  } catch (error) {
+    await Promise.all(attachments.map((attachment) => deleteAttachmentBytes(attachment.s3ObjectKey)));
+    throw error;
+  }
+
+  await recalculateMailboxUsageBytes(mailbox.organizationId, mailbox.id);
+  broadcastExchangeEvent({
+    type: 'EMAIL_SENT',
+    organizationId: mailbox.organizationId,
+    mailboxId: mailbox.id,
+    messageId: createdMessageId,
+    summary: `SMTP submission durably queued: ${subject}`,
+  });
+  return {
+    messageId: createdMessageId,
+    internetMessageId,
+    queuedRecipients: envelopeRecipients.length,
+  };
+}
+
 export async function composeOrSendEmailDb(input: {
   organizationId: string;
   fromMailboxId: string;
@@ -1251,57 +1469,35 @@ export async function composeOrSendEmailDb(input: {
     ])
   );
 
-  const relay = createOutboundRelayFromEnv();
   const tenantDomainsSet = new Set(dataset.domains.map((d) => d.domainName.toLowerCase()));
   const externalRecipients = allRecipients.filter((rcpt) => !tenantDomainsSet.has(extractDomain(rcpt)));
-
-  let relayResult: OutboundRelayResult;
-  let relayError: unknown = null;
-
-  try {
-    relayResult = await relay.sendMail({
-      organizationId: input.organizationId,
-      from: senderMailbox.primaryAddress,
-      fromName: effectiveFromName,
-      to: expandedTo.expandedAddresses,
-      cc: expandedCc.expandedAddresses,
-      bcc: expandedBcc.expandedAddresses,
-      subject: input.subject,
-      text: effectiveBodyText,
-      html: safeHtml,
-      inReplyTo: input.inReplyTo,
-      importance: input.importance,
-    });
-  } catch (err) {
-    // Only fail outright if we have no internal recipients; otherwise record failure/queue for external delivery
-    relayError = err;
-    const fallbackMessageId = `<${crypto.randomUUID()}@${dataset.organization.primaryDomain}>`;
-    const isRetryable = isRetryableSmtpError(err);
-    const reason = err instanceof Error ? err.message : 'SMTP relay unavailable';
-    const endpoint = relay.getEndpoint();
-    relayResult = {
-      messageId: fallbackMessageId,
-      accepted: [],
-      rejected: externalRecipients,
-      dkimSigned: false,
-      deliveryMode: relay.getMode(),
-      smtpStatusCode: isRetryable ? 451 : 554,
-      responseText: isRetryable
-        ? `4.4.1 Deferred [retry=1/3] — ${reason}`
-        : `5.4.0 Rejected — ${reason}`,
-      latencyMs: Math.max(1, Date.now() - startedAt),
-      relayHost: endpoint.host,
-      relayPort: endpoint.port,
-      tlsEnabled: endpoint.secure,
-      transcript: [
-        `< 220 ${endpoint.host}:${endpoint.port} ESMTP`,
-        `> MAIL FROM:<${senderMailbox.primaryAddress}>`,
-        `< ${isRetryable ? 451 : 554} ${reason}`,
-      ],
-    };
-  }
+  const fallbackMessageId = `<${crypto.randomUUID()}@${dataset.organization.primaryDomain}>`;
+  const relayError = externalRecipients.length
+    ? Object.assign(new Error('Queued for direct-MX delivery.'), { code: 'EAI_AGAIN' })
+    : null;
+  const relayResult: OutboundRelayResult = {
+    messageId: fallbackMessageId,
+    accepted: [],
+    rejected: externalRecipients,
+    dkimSigned: false,
+    deliveryMode: 'DIRECT_MX',
+    smtpStatusCode: externalRecipients.length ? 451 : 250,
+    responseText: externalRecipients.length
+      ? '4.4.1 Queued for direct-MX delivery; no remote MTA has accepted this message yet.'
+      : '2.0.0 Delivered internally within tenant boundary.',
+    latencyMs: Math.max(1, Date.now() - startedAt),
+    relayHost: externalRecipients.length ? 'pending MX resolution' : 'internal',
+    relayPort: externalRecipients.length ? 25 : 0,
+    tlsEnabled: false,
+    transcript: externalRecipients.length
+      ? ['Queued durably for direct-MX delivery; awaiting worker processing.']
+      : ['Delivered internally within tenant boundary.'],
+  };
 
   const sentFolderId = await ensureSystemFolder(input.organizationId, senderMailbox.id, 'SENT');
+  const outboxFolderId = externalRecipients.length
+    ? await ensureSystemFolder(input.organizationId, senderMailbox.id, 'OUTBOX')
+    : sentFolderId;
   const normSubj = computeThreadKey(input.subject, input.inReplyTo);
   const thread = await prisma.emailThread.create({
     data: {
@@ -1317,7 +1513,7 @@ export async function composeOrSendEmailDb(input: {
     data: {
       organizationId: input.organizationId,
       mailboxId: senderMailbox.id,
-      folderId: sentFolderId,
+      folderId: outboxFolderId,
       threadId: thread.id,
       internetMessageId: relayResult.messageId,
       inReplyTo: input.inReplyTo,
@@ -1336,7 +1532,7 @@ export async function composeOrSendEmailDb(input: {
       spfResult: 'pass',
       dkimResult: relayResult.dkimSigned ? 'pass' : 'none',
       dmarcResult: relayResult.dkimSigned ? 'pass' : 'none',
-      sentAt: new Date(),
+      sentAt: externalRecipients.length ? null : new Date(),
       recipients: {
         create: [
           ...input.to.map((address) => ({ type: 'TO' as const, address })),
@@ -1394,10 +1590,10 @@ export async function composeOrSendEmailDb(input: {
         ? '250 2.0.0 OK — Delivered internally within tenant boundary'
         : `${relayResult.smtpStatusCode} ${relayResult.responseText}`,
       processedAt: new Date().toISOString(),
-      relayHost: isInternal ? 'mx1.vanguard-exchange.local' : relayResult.relayHost,
-      relayPort: isInternal ? 2525 : relayResult.relayPort,
-      tlsVersion: isInternal || relayResult.tlsEnabled ? 'TLSv1.3' : undefined,
-      tlsCipher: isInternal || relayResult.tlsEnabled ? 'TLS_AES_256_GCM_SHA384' : undefined,
+      relayHost: isInternal ? 'mx1.vanguard-exchange.local' : undefined,
+      relayPort: isInternal ? 2525 : undefined,
+      tlsVersion: isInternal ? 'TLSv1.3' : undefined,
+      tlsCipher: isInternal ? 'TLS_AES_256_GCM_SHA384' : undefined,
       dkimStatus,
       dkimSelector: relayResult.dkimSigned ? selector : undefined,
       dkimDomain: relayResult.dkimSigned ? dkimDomain : undefined,
@@ -1406,7 +1602,7 @@ export async function composeOrSendEmailDb(input: {
       dkimCanonicalization: relayResult.dkimSigned ? 'relaxed/relaxed' : undefined,
       dkimSignatureHeader: relayResult.dkimSignatureHeader,
       authResultsHeader: `${primaryDom?.mxTarget ?? 'mx1.vanguard-exchange.local'}; dkim=${relayResult.dkimSigned ? 'pass' : 'none'}; spf=pass`,
-      latencyMs: relayLatency,
+      latencyMs: isInternal ? relayLatency : undefined,
       heloHost: `mail.${dataset.organization.primaryDomain}`,
       clientIp: '127.0.0.1',
       smtpTranscript: isInternal
@@ -1554,7 +1750,9 @@ export async function composeOrSendEmailDb(input: {
     organizationId: input.organizationId,
     mailboxId: input.fromMailboxId,
     messageId: createdSent.id,
-    summary: `Sent email: ${input.subject}`,
+    summary: externalRecipients.length
+      ? `Email queued for direct-MX delivery: ${input.subject}`
+      : `Sent email: ${input.subject}`,
   });
 
   for (const rcptId of deliveredMailboxIds) {
@@ -1568,6 +1766,8 @@ export async function composeOrSendEmailDb(input: {
   return {
     message,
     expandedRecipientsCount: allRecipients.length,
+    queuedForDelivery: externalRecipients.length > 0,
+    deliveryState: externalRecipients.length > 0 ? 'QUEUED' : 'DELIVERED',
     matchedGroups: [
       ...expandedTo.matchedGroups,
       ...expandedCc.matchedGroups,
@@ -1669,95 +1869,32 @@ export async function updateEmailMessagesDb(body: {
   }
 
   if (body.action === 'DISPATCH_SCHEDULED') {
-    const dataset = await getTenantDataset(body.organizationId);
-    if (!dataset) throw new Error('Tenant organization not found');
-    const tenantDomains = new Set(dataset.domains.map((d) => d.domainName.toLowerCase()));
-    const relay = createOutboundRelayFromEnv();
-    let dispatched = 0;
-
     const scheduledRows = await prisma.emailMessage.findMany({
       where: {
         organizationId: body.organizationId,
         id: { in: messageIds },
         folder: { systemType: 'OUTBOX' },
       },
-      include: { recipients: true },
+      select: { id: true, scheduledSendAt: true, categoriesJson: true },
     });
-
+    let dispatched = 0;
     for (const msg of scheduledRows) {
-      const toAddrs = msg.recipients.filter((r) => r.type === 'TO').map((r) => r.address);
-      const ccAddrs = msg.recipients.filter((r) => r.type === 'CC').map((r) => r.address);
-      const bccAddrs = msg.recipients.filter((r) => r.type === 'BCC').map((r) => r.address);
-
-      const relayResult = await relay.sendMail({
-        organizationId: body.organizationId,
-        from: msg.fromAddress,
-        fromName: msg.fromName ?? msg.fromAddress,
-        to: toAddrs,
-        cc: ccAddrs,
-        bcc: bccAddrs,
-        subject: msg.subject,
-        text: msg.bodyText ?? '',
-        html: msg.bodyHtml ?? '',
-        inReplyTo: msg.inReplyTo ?? undefined,
-        importance: msg.importance as EmailImportance,
-      });
-
-      const sentFolderId = await ensureSystemFolder(body.organizationId, msg.mailboxId, 'SENT');
-      const prevCats = Array.isArray(msg.categoriesJson) ? (msg.categoriesJson as string[]) : [];
-      await prisma.emailMessage.update({
-        where: { id: msg.id },
+      const categories = Array.isArray(msg.categoriesJson)
+        ? (msg.categoriesJson as string[])
+        : [];
+      const updated = await prisma.emailMessage.updateMany({
+        where: {
+          id: msg.id,
+          organizationId: body.organizationId,
+          ...(msg.scheduledSendAt ? { scheduledSendAt: msg.scheduledSendAt } : {}),
+        },
         data: {
-          folderId: sentFolderId,
           scheduledSendAt: null,
-          categoriesJson: prevCats.filter((c) => c !== 'Scheduled'),
-          receivedAt: new Date(),
-          sentAt: new Date(),
-          internetMessageId: relayResult.messageId,
-          dkimResult: relayResult.dkimSigned ? 'pass' : 'none',
+          categoriesJson: categories.filter((category) => category !== 'Scheduled'),
         },
       });
-      await prisma.mailDelivery.updateMany({
-        where: { organizationId: body.organizationId, messageId: msg.id, status: 'QUEUED' },
-        data: {
-          internetMessageId: relayResult.messageId,
-          status: 'DELIVERED',
-          smtpStatusCode: relayResult.smtpStatusCode,
-          diagnosticText: `${relayResult.smtpStatusCode} ${relayResult.responseText}`,
-          processedAt: new Date(),
-          remoteMtaHost: relayResult.relayHost,
-          relayPort: relayResult.relayPort,
-          dkimStatus: relayResult.dkimSigned ? 'SIGNED' : 'NONE',
-          dkimSignatureHeader: relayResult.dkimSignatureHeader ?? null,
-          latencyMs: relayResult.latencyMs,
-          smtpTranscriptJson: relayResult.transcript,
-          rawMimePreview: relayResult.rawMimePreview?.slice(0, 4000) ?? null,
-        },
-      });
-      dispatched += 1;
-
-      for (const rcpt of [...toAddrs, ...ccAddrs, ...bccAddrs]) {
-        const isInternal = tenantDomains.has(extractDomain(rcpt));
-        if (isInternal) {
-          await recordMailDeliveryDb({
-            organizationId: body.organizationId,
-            mailboxId: msg.mailboxId,
-            messageId: msg.id,
-            internetMessageId: relayResult.messageId,
-            direction: 'INTERNAL',
-            senderAddress: msg.fromAddress,
-            recipientAddress: rcpt,
-            subject: msg.subject,
-            smtpStatusCode: 250,
-            status: 'DELIVERED',
-            diagnosticText: '250 2.0.0 OK — Scheduled message dispatched internally',
-            processedAt: new Date().toISOString(),
-            latencyMs: relayResult.latencyMs,
-          });
-        }
-      }
+      if (updated.count === 1) dispatched += 1;
     }
-
     return { updatedCount: dispatched };
   }
 
@@ -2050,7 +2187,6 @@ export async function ingestInboundEnvelopeDb(params: {
         include: { aliases: true },
       });
 
-      const relay = createOutboundRelayFromEnv();
       const windowStart = new Date(Date.now() - 24 * 60 * 60 * 1000);
 
       for (const mbx of targetMailboxes) {
@@ -2082,53 +2218,32 @@ export async function ingestInboundEnvelopeDb(params: {
           `${mbx.displayName} is currently out of the office and will respond upon return.`;
 
         try {
-          const relayRes = await relay.sendMail({
-            organizationId: envelope.organizationId,
+          await enqueueOutboundSubmissionDb({
+            authenticatedUser: mbx.primaryAddress,
             from: mbx.primaryAddress,
-            fromName: mbx.displayName,
+            envelopeRecipients: [senderLower],
             to: [senderLower],
             cc: [],
             bcc: [],
+            messageId: `<oof-${crypto.randomUUID().slice(0, 8)}@${mbx.primaryAddress.slice(mbx.primaryAddress.lastIndexOf('@') + 1).toLowerCase()}>`,
+            inReplyTo: envelope.internetMessageId,
+            importance: 'LOW',
             subject: fullOofSubject,
             text: oofBody,
             html: `<p>${oofBody.replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br/>')}</p>`,
-            inReplyTo: envelope.internetMessageId,
-            importance: 'LOW',
-            headers: {
-              'Auto-Submitted': 'auto-replied',
-              'X-Auto-Response-Suppress': 'All',
-            },
-          });
-
-          await recordMailDeliveryDb({
-            organizationId: envelope.organizationId,
-            mailboxId: mbx.id,
-            internetMessageId: relayRes.messageId,
-            direction: 'OUTBOUND',
-            senderAddress: mbx.primaryAddress,
-            recipientAddress: senderLower,
-            subject: fullOofSubject,
-            smtpStatusCode: relayRes.smtpStatusCode,
-            status: 'DELIVERED',
-            diagnosticText: `${relayRes.smtpStatusCode} Auto-OOF sent to ${senderLower}`,
-            processedAt: new Date().toISOString(),
-            relayHost: relayRes.relayHost,
-            relayPort: relayRes.relayPort,
-            dkimStatus: relayRes.dkimSigned ? 'SIGNED' : 'NONE',
-            latencyMs: relayRes.latencyMs,
-            smtpTranscript: relayRes.transcript,
+            attachments: [],
           });
 
           await recordAuditLogDb({
             organizationId: envelope.organizationId,
             actorEmail: mbx.primaryAddress,
-            action: 'AUTO_OOF_REPLIED',
+            action: 'AUTO_OOF_QUEUED',
             targetType: 'Mailbox',
             targetId: mbx.id,
-            details: `Sent automatic OOF reply from ${mbx.primaryAddress} to ${senderLower}`,
+            details: `Queued automatic OOF reply from ${mbx.primaryAddress} to ${senderLower} for direct-MX delivery`,
           });
         } catch {
-          // Do not fail inbound delivery if external OOF relay fails
+          // Do not fail inbound delivery if durable OOF enqueue fails.
         }
       }
     }

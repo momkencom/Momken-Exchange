@@ -2,6 +2,8 @@ import nodemailer from 'nodemailer';
 import type { EmailImportance } from '../../../packages/types/src/index';
 
 export interface OutboundMailPayload {
+  /** Stable RFC 5322 Message-ID reused across delivery retries. */
+  messageId?: string;
   organizationId: string;
   from: string;
   fromName?: string;
@@ -21,6 +23,8 @@ export interface OutboundMailPayload {
     filename: string;
     content: Buffer | string;
     contentType?: string;
+    cid?: string;
+    contentDisposition?: 'attachment' | 'inline';
   }>;
 }
 
@@ -52,7 +56,7 @@ export interface OutboundRelayResult {
   rejected: string[];
   dkimSigned: boolean;
   dkimSignatureHeader?: string;
-  deliveryMode: 'LIVE_SMTP' | 'STREAM_CAPTURE';
+  deliveryMode: 'DIRECT_MX' | 'LIVE_SMTP' | 'STREAM_CAPTURE';
   smtpStatusCode: number;
   responseText: string;
   latencyMs: number;
@@ -77,6 +81,10 @@ export interface OutboundRelayOptions {
 }
 
 const RETRYABLE_NETWORK_CODES = new Set([
+  'ECONNECTION',
+  'EDNS',
+  'ECONNABORTED',
+  'EAI_FAIL',
   'ETIMEDOUT',
   'ECONNRESET',
   'ECONNREFUSED',
@@ -85,7 +93,7 @@ const RETRYABLE_NETWORK_CODES = new Set([
   'ESOCKET',
   'EPIPE',
   'EAI_AGAIN',
-  'ENOTFOUND',
+  'EIO',
 ]);
 
 export function extractSmtpStatusCode(response?: string, fallback = 250): number {
@@ -100,6 +108,9 @@ export function isRetryableSmtpError(err: unknown): boolean {
   if (typeof record.responseCode === 'number') {
     if (record.responseCode >= 400 && record.responseCode < 500) return true;
     if (record.responseCode >= 500) return false;
+  }
+  if (typeof record.code === 'string' && record.code.toUpperCase() === 'ENOTFOUND') {
+    return false;
   }
   if (typeof record.code === 'string' && RETRYABLE_NETWORK_CODES.has(record.code.toUpperCase())) {
     return true;

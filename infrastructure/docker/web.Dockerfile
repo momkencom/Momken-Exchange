@@ -27,6 +27,8 @@ COPY --from=builder --chown=node:node /app/node_modules/.prisma ./node_modules/.
 COPY --from=builder --chown=node:node /app/node_modules/@prisma ./node_modules/@prisma
 COPY --from=builder --chown=node:node /app/packages/database/prisma/schema.prisma ./packages/database/prisma/schema.prisma
 
+RUN mkdir -p /data/attachments && chown node:node /data/attachments
+
 USER node
 EXPOSE 3000
 

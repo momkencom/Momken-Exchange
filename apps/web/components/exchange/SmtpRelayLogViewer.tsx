@@ -36,7 +36,7 @@ interface SmtpRelayLogViewerProps {
 }
 
 type DirectionFilter = 'ALL' | 'OUTBOUND' | 'INBOUND' | 'INTERNAL';
-type StatusFilter = 'ALL' | 'DELIVERED' | 'QUEUED' | 'QUARANTINED' | 'REJECTED';
+type StatusFilter = 'ALL' | 'ACCEPTED_BY_MTA' | 'DELIVERED' | 'QUEUED' | 'SENDING' | 'QUARANTINED' | 'BOUNCED' | 'REJECTED';
 type DkimFilter = 'ALL' | 'SIGNED' | 'PASS' | 'FAIL' | 'NONE';
 type TimeframeFilter = 'ALL' | '15m' | '1h' | '24h';
 type PollingInterval = 0 | 3000 | 5000 | 10000;
@@ -79,7 +79,7 @@ export function SmtpRelayLogViewer({
   const [pollingInterval, setPollingInterval] = useState<PollingInterval>(5000);
   const [isFetching, setIsFetching] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState<Date>(new Date());
-  const [relayMode, setRelayMode] = useState<'LIVE_SMTP' | 'STREAM_CAPTURE' | null>(null);
+  const [relayMode, setRelayMode] = useState<'DIRECT_MX' | 'LIVE_SMTP' | 'STREAM_CAPTURE' | null>(null);
   const [isFlushingQueue, setIsFlushingQueue] = useState(false);
   const [retryingId, setRetryingId] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -115,7 +115,7 @@ export function SmtpRelayLogViewer({
         const res = await fetch(`/api/exchange/transmissions?${params.toString()}`);
         if (res.ok) {
           const data = await res.json();
-          if (data.stats?.relayMode === 'LIVE_SMTP' || data.stats?.relayMode === 'STREAM_CAPTURE') {
+          if (data.stats?.relayMode === 'DIRECT_MX' || data.stats?.relayMode === 'LIVE_SMTP' || data.stats?.relayMode === 'STREAM_CAPTURE') {
             setRelayMode(data.stats.relayMode);
           }
           if (Array.isArray(data.deliveries)) {
@@ -238,10 +238,10 @@ export function SmtpRelayLogViewer({
     let tlsCount = 0;
 
     for (const item of filteredTransmissions) {
-      if (item.status === 'DELIVERED') delivered++;
+      if (item.status === 'ACCEPTED_BY_MTA' || item.status === 'DELIVERED') delivered++;
       else if (item.status === 'QUEUED') queued++;
       else if (item.status === 'QUARANTINED') quarantined++;
-      else if (item.status === 'REJECTED') rejected++;
+      else if (item.status === 'REJECTED' || item.status === 'BOUNCED') rejected++;
 
       if (item.dkimStatus === 'SIGNED' || item.dkimStatus === 'PASS') {
         dkimSignedOrPassed++;
@@ -384,7 +384,7 @@ export function SmtpRelayLogViewer({
       });
 
       const data = await res.json();
-      if (data.deliveryMode === 'LIVE_SMTP' || data.deliveryMode === 'STREAM_CAPTURE') {
+      if (data.deliveryMode === 'DIRECT_MX' || data.deliveryMode === 'LIVE_SMTP' || data.deliveryMode === 'STREAM_CAPTURE') {
         setRelayMode(data.deliveryMode);
       }
       if (res.ok && data.transmission) {
@@ -392,8 +392,14 @@ export function SmtpRelayLogViewer({
         setTransmissions((prev) => [data.transmission, ...prev]);
         setSelectedTransmission(data.transmission);
         setTestModalOpen(false);
-        setToastTone('success');
-        setToastMessage(t.relayTestSuccessNotice);
+        setToastTone(data.deliveryMode === 'BOUNCE_SIM' || data.acceptedByDestinationMta ? 'success' : 'error');
+        setToastMessage(data.deliveryMode === 'BOUNCE_SIM'
+          ? 'Bounce simulation completed; no real SMTP delivery was attempted.'
+          : data.acceptedByDestinationMta
+            ? 'Accepted by destination MX; final mailbox delivery is not confirmed.'
+            : data.deliveryState === 'QUEUED'
+              ? 'Queued for retry; no destination MX acceptance yet.'
+              : data.transmission.diagnosticText || t.relayQueueActionFailed);
 
         // Notify parent workspace to refresh if needed
         if (onRefreshWorkspace) {
@@ -425,13 +431,13 @@ export function SmtpRelayLogViewer({
         }),
       });
       const data = await res.json();
-      if (data.relayMode === 'LIVE_SMTP' || data.relayMode === 'STREAM_CAPTURE') {
+      if (data.relayMode === 'DIRECT_MX' || data.relayMode === 'LIVE_SMTP' || data.relayMode === 'STREAM_CAPTURE') {
         setRelayMode(data.relayMode);
       }
       if (res.ok && data.success) {
-        const processed = (data.scheduledDispatched ?? 0) + (data.deliveriesDelivered ?? 0);
+        const processed = data.deliveriesAcceptedByMta ?? data.deliveriesDelivered ?? 0;
         setToastTone('success');
-        setToastMessage(`${t.relayFlushSuccessNotice} (${processed})`);
+        setToastMessage(`${t.relayFlushSuccessNotice} (${processed} accepted by destination MX; mailbox delivery unconfirmed)`);
         await fetchTransmissions(false);
         if (onRefreshWorkspace) {
           await onRefreshWorkspace();
@@ -463,12 +469,18 @@ export function SmtpRelayLogViewer({
         }),
       });
       const data = await res.json();
-      if (data.relayMode === 'LIVE_SMTP' || data.relayMode === 'STREAM_CAPTURE') {
+      if (data.relayMode === 'DIRECT_MX' || data.relayMode === 'LIVE_SMTP' || data.relayMode === 'STREAM_CAPTURE') {
         setRelayMode(data.relayMode);
       }
       if (res.ok && data.success) {
-        setToastTone('success');
-        setToastMessage(t.relayRetrySuccessNotice);
+        setToastTone(data.delivered > 0 ? 'success' : 'error');
+        setToastMessage(data.delivered > 0
+          ? 'Accepted by destination MX; final mailbox delivery is not confirmed.'
+          : data.retried > 0
+            ? 'Requeued for retry; no destination MX acceptance yet.'
+            : data.failed > 0
+              ? 'Destination MX rejected the recipient; delivery marked as bounced.'
+              : t.relayRetrySuccessNotice);
         await fetchTransmissions(false);
         if (onRefreshWorkspace) {
           await onRefreshWorkspace();
@@ -522,7 +534,7 @@ export function SmtpRelayLogViewer({
                   }`}
                 >
                   <Zap className="w-3 h-3" />
-                  <span>{relayMode === 'LIVE_SMTP' ? t.relayModeLive : t.relayModeCapture}</span>
+                  <span>{relayMode === 'DIRECT_MX' ? 'DIRECT MX' : relayMode === 'LIVE_SMTP' ? t.relayModeLive : t.relayModeCapture}</span>
                 </span>
               )}
               <span
@@ -685,7 +697,7 @@ export function SmtpRelayLogViewer({
             <Activity className="w-4 h-4 text-[#0f6cbd] dark:text-[#479ef5]" />
           </div>
           <span className="text-[10px] text-[#616161] dark:text-[#adadad] mt-1 font-mono">
-            {stats.delivered} {t.smtpFilterDelivered}
+            {stats.delivered} accepted by MX / internal
           </span>
         </div>
 
@@ -815,8 +827,11 @@ export function SmtpRelayLogViewer({
             className="min-h-[36px] px-2.5 py-1.5 rounded-lg border border-[#d1d1d1] dark:border-[#3d3d3d] bg-[#fafafa] dark:bg-[#141414] text-xs font-medium text-[#242424] dark:text-[#e0e0e0] focus:outline-none focus:border-[#0f6cbd] dark:focus:border-[#479ef5]"
           >
             <option value="ALL">{t.relayFilterStatusAll}</option>
+            <option value="ACCEPTED_BY_MTA">Accepted by MX (not final delivery)</option>
             <option value="DELIVERED">{t.relayFilterStatusDelivered}</option>
             <option value="QUEUED">{t.relayFilterStatusQueued}</option>
+            <option value="SENDING">Sending</option>
+            <option value="BOUNCED">Bounced</option>
             <option value="QUARANTINED">{t.relayFilterStatusQuarantined}</option>
             <option value="REJECTED">{t.relayFilterStatusRejected}</option>
           </select>
@@ -1033,7 +1048,7 @@ export function SmtpRelayLogViewer({
                         <td className="py-2.5 px-3 text-center whitespace-nowrap">
                           <div className="inline-flex items-center gap-1.5">
                             {item.direction === 'OUTBOUND' &&
-                              (item.status === 'QUEUED' || item.status === 'REJECTED') && (
+                              (item.status === 'QUEUED' || item.status === 'REJECTED' || item.status === 'BOUNCED') && (
                                 <button
                                   type="button"
                                   disabled={retryingId === item.id}
@@ -1090,7 +1105,7 @@ export function SmtpRelayLogViewer({
                   </h3>
                   <span
                     className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold ${
-                      selectedTransmission.status === 'DELIVERED'
+                      (selectedTransmission.status === 'DELIVERED' || selectedTransmission.status === 'ACCEPTED_BY_MTA')
                         ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300'
                         : selectedTransmission.status === 'QUEUED'
                           ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
@@ -1108,7 +1123,8 @@ export function SmtpRelayLogViewer({
               <div className="flex items-center gap-1.5 shrink-0">
                 {selectedTransmission.direction === 'OUTBOUND' &&
                   (selectedTransmission.status === 'QUEUED' ||
-                    selectedTransmission.status === 'REJECTED') && (
+                    selectedTransmission.status === 'REJECTED' ||
+                    selectedTransmission.status === 'BOUNCED') && (
                     <button
                       type="button"
                       disabled={retryingId === selectedTransmission.id}

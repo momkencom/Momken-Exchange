@@ -4,6 +4,7 @@ export * from './mime-parser';
 export * from './smtp-ingestion.server';
 export * from './smtp-submission.server';
 export * from './outbound-relay.service';
+export * from './direct-mx-delivery.service';
 
 import http from 'node:http';
 import { loadMailServerConfig } from './config';
@@ -15,7 +16,7 @@ import {
   SmtpSubmissionServer,
   timingSafeCredentialEqual,
 } from './smtp-submission.server';
-import { OutboundRelayService } from './outbound-relay.service';
+import { signIngestionPayload } from './hmac-signer';
 import type {
   TenantDomainLookupEntry,
   TransportRuleDescriptor,
@@ -25,6 +26,59 @@ interface DirectoryCacheSnapshot {
   fetchedAtMs: number;
   directory: TenantDomainLookupEntry[];
   transportRulesByOrg: Record<string, TransportRuleDescriptor[]>;
+}
+
+export function createHttpOutboundSubmissionDispatcher(
+  endpoint: string,
+  sharedSecret: string
+) {
+  return async (payload: {
+    authenticatedUser: string;
+    from: string;
+    envelopeRecipients: string[];
+    to: string[];
+    cc: string[];
+    bcc: string[];
+    messageId: string;
+    inReplyTo?: string;
+    subject: string;
+    text: string;
+    html?: string;
+    attachments: Array<{
+      filename: string;
+      contentType: string;
+      sizeBytes: number;
+      contentBase64: string;
+      contentId?: string;
+      isInline?: boolean;
+    }>;
+  }): Promise<{ messageId: string }> => {
+    const body = JSON.stringify(payload);
+    const signature = signIngestionPayload(body, sharedSecret);
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-vanguard-signature': signature,
+      },
+      body,
+      signal: AbortSignal.timeout(8_000),
+    });
+    if (!response.ok) {
+      const detail = await response.text().catch(() => '');
+      throw Object.assign(
+        new Error(`Durable SMTP submission queue rejected message (${response.status}): ${detail}`),
+        { responseCode: response.status === 413 ? 552 : response.status === 401 || response.status === 400 || response.status === 554 ? 554 : 451 }
+      );
+    }
+    const result = (await response.json()) as { messageId?: string };
+    if (!result.messageId) {
+      throw Object.assign(new Error('Durable SMTP submission queue returned no message ID.'), {
+        responseCode: 451,
+      });
+    }
+    return { messageId: result.messageId };
+  };
 }
 
 // Standalone daemon entrypoint when launched via `node` / `tsx src/index.ts` inside Docker
@@ -98,25 +152,6 @@ if (isDirectExecution) {
     onEnvelopeIngested: dispatcher,
   });
 
-  const relayAuthUser = process.env.SMTP_RELAY_USER?.trim();
-  const relayAuthPass = process.env.SMTP_RELAY_PASS;
-  const relayService = new OutboundRelayService({
-    host: cfg.relayHost,
-    port: cfg.relayPort,
-    secure: cfg.relaySecure,
-    captureStreamOnly: process.env.SMTP_RELAY_CAPTURE_ONLY === 'true',
-    auth: relayAuthUser && relayAuthPass ? { user: relayAuthUser, pass: relayAuthPass } : undefined,
-    rejectUnauthorizedTls: process.env.SMTP_RELAY_TLS_REJECT_UNAUTHORIZED !== 'false',
-    dkim:
-      cfg.dkimDomain && cfg.dkimPrivateKey
-        ? {
-            domainName: cfg.dkimDomain,
-            keySelector: cfg.dkimSelector,
-            privateKey: cfg.dkimPrivateKey,
-          }
-        : undefined,
-  });
-
   const submissionServer = new SmtpSubmissionServer({
     port: cfg.submissionPort,
     host: cfg.host,
@@ -124,7 +159,10 @@ if (isDirectExecution) {
     maxSizeBytes: cfg.maxMessageSizeBytes,
     tlsKeyPem: cfg.tlsKeyPem,
     tlsCertPem: cfg.tlsCertPem,
-    relayService,
+    enqueueSubmission: createHttpOutboundSubmissionDispatcher(
+      `${(process.env.WEB_INTERNAL_URL?.trim() || 'http://web:3000').endsWith('/') ? (process.env.WEB_INTERNAL_URL?.trim() || 'http://web:3000').slice(0, -1) : (process.env.WEB_INTERNAL_URL?.trim() || 'http://web:3000')}/api/exchange/submission`,
+      cfg.ingestSharedSecret
+    ),
     verifyCredentials: (username, password) => {
       const expected = cfg.submissionUsers[username.toLowerCase()];
       if (!expected) return false;

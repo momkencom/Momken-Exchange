@@ -45,7 +45,7 @@ interface IngestResponseState {
   error?: string;
 }
 
-type DeliveryStatusFilter = 'ALL' | 'DELIVERED' | 'QUARANTINED' | 'REJECTED' | 'QUEUED';
+type DeliveryStatusFilter = 'ALL' | 'DELIVERED' | 'ACCEPTED_BY_MTA' | 'QUARANTINED' | 'REJECTED' | 'BOUNCED' | 'SENDING' | 'QUEUED';
 
 function buildDefaultRawMime(from: string, to: string): string {
   return [
