@@ -84,8 +84,9 @@ describe('outbound-relay helpers', () => {
   });
 
   it('resolves relay mode from environment safely', () => {
-    assert.equal(resolveOutboundRelayMode({}), 'STREAM_CAPTURE');
-    assert.equal(resolveOutboundRelayMode({ SMTP_RELAY_HOST: '   ' }), 'STREAM_CAPTURE');
+    assert.throws(() => resolveOutboundRelayMode({}), /SMTP_RELAY_HOST is required/);
+    assert.throws(() => resolveOutboundRelayMode({ SMTP_RELAY_HOST: '   ' }), /SMTP_RELAY_HOST is required/);
+    assert.equal(resolveOutboundRelayMode({ SMTP_RELAY_CAPTURE_ONLY: 'true' }), 'STREAM_CAPTURE');
     assert.equal(
       resolveOutboundRelayMode({ SMTP_RELAY_HOST: 'smtp.example.com', SMTP_RELAY_CAPTURE_ONLY: 'true' }),
       'STREAM_CAPTURE'
