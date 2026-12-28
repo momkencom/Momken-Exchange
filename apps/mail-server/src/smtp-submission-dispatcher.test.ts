@@ -23,7 +23,7 @@ test('SMTP submission dispatcher signs the exact JSON body and accepts only a qu
     globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
       const body = String(init?.body ?? '');
       const signature = new Headers(init?.headers).get('x-vanguard-signature') ?? '';
-      assert.equal(verifyIngestionSignature(body, signature, 'test-shared-secret-with-at-least-32-chars'));
+      assert.equal(verifyIngestionSignature(body, signature, 'test-shared-secret-with-at-least-32-chars'), true);
       assert.deepEqual(JSON.parse(body), payload);
       return new Response(JSON.stringify({ messageId: 'db-message-id' }), {
         status: 202,
