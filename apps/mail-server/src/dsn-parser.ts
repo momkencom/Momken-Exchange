@@ -64,6 +64,40 @@ function parseRecipientBlock(block: string): DsnRecipientStatus {
   };
 }
 
+function decodePartBody(body: string, transferEncoding: string | undefined): Buffer {
+  const normalized = body.replace(/\r\n/g, '\n').replace(/\r/g, '\n').replace(/\n$/, '');
+  if (transferEncoding?.toLowerCase() === 'base64') {
+    return Buffer.from(normalized.replace(/\s+/g, ''), 'base64');
+  }
+  if (transferEncoding?.toLowerCase() === 'quoted-printable') {
+    const decoded = normalized
+      .replace(/=\n/g, '')
+      .replace(/=([0-9a-f]{2})/gi, (_match, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+    return Buffer.from(decoded, 'binary');
+  }
+  return Buffer.from(normalized, 'utf8');
+}
+
+function extractReportParts(raw: string, boundary: string): Array<{ contentType: string; body: Buffer }> {
+  const escapedBoundary = boundary.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return raw.split(new RegExp(`--${escapedBoundary}(?:--)?[ \\t]*(?:\\r?\\n|$)`))
+    .slice(1)
+    .map((part) => {
+      const normalized = part.replace(/^\r?\n/, '').replace(/\r?\n--?\s*$/, '');
+      const separator = normalized.search(/\r?\n\r?\n/);
+      if (separator < 0) return null;
+      const headersText = normalized.slice(0, separator);
+      const bodyText = normalized.slice(separator).replace(/^\r?\n\r?\n/, '');
+      const headers = unfoldFields(headersText);
+      const contentType = (headers.get('content-type') ?? '').split(';', 1)[0].trim().toLowerCase();
+      return {
+        contentType,
+        body: decodePartBody(bodyText, headers.get('content-transfer-encoding')),
+      };
+    })
+    .filter((part): part is { contentType: string; body: Buffer } => Boolean(part));
+}
+
 /**
  * Parse an RFC 3464 multipart/report. Ordinary mail is ignored (null); a message
  * declaring itself to be a delivery-status report but containing invalid
@@ -78,15 +112,17 @@ export async function parseDeliveryStatusNotification(
     return null;
   }
 
-  const parsed = await simpleParser(Buffer.from(raw, 'utf8'));
-  const statusPart = parsed.attachments.find(
-    (attachment) => attachment.contentType.toLowerCase() === 'message/delivery-status'
-  );
+  const boundary = contentTypeHeader.match(/boundary\s*=\s*(?:"([^"]+)"|([^;\s]+))/i);
+  if (!boundary) {
+    throw new Error('Malformed delivery-status report: multipart boundary is missing.');
+  }
+  const parts = extractReportParts(raw, boundary[1] ?? boundary[2]);
+  const statusPart = parts.find((part) => part.contentType === 'message/delivery-status');
   if (!statusPart) {
     throw new Error('Malformed delivery-status report: missing message/delivery-status part.');
   }
 
-  const statusText = statusPart.content.toString('utf8').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  const statusText = statusPart.body.toString('utf8').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
   const blocks = statusText.split(/\n[ \t]*\n/).map((block) => block.trim()).filter(Boolean);
   if (blocks.length < 2) {
     throw new Error('Malformed delivery-status report: missing per-recipient status blocks.');
@@ -94,13 +130,11 @@ export async function parseDeliveryStatusNotification(
 
   const messageFields = unfoldFields(blocks[0]);
   const recipients = blocks.slice(1).map(parseRecipientBlock);
-  const originalMessage = parsed.attachments.find(
-    (attachment) => attachment.contentType.toLowerCase() === 'message/rfc822'
-  );
+  const originalMessage = parts.find((part) => part.contentType === 'message/rfc822');
   let originalMessageId: string | undefined;
   if (originalMessage) {
-    const original = await simpleParser(originalMessage.content);
-    originalMessageId = original.messageId || undefined;
+    const parsedOriginal = await simpleParser(originalMessage.body);
+    originalMessageId = parsedOriginal.messageId || undefined;
   }
 
   return {
