@@ -8,7 +8,6 @@ import {
   SmtpSubmissionServer,
   timingSafeCredentialEqual,
 } from './smtp-submission.server';
-import { OutboundRelayService } from './outbound-relay.service';
 import { verifyIngestionSignature } from './hmac-signer';
 
 const directory: TenantDomainLookupEntry[] = [
