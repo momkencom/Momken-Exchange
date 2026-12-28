@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseDeliveryStatusNotification } from './dsn-parser';
+import { correlateDsnRecipients, parseDeliveryStatusNotification } from './dsn-parser';
 
 const validReport = [
   'From: MAILER-DAEMON@example.net',
@@ -77,4 +77,32 @@ test('rejects malformed multipart/report delivery-status payloads', async () => 
     () => parseDeliveryStatusNotification(malformed),
     /missing required Action or Status/i
   );
+});
+
+
+test('correlates each DSN recipient only by exact per-recipient ENVID and address', async () => {
+  const report = await parseDeliveryStatusNotification(validReport);
+  assert.ok(report);
+  const correlated = correlateDsnRecipients(report, [
+    { id: '<queue-123@momken.com>', recipientAddress: 'user@example.org' },
+    { id: 'other-row', recipientAddress: 'user@example.org' },
+  ]);
+  assert.deepEqual(correlated.matched.map((entry) => entry.deliveryId), ['<queue-123@momken.com>']);
+  assert.equal(correlated.unmatched.length, 0);
+});
+
+test('does not correlate DSN using Message-ID alone or a different recipient', async () => {
+  const report = await parseDeliveryStatusNotification(validReport);
+  assert.ok(report);
+  const wrongId = correlateDsnRecipients(report, [
+    { id: 'other-row', recipientAddress: 'user@example.org' },
+  ]);
+  assert.equal(wrongId.matched.length, 0);
+  assert.equal(wrongId.unmatched.length, 1);
+
+  const wrongRecipient = correlateDsnRecipients(report, [
+    { id: '<queue-123@momken.com>', recipientAddress: 'other@example.org' },
+  ]);
+  assert.equal(wrongRecipient.matched.length, 0);
+  assert.equal(wrongRecipient.unmatched.length, 1);
 });
