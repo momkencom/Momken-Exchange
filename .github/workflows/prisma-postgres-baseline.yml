@@ -55,11 +55,11 @@ jobs:
         env:
           PRISMA_VERSION: 6.5.0
         run: |
-          npm install --prefix "$RUNNER_TEMP/prisma-cli" \\
-            --no-save \\
-            --no-package-lock \\
-            --no-audit \\
-            --no-fund \\
+          npm install --prefix "$RUNNER_TEMP/prisma-cli" \
+            --no-save \
+            --no-package-lock \
+            --no-audit \
+            --no-fund \
             "prisma@$PRISMA_VERSION"
           test -x "$RUNNER_TEMP/prisma-cli/node_modules/.bin/prisma"
 
@@ -80,7 +80,7 @@ jobs:
 
       - name: Assert database schema matches Prisma datamodel
         run: |
-          ./node_modules/.bin/prisma migrate diff \
+          "$RUNNER_TEMP/prisma-cli/node_modules/.bin/prisma" migrate diff \
             --from-url "$DATABASE_URL" \
             --to-schema-datamodel packages/database/prisma/schema.prisma \
             --exit-code
