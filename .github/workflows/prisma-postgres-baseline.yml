@@ -78,6 +78,15 @@ jobs:
             --schema packages/database/prisma/schema.prisma \
             --file /tmp/prisma-postgresql-baseline.sql
 
+      - name: Inspect generated baseline SQL for destructive statements
+        run: |
+          if grep -Eiq '(^|[[:space:]])(DROP[[:space:]]+(SCHEMA|TABLE|TYPE|SEQUENCE|INDEX)|TRUNCATE([[:space:]]|;)|DELETE[[:space:]]+FROM|ALTER[[:space:]]+TABLE[^;]*DROP)' /tmp/prisma-postgresql-baseline.sql; then
+            echo "Generated baseline contains a destructive SQL statement."
+            exit 1
+          fi
+          echo "Generated PostgreSQL baseline SQL (review output):"
+          cat /tmp/prisma-postgresql-baseline.sql
+
       - name: Assert database schema matches Prisma datamodel
         run: |
           "$RUNNER_TEMP/prisma-cli/node_modules/.bin/prisma" migrate diff \
