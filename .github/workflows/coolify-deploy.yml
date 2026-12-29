@@ -60,6 +60,11 @@ jobs:
       SERVICE_PASSWORD_POSTGRES: ci-only-postgres-password
       SERVICE_PASSWORD_64_TOKEN: ci-only-access-token-secret-at-least-32-chars
       SERVICE_PASSWORD_64_INGEST: ci-only-ingest-hmac-secret-at-least-32-chars
+      S3_ACCESS_KEY: ci-only-minio-access
+      SERVICE_PASSWORD_MINIO: ci-only-minio-secret-at-least-32-chars
+      SMTP_SUBMISSION_USERS: ci-user@example.test=ci-only-smtp-password
+      SMTP_TLS_KEY: ci-only-test-private-key
+      SMTP_TLS_CERT: ci-only-test-certificate
     steps:
       - name: Checkout
         uses: actions/checkout@v4
