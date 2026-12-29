@@ -70,7 +70,9 @@ export function loadMailServerConfig(env: NodeJS.ProcessEnv = process.env): Mail
     if (Object.keys(submissionUsers).length === 0) {
       throw new Error('SMTP mail server production configuration error: configure at least one SMTP_SUBMISSION_USERS account.');
     }
-  }\n\n  const webBase = (env.WEB_INTERNAL_URL?.trim() || 'http://localhost:3000').replace(/\\/+$/, '');
+  }
+
+  const webBase = (env.WEB_INTERNAL_URL?.trim() || 'http://localhost:3000').replace(/\/+$/, '');
   const rawApiUrl = env.API_INTERNAL_URL?.trim().replace(/\/+$/, '');
   const apiIngestUrl = rawApiUrl
     ? rawApiUrl.endsWith('/ingest')
