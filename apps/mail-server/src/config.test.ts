@@ -32,3 +32,40 @@ test('mail server accepts an explicitly configured strong ingestion secret and n
   assert.equal(config.rateLimitMaxPerMinute, 90);
   assert.equal(config.submissionUsers['nadia@meridian-aero.com'], 'secret-pass');
 });
+
+test('production mail server refuses to start without a TLS certificate and key', () => {
+  assert.throws(
+    () => loadMailServerConfig({
+      NODE_ENV: 'production',
+      INGEST_SHARED_SECRET: 'production-ingest-secret-at-least-32-characters',
+      SMTP_SUBMISSION_USERS: 'postmaster@example.com=strong-password',
+    }),
+    /TLS certificate and key are required/
+  );
+});
+
+test('production mail server refuses to start without an SMTP submission account', () => {
+  assert.throws(
+    () => loadMailServerConfig({
+      NODE_ENV: 'production',
+      INGEST_SHARED_SECRET: 'production-ingest-secret-at-least-32-characters',
+      SMTP_TLS_KEY: 'test-private-key',
+      SMTP_TLS_CERT: 'test-certificate',
+    }),
+    /configure at least one SMTP_SUBMISSION_USERS account/
+  );
+});
+
+test('production mail server accepts explicit TLS and SMTP submission credentials', () => {
+  const config = loadMailServerConfig({
+    NODE_ENV: 'production',
+    INGEST_SHARED_SECRET: 'production-ingest-secret-at-least-32-characters',
+    SMTP_TLS_KEY: 'test-private-key',
+    SMTP_TLS_CERT: 'test-certificate',
+    SMTP_SUBMISSION_USERS: 'postmaster@example.com=strong-password',
+  });
+
+  assert.equal(config.tlsKeyPem, 'test-private-key');
+  assert.equal(config.tlsCertPem, 'test-certificate');
+  assert.equal(config.submissionUsers['postmaster@example.com'], 'strong-password');
+});
