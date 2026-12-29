@@ -57,7 +57,20 @@ export function loadMailServerConfig(env: NodeJS.ProcessEnv = process.env): Mail
     );
   }
 
-  const tlsKeyPem = readOptionalPem(env.SMTP_TLS_KEY, env.SMTP_TLS_KEY_PATH);\n  const tlsCertPem = readOptionalPem(env.SMTP_TLS_CERT, env.SMTP_TLS_CERT_PATH);\n  const submissionUsers = parseSubmissionUsers(env.SMTP_SUBMISSION_USERS);\n  if (Boolean(tlsKeyPem) !== Boolean(tlsCertPem)) {\n    throw new Error('SMTP mail server configuration error: SMTP_TLS_KEY and SMTP_TLS_CERT must be configured together.');\n  }\n  if (env.NODE_ENV === 'production') {\n    if (!tlsKeyPem || !tlsCertPem) {\n      throw new Error('SMTP mail server production configuration error: TLS certificate and key are required for authenticated submission.');\n    }\n    if (Object.keys(submissionUsers).length === 0) {\n      throw new Error('SMTP mail server production configuration error: configure at least one SMTP_SUBMISSION_USERS account.');\n    }\n  }\n\n  const webBase = (env.WEB_INTERNAL_URL?.trim() || 'http://localhost:3000').replace(/\\/+$/, '');
+  const tlsKeyPem = readOptionalPem(env.SMTP_TLS_KEY, env.SMTP_TLS_KEY_PATH);
+  const tlsCertPem = readOptionalPem(env.SMTP_TLS_CERT, env.SMTP_TLS_CERT_PATH);
+  const submissionUsers = parseSubmissionUsers(env.SMTP_SUBMISSION_USERS);
+  if (Boolean(tlsKeyPem) !== Boolean(tlsCertPem)) {
+    throw new Error('SMTP mail server configuration error: SMTP_TLS_KEY and SMTP_TLS_CERT must be configured together.');
+  }
+  if (env.NODE_ENV === 'production') {
+    if (!tlsKeyPem || !tlsCertPem) {
+      throw new Error('SMTP mail server production configuration error: TLS certificate and key are required for authenticated submission.');
+    }
+    if (Object.keys(submissionUsers).length === 0) {
+      throw new Error('SMTP mail server production configuration error: configure at least one SMTP_SUBMISSION_USERS account.');
+    }
+  }\n\n  const webBase = (env.WEB_INTERNAL_URL?.trim() || 'http://localhost:3000').replace(/\\/+$/, '');
   const rawApiUrl = env.API_INTERNAL_URL?.trim().replace(/\/+$/, '');
   const apiIngestUrl = rawApiUrl
     ? rawApiUrl.endsWith('/ingest')
@@ -85,8 +98,8 @@ export function loadMailServerConfig(env: NodeJS.ProcessEnv = process.env): Mail
     dkimDomain: env.DKIM_DOMAIN || undefined,
     dkimSelector: env.DKIM_SELECTOR ?? 'vg2026',
     dkimPrivateKey: readOptionalPem(env.DKIM_PRIVATE_KEY, env.DKIM_PRIVATE_KEY_PATH),
-    tlsKeyPem: readOptionalPem(env.SMTP_TLS_KEY, env.SMTP_TLS_KEY_PATH),
-    tlsCertPem: readOptionalPem(env.SMTP_TLS_CERT, env.SMTP_TLS_CERT_PATH),
-    submissionUsers: parseSubmissionUsers(env.SMTP_SUBMISSION_USERS),
+    tlsKeyPem,
+    tlsCertPem,
+    submissionUsers,
   };
 }
