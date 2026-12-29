@@ -82,20 +82,46 @@ jobs:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.verify_compose_only != 'true'))
     runs-on: ubuntu-latest
     steps:
+      - name: Require Coolify webhook configuration
+        env:
+          COOLIFY_WEBHOOK_URL: ${{ secrets.COOLIFY_WEBHOOK_URL }}
+        run: |
+          if [ -z "$COOLIFY_WEBHOOK_URL" ]; then
+            echo "::error::COOLIFY_WEBHOOK_URL is not configured; refusing to report a successful deployment without triggering Coolify."
+            exit 1
+          fi
+
       - name: Trigger Coolify deployment webhook
         env:
           COOLIFY_WEBHOOK_URL: ${{ secrets.COOLIFY_WEBHOOK_URL }}
           COOLIFY_API_TOKEN: ${{ secrets.COOLIFY_API_TOKEN }}
         run: |
-          if [ -z "$COOLIFY_WEBHOOK_URL" ]; then
-            echo "COOLIFY_WEBHOOK_URL secret is not configured; skipping automated Coolify webhook trigger."
-            exit 0
+          if [ -n "$COOLIFY_API_TOKEN" ]; then
+            curl --fail --silent --show-error --location --max-time 30 -X GET \
+              -H "Authorization: Bearer ${COOLIFY_API_TOKEN}" \
+              "$COOLIFY_WEBHOOK_URL"
+          else
+            curl --fail --silent --show-error --location --max-time 30 -X POST \
+              "$COOLIFY_WEBHOOK_URL"
           fi
 
-          if [ -n "$COOLIFY_API_TOKEN" ]; then
-            curl -fsSL -X GET \
-              -H "Authorization: Bearer ${COOLIFY_API_TOKEN}" \
-              "${COOLIFY_WEBHOOK_URL}"
-          else
-            curl -fsSL -X POST "${COOLIFY_WEBHOOK_URL}"
-          fi
+      - name: Verify deployed Exchange health and login endpoints
+        env:
+          HEALTH_URL: https://exchange.dev.momken.com/api/health
+          LOGIN_URL: https://exchange.dev.momken.com/login
+        run: |
+          for attempt in $(seq 1 36); do
+            if curl --fail --silent --show-error --max-time 15 "$HEALTH_URL" -o /dev/null &&
+               curl --fail --silent --show-error --max-time 15 "$LOGIN_URL" -o /dev/null; then
+              echo "Exchange health and login endpoints returned HTTP success."
+              exit 0
+            fi
+
+            echo "Deployment is not healthy yet (attempt ${attempt}/36); retrying in 10 seconds."
+            sleep 10
+          done
+
+          echo "::error::Exchange did not become healthy within 6 minutes after the Coolify webhook."
+          curl --silent --show-error --max-time 15 -i "$HEALTH_URL" || true
+          curl --silent --show-error --max-time 15 -i "$LOGIN_URL" || true
+          exit 1
