@@ -1,6 +1,9 @@
 name: Prisma PostgreSQL baseline verification
 
 on:
+  push:
+    branches:
+      - ci/prisma-postgres-baseline-validation
   pull_request:
     branches:
       - main
