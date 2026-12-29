@@ -50,17 +50,22 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
 
-      - name: Install locked workspace dependencies
-        run: npm ci --no-audit --no-fund
-
-      - name: Generate PostgreSQL Prisma Client
-        run: npm run db:generate:postgresql --workspace=@vanguard/database
+      - name: Install the repository-pinned Prisma CLI in an isolated CI prefix
+        env:
+          PRISMA_VERSION: 6.5.0
+        run: |
+          npm install --prefix "$RUNNER_TEMP/prisma-cli" \\
+            --no-save \\
+            --no-package-lock \\
+            --no-audit \\
+            --no-fund \\
+            "prisma@$PRISMA_VERSION"
+          test -x "$RUNNER_TEMP/prisma-cli/node_modules/.bin/prisma"
 
       - name: Generate baseline from the exact PostgreSQL datamodel
         run: |
-          ./node_modules/.bin/prisma migrate diff \
+          "$RUNNER_TEMP/prisma-cli/node_modules/.bin/prisma" migrate diff \
             --from-empty \
             --to-schema-datamodel packages/database/prisma/schema.prisma \
             --script \
@@ -69,7 +74,7 @@ jobs:
 
       - name: Apply generated baseline to ephemeral PostgreSQL
         run: |
-          ./node_modules/.bin/prisma db execute \
+          "$RUNNER_TEMP/prisma-cli/node_modules/.bin/prisma" db execute \
             --schema packages/database/prisma/schema.prisma \
             --file /tmp/prisma-postgresql-baseline.sql
 
