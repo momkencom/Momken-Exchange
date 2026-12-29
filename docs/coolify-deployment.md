@@ -25,8 +25,20 @@ Vanguard Exchange deploys as a cohesive Docker Compose stack designed for Coolif
    - `SMTP_HOSTNAME` — public MX hostname (e.g., `mx.your-domain.com`).
    - `SMTP_SUBMISSION_USERS` — comma-separated `user@domain:password` pairs for authenticated port `2587` submission.
    - `DKIM_DOMAIN`, `DKIM_SELECTOR`, `DKIM_PRIVATE_KEY` — optional PEM private key for outbound DKIM signing.
-   - `SMTP_TLS_CERT`, `SMTP_TLS_KEY` — optional PEM certificate/key for STARTTLS on inbound `:2525` and submission `:2587`.
-4. Ensure your server firewall permits TCP ports `2525` (inbound SMTP or forward `25 -> 2525`) and `2587` (authenticated SMTP submission) if accepting external mail traffic.
+   - `SMTP_TLS_CERT`, `SMTP_TLS_KEY` — matching PEM certificate/key; mandatory in production for STARTTLS on inbound SMTP and authenticated submission.
+4. Ensure your server firewall permits TCP `25` (inbound SMTP) and `587` (authenticated SMTP submission); Coolify maps them to container ports `2525` and `2587` by default.
+
+## Production security requirements
+
+The Coolify Compose file intentionally fails configuration when production credentials are missing. Set these values in Coolify before deploying:
+
+- `SERVICE_PASSWORD_POSTGRES` (or `POSTGRES_PASSWORD`) — unique strong PostgreSQL password.
+- `S3_ACCESS_KEY` and `SERVICE_PASSWORD_MINIO` (or `S3_SECRET_KEY`) — dedicated MinIO credentials.
+- `ACCESS_TOKEN_SECRET` and `INGEST_SHARED_SECRET` (or Coolify-generated `SERVICE_PASSWORD_64_TOKEN` and `SERVICE_PASSWORD_64_INGEST`) — independent random secrets.
+- `SMTP_TLS_KEY` and `SMTP_TLS_CERT` — matching PEM private key and certificate for SMTP submission STARTTLS.
+- `SMTP_SUBMISSION_USERS` — at least one `mailbox@domain=password` account; use a unique strong password per mailbox.
+
+The mail server refuses to start in production if SMTP TLS or all submission accounts are missing. Do not expose port 587 until a valid certificate is configured. Store secrets in Coolify, not in Git. This configuration gate does not verify public DNS, certificate hostname validity, database migration parity, backups, or external mail delivery; those require separate production checks.
 
 ## 3. Automated GitHub Actions CI/CD
 
