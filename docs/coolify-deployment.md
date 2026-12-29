@@ -25,8 +25,8 @@ Vanguard Exchange deploys as a cohesive Docker Compose stack designed for Coolif
    - `SMTP_HOSTNAME` — public MX hostname (e.g., `mx.your-domain.com`).
    - `SMTP_SUBMISSION_USERS` — comma-separated `user@domain:password` pairs for authenticated port `2587` submission.
    - `DKIM_DOMAIN`, `DKIM_SELECTOR`, `DKIM_PRIVATE_KEY` — optional PEM private key for outbound DKIM signing.
-   - `SMTP_TLS_CERT`, `SMTP_TLS_KEY` — optional PEM certificate/key for STARTTLS on inbound `:2525` and submission `:2587`.
-4. Ensure your server firewall permits TCP ports `2525` (inbound SMTP or forward `25 -> 2525`) and `2587` (authenticated SMTP submission) if accepting external mail traffic.
+   - `SMTP_TLS_CERT`, `SMTP_TLS_KEY` — matching PEM certificate/key; mandatory in production for STARTTLS on inbound SMTP and authenticated submission.
+4. Ensure your server firewall permits TCP `25` (inbound SMTP) and `587` (authenticated SMTP submission); Coolify maps them to container ports `2525` and `2587` by default.
 
 ## Production security requirements
 
