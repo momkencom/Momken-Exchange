@@ -1,0 +1,86 @@
+name: Prisma PostgreSQL baseline verification
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "packages/database/prisma/schema.prisma"
+      - "packages/database/prisma/migrations/**"
+      - "packages/database/package.json"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/prisma-postgres-baseline.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prisma-postgres-baseline-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-generated-baseline:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-only-postgres-password
+          POSTGRES_DB: exchange_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d exchange_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgresql://postgres:ci-only-postgres-password@localhost:5432/exchange_ci?schema=public
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install locked workspace dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Generate PostgreSQL Prisma Client
+        run: npm run db:generate:postgresql --workspace=@vanguard/database
+
+      - name: Generate baseline from the exact PostgreSQL datamodel
+        run: |
+          ./node_modules/.bin/prisma migrate diff \
+            --from-empty \
+            --to-schema-datamodel packages/database/prisma/schema.prisma \
+            --script \
+            --output /tmp/prisma-postgresql-baseline.sql
+          test -s /tmp/prisma-postgresql-baseline.sql
+
+      - name: Apply generated baseline to ephemeral PostgreSQL
+        run: |
+          ./node_modules/.bin/prisma db execute \
+            --schema packages/database/prisma/schema.prisma \
+            --file /tmp/prisma-postgresql-baseline.sql
+
+      - name: Assert database schema matches Prisma datamodel
+        run: |
+          ./node_modules/.bin/prisma migrate diff \
+            --from-url "$DATABASE_URL" \
+            --to-schema-datamodel packages/database/prisma/schema.prisma \
+            --exit-code
+
+      - name: Upload generated baseline for review
+        uses: actions/upload-artifact@v4
+        with:
+          name: prisma-postgresql-baseline-sql
+          path: /tmp/prisma-postgresql-baseline.sql
+          if-no-files-found: error
+          retention-days: 14
