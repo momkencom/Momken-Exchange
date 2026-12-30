@@ -14,7 +14,7 @@
     "db:push:dev": "prisma db push --schema prisma/schema.sqlite.prisma",
     "db:setup:dev": "npm run db:validate:sqlite && npm run db:generate:sqlite && npm run db:push:dev",
     "db:migrate:postgresql": "prisma migrate dev --schema prisma/schema.prisma",
-    "db:migrate:prod": "prisma migrate deploy --schema prisma/schema.prisma",
+    "db:migrate:prod": "node scripts/guarded-prisma-migrate-prod.cjs",
     "db:seed": "tsx prisma/seed.ts",
     "test": "tsx --test src/*.test.ts && node --test scripts/*.test.cjs",
     "db:generate": "npm run db:generate:postgresql",
