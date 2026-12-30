@@ -92,7 +92,7 @@ jobs:
           if [[ "${VERSION}" == *-* ]]; then
             gh release create "${GITHUB_REF_NAME}" \
               --verify-tag \
-              --generate-notes \
+              --notes-file CHANGELOG.md \
               --title "Momken Exchange ${GITHUB_REF_NAME}" \
               --prerelease
           else
