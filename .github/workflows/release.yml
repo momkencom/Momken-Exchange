@@ -1,0 +1,103 @@
+name: GitHub Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify release candidate
+    runs-on: ubuntu-latest
+    env:
+      ACCESS_TOKEN_SECRET: ci-only-access-token-secret-at-least-32-chars
+      INGEST_SHARED_SECRET: ci-only-ingest-hmac-secret-at-least-32-chars
+      POSTGRES_PASSWORD: ci-only-postgres-password
+      SERVICE_PASSWORD_POSTGRES: ci-only-postgres-password
+      SERVICE_PASSWORD_64_TOKEN: ci-only-access-token-secret-at-least-32-chars
+      SERVICE_PASSWORD_64_INGEST: ci-only-ingest-hmac-secret-at-least-32-chars
+      SERVICE_PASSWORD_MINIO: ci-only-minio-password-at-least-32-chars
+      S3_ACCESS_KEY: ci-only-minio-user
+      SMTP_SUBMISSION_USERS: ci@example.invalid=ci-only-smtp-password
+      SMTP_TLS_KEY: ci-only-private-key-placeholder
+      SMTP_TLS_CERT: ci-only-certificate-placeholder
+    steps:
+      - name: Checkout tagged source
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Verify tag matches package version
+        shell: bash
+        run: |
+          VERSION="$(node -p "require('./package.json').version")"
+          EXPECTED_TAG="v${VERSION}"
+          if [ "${GITHUB_REF_NAME}" != "${EXPECTED_TAG}" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match package version ${EXPECTED_TAG}."
+            exit 1
+          fi
+
+      - name: Install locked dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Generate PostgreSQL Prisma Client
+        run: npm run db:generate:postgresql --workspace=@vanguard/database
+
+      - name: Lint and typecheck
+        run: |
+          npm run lint
+          npm run typecheck
+
+      - name: Run unit tests
+        run: |
+          npx tsx --test apps/mail-server/src/*.test.ts apps/mcp-server/src/*.test.ts packages/mail-core/src/*.test.ts apps/web/lib/*.test.ts
+          node --test packages/database/scripts/*.test.cjs
+
+      - name: Build web production bundle
+        run: npm run build
+
+      - name: Validate Compose configurations
+        run: |
+          docker compose -f docker-compose.yml config -q
+          docker compose -f docker-compose.coolify.yml config -q
+
+      - name: Build production container images
+        run: docker compose build web mail-server worker mcp-server
+
+  publish:
+    name: Publish GitHub Release
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout tagged source
+        uses: actions/checkout@v4
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          if [[ "${VERSION}" == *-* ]]; then
+            gh release create "${GITHUB_REF_NAME}" \
+              --verify-tag \
+              --notes-file CHANGELOG.md \
+              --title "Momken Exchange ${GITHUB_REF_NAME}" \
+              --prerelease
+          else
+            gh release create "${GITHUB_REF_NAME}" \
+              --verify-tag \
+              --generate-notes \
+              --title "Momken Exchange ${GITHUB_REF_NAME}"
+          fi
