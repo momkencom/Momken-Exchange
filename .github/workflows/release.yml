@@ -60,7 +60,9 @@ jobs:
           npm run typecheck
 
       - name: Run unit tests
-        run: npx tsx --test apps/mail-server/src/*.test.ts apps/mcp-server/src/*.test.ts packages/mail-core/src/*.test.ts apps/web/lib/*.test.ts packages/database/scripts/*.test.cjs
+        run: |
+          npx tsx --test apps/mail-server/src/*.test.ts apps/mcp-server/src/*.test.ts packages/mail-core/src/*.test.ts apps/web/lib/*.test.ts
+          node --test packages/database/scripts/*.test.cjs
 
       - name: Build web production bundle
         run: npm run build
