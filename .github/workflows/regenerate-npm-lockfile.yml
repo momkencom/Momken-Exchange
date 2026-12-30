@@ -1,0 +1,45 @@
+name: Regenerate npm workspace lockfile
+
+on:
+  push:
+    branches:
+      - chore/regenerate-workspace-lockfile
+
+permissions:
+  contents: write
+
+concurrency:
+  group: regenerate-workspace-lockfile
+  cancel-in-progress: false
+
+jobs:
+  regenerate-and-verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Regenerate lockfile from all declared workspaces
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+
+      - name: Commit regenerated lockfile to this review branch
+        run: |
+          if git diff --quiet -- package-lock.json; then
+            echo "The lockfile is already synchronized."
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add package-lock.json
+            git commit -m "chore(deps): synchronize npm workspace lockfile"
+            git push origin HEAD:chore/regenerate-workspace-lockfile
+          fi
+
+      - name: Verify clean locked installation
+        run: npm ci --no-audit --no-fund
