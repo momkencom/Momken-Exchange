@@ -12,6 +12,8 @@ export interface OutboundMailPayload {
   bcc?: string[];
   /** Explicit SMTP envelope; prevents RFC 5322 display headers from changing recipients. */
   envelope?: { from: string; to: string[] };
+  /** RFC 3461 DSN request; id must be a stable per-recipient queue identifier. */
+  dsn?: { id: string; return: 'headers' | 'full'; notify: Array<'never' | 'success' | 'failure' | 'delay'>; recipient: string };
   subject: string;
   text: string;
   html?: string;

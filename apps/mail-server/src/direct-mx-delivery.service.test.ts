@@ -199,3 +199,49 @@ test('direct MX preserves visible To/Cc headers while keeping Bcc separate from 
     ['hidden@example.test']
   );
 });
+
+
+test('direct MX requests per-recipient RFC 3461 failure and delay notifications', async () => {
+  let sentOptions: Record<string, unknown> | undefined;
+  const service = new DirectMxDeliveryService({
+    resolveMx: async () => [{ exchange: 'mx.example.test', priority: 10 }],
+    createTransport: () => ({
+      sendMail: async (message) => {
+        sentOptions = message;
+        return {
+          messageId: '<dsn-request@example.org>',
+          accepted: ['user@example.test'],
+          rejected: [],
+          response: '250 2.0.0 queued',
+        };
+      },
+    }),
+  });
+
+  await service.sendToDomain(
+    {
+      organizationId: 'org-test',
+      from: 'sender@example.org',
+      to: ['user@example.test'],
+      envelope: { from: 'sender@example.org', to: ['user@example.test'] },
+      dsn: {
+        id: 'delivery-row-123',
+        return: 'headers',
+        notify: ['failure', 'delay'],
+        recipient: 'rfc822;user@example.test',
+      },
+      messageId: '<dsn-request@example.org>',
+      subject: 'DSN request',
+      text: 'test',
+    },
+    ['user@example.test'],
+    'example.test'
+  );
+
+  assert.deepEqual(sentOptions?.dsn, {
+    id: 'delivery-row-123',
+    return: 'headers',
+    notify: ['failure', 'delay'],
+    recipient: 'rfc822;user@example.test',
+  });
+});
